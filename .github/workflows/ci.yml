@@ -21,7 +21,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
+        include:
+          - { os: ubuntu-24.04, part: 1/1 }
+          - { os: windows-2025, part: 1/3 }
+          - { os: windows-2025, part: 2/3 }
+          - { os: windows-2025, part: 3/3 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -37,8 +41,8 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
-      # Windows sets its sandbox up per test file, and those setups can't overlap.
-      - run: npx vitest run ${{ runner.os == 'Windows' && '--no-file-parallelism' || '' }}
+      # Windows sets its sandbox up per test file, and those setups can't overlap on one machine, so it gets three.
+      - run: npx vitest run --shard=${{ matrix.part }} ${{ runner.os == 'Windows' && '--no-file-parallelism' || '' }}
 
   version:
     runs-on: ubuntu-24.04

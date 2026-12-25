@@ -77,7 +77,9 @@ A repo's **Services** tab lists everything it uses outside this computer. **Paus
 
 An app never uses AI on your account, because then strangers could spend your money. Generated web apps have a ready-made sign-in (`lib/ai.ts`) where each visitor connects their own [OpenRouter](https://openrouter.ai) account, which covers Claude, OpenAI and Gemini models. Claude and Gemini don't let other sites use a visitor's subscription, and OpenAI does so for hosted sites only with its approval.
 
-`server/guardrail.ts` enforces it for every repo, imported ones too: Launchpad won't store an AI key for an app, sends a model's work back if it uses one, and won't deploy code that reads one or relies on Vercel's AI Gateway. It works by recognising names, key formats and common libraries, so code that hides a key on purpose could get past it.
+It holds in the other direction too: you can't use a visitor's AI account for anything but answering what they just asked. Their key stays encrypted on their own device, Launchpad keeps no copy of the secret that opens it, and it runs out after 30 days. AI refuses to run from a page load, another site or a schedule, one request can't ask for more than 16,000 tokens, and each visitor sets a spending limit when signing in. In web apps made here, code that touches the key, or reaches an AI service any way but `lib/ai.ts`, isn't deployed.
+
+`server/guardrail.ts` enforces the first rule for every repo, imported ones too: Launchpad won't store an AI key for an app, sends a model's work back if it uses one, and won't deploy code that reads one or relies on Vercel's AI Gateway. It works by recognising names, key formats and common libraries, so code that hides a key on purpose could get past it, and so could an app you deploy without Launchpad.
 
 ## How Auto decides
 

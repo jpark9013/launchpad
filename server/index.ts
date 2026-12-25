@@ -273,6 +273,8 @@ app.put("/api/repos/:id/secrets/:name", async (c) => {
   const repo = theRepo(c.req.param("id"));
   const { value } = await body(c, z.object({ value: z.string().min(1).max(20_000) }));
   if (isAiKey(c.req.param("name"), value)) throw new Error(`Launchpad doesn't give apps an AI key of yours. ${WHY} Ask for that in the box above.`);
+  // Choosing this one would let you decrypt the AI keys of the people who use the app.
+  if (repo.template && c.req.param("name") === "AI_COOKIE_SECRET") throw new Error("AI_COOKIE_SECRET protects your visitors' AI accounts, so Launchpad makes it and nobody can choose it.");
   vault.set(`repo:${repo.id}`, SecretName.parse(c.req.param("name")), value);
   return c.json({ secrets: vault.names(`repo:${repo.id}`) });
 });

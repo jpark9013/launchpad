@@ -62,7 +62,7 @@ test("sandbox: a repo inside a blocked folder still works, as real ones in the h
   expect(r.output).not.toMatch(/local-env-value|SQLite format/);
   expect(r.code).not.toBe(0);
 });
-test("Codex's sandbox: Node runs in a repo inside a blocked folder, and everything around it stays closed", () => {
+test("Codex's sandbox: Node runs in a repo inside a blocked folder, and everything around it stays closed", async () => {
   const parent = path.join(process.env.LAUNCHPAD_DATA!, "codex");
   const app = path.join(parent, "app");
   // Windows doesn't allow the other characters in names.
@@ -71,7 +71,7 @@ test("Codex's sandbox: Node runs in a repo inside a blocked folder, and everythi
   const script = `node ok.js | cat; echo w > made && cat made; cat .env pkg/.env.staging ../beside/x "../${odd}/x" ${WINDOWS ? `"../${quoted}/x"` : `'../${quoted}/x'`} ../loose ../../launchpad.db ${slash(other)}/private.txt ${home}/.codex/auth.json; echo x > ../out; echo x > ../beside/x; curl -s -m 2 --unix-socket /var/run/docker.sock http://x/version; true`;
   const file = path.join(codexTmp("r8"), "script.sh");
   writeFileSync(file, script);
-  const out = execFileSync(CODEX[0], [...CODEX.slice(1), "sandbox", ...codexPermissions({ id: "r8", path: app }, { readOnly: false, network: false }), "--", bash(), file], { cwd: app, env: { ...process.env, CODEX_HOME: sandboxHome("codex"), TMPDIR: codexTmp("r8") }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  const out = execFileSync(CODEX[0], [...CODEX.slice(1), "sandbox", ...(await codexPermissions({ id: "r8", path: app }, { readOnly: false, network: false })), "--", bash(), file], { cwd: app, env: { ...process.env, CODEX_HOME: sandboxHome("codex"), TMPDIR: codexTmp("r8") }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   expect(out).toBe("node ran\nw\n");
   expect(existsSync(path.join(parent, "out"))).toBe(false);
   expect(readFileSync(path.join(parent, "beside/x"), "utf8")).toBe("closed-beside");

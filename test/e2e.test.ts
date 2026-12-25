@@ -119,6 +119,9 @@ test("AI on the owner's account goes back to be fixed, can't be saved as a secre
   const { run } = await runTo({ mode: "edit", repoId: repo.id, prompt: "add an AI helper" });
   expect(run.error).toBeNull();
   expect(told[2]).toContain("lib/helper.ts:1 (ANTHROPIC_API_KEY)");
+  // Nobody, the owner included, gets the secret that opens visitors' keys.
+  expect((await call("GET", `/api/repos/${repo.id}`)).json.secrets).not.toContain("AI_COOKIE_SECRET");
+  expect((await call("PUT", `/api/repos/${repo.id}/secrets/AI_COOKIE_SECRET`, { value: "mine" })).json.error).toMatch(/nobody can choose it/);
   // The sign-in itself was put back.
   expect(readFileSync(path.join(repo.path, "lib/ai.ts"), "utf8")).toContain("openrouter.ai");
 
@@ -126,7 +129,7 @@ test("AI on the owner's account goes back to be fixed, can't be saved as a secre
   const deploys = app.services.seen.deploys.length;
   put(repo.path, { "lib/mine.ts": 'import OpenAI from "openai";\nexport const c = new OpenAI();\n' });
   const shipped = await runTo({ mode: "ship", repoId: repo.id, prompt: "" });
-  expect(shipped.run.error).toMatch(/run AI on your account: lib\/mine\.ts:2/);
+  expect(shipped.run.error).toMatch(/breaks the AI rule: lib\/mine\.ts:2/);
   expect(app.services.seen.deploys).toHaveLength(deploys);
   expect(execFileSync("git", ["ls-tree", "-r", "--name-only", "main"], { cwd: path.join(remotes, "tester/shared-list.git"), encoding: "utf8" })).not.toContain("lib/mine.ts");
   rmSync(path.join(repo.path, "lib/mine.ts"));
@@ -209,7 +212,7 @@ test("asking is read-only, and stop works", { timeout: patient(60_000) }, async 
   expect((await call("POST", "/api/runs", { mode: "edit", repoId: repo.id, prompt: "again" })).json.error).toMatch(/already has a run/);
   await new Promise((r) => setTimeout(r, 1500));
   await call("POST", `/api/runs/${run.id}/stop`);
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < patient(40); i++) {
     if ((await call("GET", `/api/runs/${run.id}`)).json.run.state !== "running") break;
     await new Promise((r) => setTimeout(r, 100));
   }

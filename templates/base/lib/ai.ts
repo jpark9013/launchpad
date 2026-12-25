@@ -1,14 +1,17 @@
 import "server-only";
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { COOKIE, cookieOptions, unseal } from "@/lib/ai-key";
 
 /**
  * AI on the visitor's own account, never the app owner's. The visitor signs in with OpenRouter,
- * which covers Claude, OpenAI and Gemini, and pays for what they use there. Their key is kept
- * encrypted in a cookie that page scripts can't read, and nowhere else.
+ * which covers Claude, OpenAI and Gemini, and pays for what they use there.
  *
- * Launchpad puts this file and app/api/ai back to their original state before every check, and
- * won't deploy code that reads an AI key of the owner's.
+ * It works the other way round too: the app gets answers, never the visitor's key, and can only
+ * ask while they are using it. So nothing runs on their account from a page load, another site,
+ * a schedule or a stored copy.
+ *
+ * Launchpad puts this file, lib/ai-key.ts and app/api/ai back to their original state before
+ * every check and deploy, and won't deploy code that reaches an AI account any other way.
  */
 export const MODELS = {
   claude: "~anthropic/claude-sonnet-latest",
@@ -16,43 +19,34 @@ export const MODELS = {
   gemini: "~google/gemini-flash-latest",
 } as const;
 
-export const COOKIE = "ai";
-const DAYS = 90;
+/** The most one request may ask for, so a mistake can't empty someone's account. */
+const MAX_TOKENS = 16_000;
 
 /** Thrown when the visitor has to do something first. `status` suits an HTTP response. */
 export class AiError extends Error {
-  status: 401 | 402 | 429 | 502;
+  status: 401 | 402 | 403 | 429 | 502;
   constructor(status: AiError["status"], message: string) {
     super(message);
     this.status = status;
   }
 }
 
-function secret() {
-  const s = process.env.AI_COOKIE_SECRET ?? (process.env.VERCEL ? "" : "local-development-only");
-  if (!s) throw new Error("AI_COOKIE_SECRET is missing. Press Ship in Launchpad to set it.");
-  return createHash("sha256").update(s).digest();
-}
-export function seal(value: string) {
-  const iv = randomBytes(12);
-  const c = createCipheriv("aes-256-gcm", secret(), iv);
-  const body = Buffer.concat([c.update(value, "utf8"), c.final()]);
-  return Buffer.concat([iv, c.getAuthTag(), body]).toString("base64url");
-}
-export function unseal(sealed: string | undefined): string | null {
-  if (!sealed) return null;
-  try {
-    const raw = Buffer.from(sealed, "base64url");
-    const d = createDecipheriv("aes-256-gcm", secret(), raw.subarray(0, 12), { authTagLength: 16 });
-    d.setAuthTag(raw.subarray(12, 28));
-    return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString("utf8");
-  } catch {
-    return null;
-  }
-}
-export const cookieOptions = (seconds = DAYS * 86_400) => ({ httpOnly: true, secure: Boolean(process.env.VERCEL), sameSite: "lax" as const, path: "/", maxAge: seconds });
-
 const key = async () => unseal((await cookies()).get(COOKIE)?.value);
+
+/** Only something the visitor just did on this site may spend on their account. */
+async function assertAsked() {
+  const h = await headers();
+  let asked = h.get("sec-fetch-site") === "same-origin" && h.get("sec-fetch-dest") === "empty";
+  try {
+    // Next.js allows this in server actions and route handlers, and never while drawing a page.
+    const jar = await cookies();
+    if (asked) jar.set(COOKIE, jar.get(COOKIE)!.value, cookieOptions());
+  } catch {
+    asked = false;
+  }
+  if (!asked) throw new AiError(403, "AI only runs when someone asks for it on the page. Call it from a server action, or from a route handler that the page fetches.");
+}
+
 /** Whether this visitor has signed in with an AI account. Pass it to <AiConnect />. */
 export const aiConnected = async () => (await key()) !== null;
 
@@ -66,14 +60,16 @@ export interface AiRequest {
   response_format?: { type: "json_schema"; json_schema: { name: string; strict: true; schema: object } };
 }
 
-/** Sends a chat request on the visitor's account and returns the raw response. */
+/** Sends a chat request on the visitor's account and returns the raw response. Only from a server action or a route handler. */
 export async function ai(request: AiRequest, signal?: AbortSignal): Promise<Response> {
   const k = await key();
   if (!k) throw new AiError(401, "Sign in with your AI account first.");
+  await assertAsked();
+  const { messages, model = MODELS.claude, stream, max_tokens = 4000, response_format } = request;
   const r = await fetch("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     headers: { authorization: `Bearer ${k}`, "content-type": "application/json" },
-    body: JSON.stringify({ model: MODELS.claude, max_tokens: 4000, ...request }),
+    body: JSON.stringify({ messages, model, stream, max_tokens: Math.min(max_tokens, MAX_TOKENS), response_format }),
     signal: AbortSignal.any([AbortSignal.timeout(120_000), ...(signal ? [signal] : [])]),
   });
   if (r.ok) return r;

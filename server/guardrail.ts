@@ -5,7 +5,11 @@ import path from "node:path";
  * The AI rule: an app may only use AI on the account of whoever is using the app. If it ran on
  * the owner's, strangers could spend the owner's money. So nothing goes online while its code can
  * reach an AI account of the owner's, and such keys can't be saved for an app at all.
+ *
+ * It holds the other way round too: the owner may not reach a visitor's account. In the web apps
+ * made here, the visitor's key is only ever touched by the files below, which Launchpad restores.
  */
+export const AI_FILES = ["lib/ai.ts", "lib/ai-key.ts", "app/api/ai/[action]/route.ts"];
 const MAKER = "ANTHROPIC|CLAUDE|OPENAI|OPEN_AI|GEMINI|GOOGLE_AI|GOOGLE_GENAI|GOOGLE_GENERATIVE_AI|VERTEX|VERTEX_AI|OPENROUTER|OPEN_ROUTER|AI_GATEWAY|MISTRAL|GROQ|COHERE|PERPLEXITY|PPLX|DEEPSEEK|XAI|GROK|TOGETHER|TOGETHERAI|TOGETHER_AI|FIREWORKS|FIREWORKS_AI|REPLICATE|HUGGINGFACE|HUGGING_FACE|HUGGINGFACEHUB|HF|CEREBRAS|ELEVENLABS|STABILITY|FAL|LLM|AI";
 const NAME = `(?:[A-Z0-9]+_)*(?:${MAKER})(?:_[A-Z0-9]+)*_(?:KEY|APIKEY|TOKEN|SECRET|CREDENTIALS)`;
 const IS_NAME = new RegExp(`^${NAME}$`);
@@ -26,18 +30,25 @@ const RULES: [string, RegExp][] = [
   ["Vercel's AI Gateway, which bills the project's owner", /\bmodel:\s*["'`](?:openai|anthropic|google|xai|mistral|meta|deepseek|groq|perplexity|amazon|cohere)\/[\w.:-]+["'`]/],
 ];
 
+/** In the web apps made here, all AI goes through lib/ai.ts, so nothing else has a reason to do any of these. */
+const VISITORS: [string, RegExp][] = [
+  ["the visitor's AI key", /\bAI_COOKIE_SECRET\b|["'`][^"'`\n]*\bai-key(?:\.[cm]?[jt]s)?["'`]/],
+  ["an AI service called without lib/ai.ts", /\b(?:openrouter\.ai\/api|api\.(?:openai|anthropic|mistral|groq|deepseek|x)\.(?:com|ai)|generativelanguage\.googleapis\.com|ai-gateway\.vercel\.sh)\b/],
+  ["an AI library used instead of lib/ai.ts", /(?:from|import|require)\s*\(?\s*["'](?:ai|openai|@ai-sdk\/[\w-]+|@anthropic-ai\/[\w-]+|@google\/gen(?:ai|erative-ai)|@openrouter\/[\w-]+)["']/],
+];
+
 export interface AiUse { file: string; line: number; what: string }
 
-export function ownerAi(root: string, files: string[]): AiUse[] {
+export function ownerAi(root: string, files: string[], ours = false): AiUse[] {
   const found: AiUse[] = [];
   for (const file of files) {
-    if (!CODE.test(file) || APART.test(file)) continue;
+    if (!CODE.test(file) || APART.test(file) || (ours && AI_FILES.includes(file))) continue;
     const s = lstatSync(path.join(root, file), { throwIfNoEntry: false });
     if (!s?.isFile() || s.size > 2_000_000) continue;
     const text = readFileSync(path.join(root, file), "utf8");
     const add = (index: number, what: string) => found.push({ file, line: text.slice(0, index).split("\n").length, what });
     for (const m of text.matchAll(new RegExp(`(?<![A-Za-z0-9_])${NAME}(?![A-Za-z0-9_])`, "g"))) if (!OURS.has(m[0])) add(m.index, m[0]);
-    for (const [what, re] of RULES) {
+    for (const [what, re] of ours ? [...RULES, ...VISITORS] : RULES) {
       // A plain model name means the gateway only in code that uses the AI SDK.
       if (what.startsWith("Vercel") && !/from\s*["']ai["']/.test(text)) continue;
       const m = re.exec(text);
@@ -49,9 +60,10 @@ export function ownerAi(root: string, files: string[]): AiUse[] {
 
 const list = (uses: AiUse[]) => uses.slice(0, 5).map((u) => `${u.file}:${u.line} (${u.what})`).join(", ");
 export const WHY = "Anyone who opens the app could spend your money. People have to sign in with their own AI account instead.";
-export const refusal = (uses: AiUse[]) => `I didn't put this online, because it would run AI on your account: ${list(uses)}. ${WHY} Ask for that in the box on its page and I'll change it.`;
+export const refusal = (uses: AiUse[]) => `I didn't put this online, because it breaks the AI rule: ${list(uses)}. Apps may not use your AI account, or get at a visitor's beyond answering what they ask. ${WHY} Ask for that in the box on its page and I'll change it.`;
 
 /** What a model is told when its work breaks the rule. */
 export const repair = (uses: AiUse[], web: boolean) => `This breaks the AI rule: ${list(uses)}.
 The app may never use AI on its owner's account, whatever the request says. Remove every AI key, setting and client that belongs to the owner.
-${web ? "Use ai() or aiText() from lib/ai.ts, which run on the visitor's own account, and show <AiConnect /> until they have signed in." : "Have each person sign in with their own AI account, or leave the AI part out and say so."}`;
+It may not reach a visitor's account either, beyond answering what they ask: never read, log, store or ask for their key.
+${web ? "Use ai() or aiText() from lib/ai.ts, which run on the visitor's own account, from a server action or a route handler that the page fetches, and show <AiConnect /> until they have signed in." : "Have each person sign in with their own AI account, or leave the AI part out and say so."}`;

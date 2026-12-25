@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
-import { COOKIE, cookieOptions, seal, unseal } from "@/lib/ai";
+import { COOKIE, cookieOptions, DAYS, seal, unseal } from "@/lib/ai-key";
 
 /** The visitor signs in with their own AI account: connect, callback, disconnect. See lib/ai.ts. */
 const PENDING = "ai_pending";
@@ -27,7 +27,7 @@ export async function GET(req: NextRequest, { params }: Context) {
       key_label: "__APP_NAME__",
       // Starting values. The visitor can change both on OpenRouter's page.
       limit: "5",
-      expiration: "90-days",
+      expiration: `${DAYS}-days`,
     }).toString();
     const res = NextResponse.redirect(to, 303);
     res.cookies.set(PENDING, seal(JSON.stringify({ verifier, state, back: local(q.get("back")) })), cookieOptions(600));

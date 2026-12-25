@@ -126,7 +126,7 @@ export class CodexSession implements Session {
     const { o } = this;
     const done = await turn(o.repo.path, o.signal);
     try {
-      await settle(o.repo, process.env.CODEX_HOME ?? path.join(homedir(), ".codex"));
+      await settle(o.repo, process.env.CODEX_HOME ?? path.join(homedir(), ".codex"), o.signal);
       let message = opening(o, prompt, !this.thread);
       for (;;) {
         const reply = await this.sendNow(message);
@@ -141,7 +141,7 @@ export class CodexSession implements Session {
 
   private async sendNow({ text: prompt, media }: Message) {
     const { o } = this;
-    const flags = ["--json", "--ignore-user-config", "--ignore-rules", "-m", o.model.id, "--effort", o.effort, "--reasoning-summary", "auto", ...codexPermissions(o.repo, { readOnly: o.readOnly, network: false })];
+    const flags = ["--json", "--ignore-user-config", "--ignore-rules", "-m", o.model.id, "--effort", o.effort, "--reasoning-summary", "auto", ...(await codexPermissions(o.repo, { readOnly: o.readOnly, network: false }))];
     const args = this.thread ? ["exec", "-C", o.repo.path, ...flags, "resume", ...pictures(media), this.thread, "-"] : ["exec", "-C", o.repo.path, ...pictures(media), ...flags, "-"];
     const note = "Your shell has no network access and can't open a port, so installs, production builds and `npm run check` fail in it. Don't run them, whatever is said above; use the type checker and any unit tests. Edit package.json when you need a dependency. After your turn Launchpad installs, runs the full check and sends you any failure.";
     let last = "";
@@ -174,8 +174,12 @@ export async function codexJson(model: string, prompt: string, schema: object, m
   writeFileSync(file, JSON.stringify(schema));
   let text = "";
   const done = await turn(dir, signal);
-  const args = ["exec", "-C", dir, ...pictures(media), "--skip-git-repo-check", "--ephemeral", "--json", "--ignore-user-config", "--ignore-rules", ...codexPermissions({ id: "plan", path: dir }, { readOnly: true, network: false }), "-m", model, "--effort", "medium", "--output-schema", file, "-"];
-  return runCodex(args, prompt, { repoId: "plan", cwd: dir, signal, onEvent: (e) => void (e.item?.type === "agent_message" && e.item.text && (text = e.item.text)) })
-    .then(() => text)
-    .finally(() => (done(), rmSync(dir, { recursive: true, force: true })));
+  try {
+    const args = ["exec", "-C", dir, ...pictures(media), "--skip-git-repo-check", "--ephemeral", "--json", "--ignore-user-config", "--ignore-rules", ...(await codexPermissions({ id: "plan", path: dir }, { readOnly: true, network: false })), "-m", model, "--effort", "medium", "--output-schema", file, "-"];
+    await runCodex(args, prompt, { repoId: "plan", cwd: dir, signal, onEvent: (e) => void (e.item?.type === "agent_message" && e.item.text && (text = e.item.text)) });
+    return text;
+  } finally {
+    done();
+    rmSync(dir, { recursive: true, force: true });
+  }
 }

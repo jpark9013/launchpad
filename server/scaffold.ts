@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { APP_DIR, DATA_DIR } from "./config.ts";
+import { AI_FILES } from "./guardrail.ts";
 import { nearestRegion } from "./deploy/recipe.ts";
 import { cloneDir } from "./platform.ts";
 import { runSandboxed } from "./sandbox.ts";
@@ -63,7 +64,7 @@ export function restoreGate(dir: string, repo: Pick<Repo, "template" | "name">) 
   const from = path.join(TEMPLATES, repo.template === "service" ? "service" : "base");
   cpSync(path.join(from, "scripts/check.mjs"), path.join(dir, "scripts/check.mjs"));
   if (repo.template === "service") return;
-  for (const f of ["lib/ai.ts", "app/api/ai/[action]/route.ts"]) {
+  for (const f of AI_FILES) {
     mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
     writeFileSync(path.join(dir, f), readFileSync(path.join(from, f), "utf8").replace("__APP_NAME__", plain(repo.name, 40) || "App"));
   }

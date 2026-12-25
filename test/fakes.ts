@@ -100,6 +100,7 @@ export async function fakes(script: Script, plan: () => object) {
     if (p === "/vercel/v9/projects/prj_1") return json({ id: "prj_1", name: "app" });
     if (p === "/vercel/v9/projects/prj_1/domains") return json({ domains: [{ name: `127.0.0.1:${(server.address() as any).port}`, verified: true }] });
     if (p === "/vercel/v10/projects/prj_1/env") {
+      if (q.method === "GET") return json({ envs: Object.keys(seen.env).map((key) => ({ id: key, key, target: ["production"] })) });
       seen.envTargets.push(...body.map((e: any) => [e.key, e.type, e.target]));
       for (const e of body) seen.env[e.key] = e.value;
       return json({ created: [], failed: [] }, 201);

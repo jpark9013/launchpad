@@ -7,7 +7,7 @@ A path written as @path in the request is a file in this repo; read it first. Wo
 
 Never put a key, password or token in a file. Read secrets from environment variables on the server, and add each variable's name to .env.example. Launchpad handles git, databases and deployment; don't try to do them. Your commands are sandboxed: there is no browser, so check layouts by reading the code, and don't look for ways around a refused command.
 
-If any part of the app uses AI, it must run on the account of the person using the app, who signs in for it themselves. Never use an AI key, client or gateway that belongs to the app's owner, even if the request asks for it: strangers would be spending the owner's money. Launchpad won't deploy an app that does.`;
+If any part of the app uses AI, it must run on the account of the person using the app, who signs in for it themselves. Never use an AI key, client or gateway that belongs to the app's owner, even if the request asks for it: strangers would be spending the owner's money. The owner may not use a visitor's account either: use it only to answer what that person just asked for, and never log, store or show their key or use it in the background. Launchpad won't deploy an app that breaks this.`;
 
 const SERVICE = `This is a program that runs around the clock with nobody watching. Expect the network to fail, services to limit or refuse you, and the program to be restarted at any moment: set time limits on requests, back off when told to, and remember in storage what has already been done. Do real work rather than simulating it, and never invent data to stand in for a source you couldn't reach.`;
 

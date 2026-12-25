@@ -135,6 +135,9 @@ const PLAN: Record<Run["mode"], Stage[]> = {
   ship: ["commit", "hosting", "deploy", "live"],
 };
 
+/** A web app made here, whose AI all goes through lib/ai.ts. */
+const isWeb = (repo: Repo) => Boolean(repo.template && repo.template !== "service");
+
 export function start(req: RunRequest): Run {
   const repo = req.repoId ? repos.get(req.repoId) : undefined;
   if (req.mode !== "create") {
@@ -523,7 +526,7 @@ class Job {
 
   private async check(repo: Repo): Promise<{ ok: boolean; skipped?: boolean; output: string }> {
     // In someone's own repo only what this run touched: the rest is dealt with when it ships.
-    const uses = ownerAi(repo.path, repo.template ? await trackedAndNew(repo.path) : this.run.changed);
+    const uses = ownerAi(repo.path, repo.template ? await trackedAndNew(repo.path) : this.run.changed, isWeb(repo));
     if (uses.length) {
       this.emit("tool", { name: "check", detail: "AI runs on the visitor's account", ok: false, output: uses.map((u) => `${u.file}:${u.line} ${u.what}`).join("\n") });
       return { ok: false, output: repair(uses, repo.template !== "service") };
@@ -549,6 +552,7 @@ class Job {
   private async ship(repoId: string, message = subject(this.req.prompt) || "Update") {
     let repo = repos.get(repoId)!;
     this.stage("commit");
+    if (repo.template) restoreGate(repo.path, repo); // it may have been edited by hand since the last check
     if (await commitAll(repo, message)) this.log(`Committed: ${message}`);
     // A host that watches GitHub deploys on push, so for anything already online this comes first.
     if (repo.template || repo.vercelProjectId || repo.flyApp || repo.liveUrl) await this.visitorsPay(repo);
@@ -590,7 +594,7 @@ class Job {
 
   /** Stops anything that would let strangers use AI on the owner's account. */
   private async visitorsPay(repo: Repo) {
-    const uses = ownerAi(repo.path, await trackedAndNew(repo.path));
+    const uses = ownerAi(repo.path, await trackedAndNew(repo.path), isWeb(repo));
     if (uses.length) throw new Error(refusal(uses));
     const saved = vault.names(`repo:${repo.id}`).filter((n) => isAiKey(n, vault.get(`repo:${repo.id}`, n) ?? ""));
     if (saved.length) throw new Error(`I didn't put this online, because ${saved.join(" and ")} under Secrets would run AI on your account. ${WHY} Delete ${saved.length > 1 ? "them" : "it"} there, then press Ship.`);
@@ -620,7 +624,11 @@ class Job {
       const domain = await vercel.productionDomain(project.id);
       if (domain) vault.set(scope, "BETTER_AUTH_URL", `${endpoints.liveScheme}://${domain}`);
     }
-    if (repo.template && !vault.has(scope, "AI_COOKIE_SECRET")) vault.set(scope, "AI_COOKIE_SECRET", randomBytes(32).toString("hex"));
+    // Vercel keeps this one so that nobody can read it back, and no copy stays here: with it, the owner could decrypt visitors' AI keys.
+    if (repo.template) {
+      if (vault.has(scope, "AI_COOKIE_SECRET")) vault.delete(scope, "AI_COOKIE_SECRET");
+      if (!(await vercel.hasEnv(project.id, "AI_COOKIE_SECRET"))) await vercel.setEnv(project.id, { AI_COOKIE_SECRET: randomBytes(32).toString("hex") });
+    }
     // Only this repo's scope is read here; provider keys and other repos' secrets have no path to Vercel.
     const names = vault.names(scope);
     await vercel.setEnv(project.id, Object.fromEntries(names.map((n) => [n, vault.get(scope, n)!])));

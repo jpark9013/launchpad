@@ -11,8 +11,9 @@ export function AiConnect({ connected }: { connected: boolean }) {
   useEffect(() => setFailed(new URLSearchParams(window.location.search).get("ai") === "failed"), []);
   if (connected) {
     return (
-      <p className="text-sm">
-        AI runs on your own account.{" "}
+      <p className="max-w-prose text-sm">
+        AI runs on your own account, and only when you ask for it here. You can see what was used, or cancel this app's access, in{" "}
+        <a className="underline" href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">your OpenRouter settings</a>.{" "}
         <button className="min-h-11 underline" onClick={() => void fetch("/api/ai/disconnect", { method: "POST" }).then(() => router.refresh())}>
           Sign out of AI
         </button>
@@ -27,7 +28,7 @@ export function AiConnect({ connected }: { connected: boolean }) {
         Sign in to use AI
       </a>
       <p className="max-w-prose text-sm">
-        You sign in with OpenRouter, which gives you Claude, OpenAI and Gemini models from one account. What you use here is paid from that account.
+        You sign in with OpenRouter, which gives you Claude, OpenAI and Gemini models from one account. What you use here is paid from that account, up to a limit you choose. This site doesn't keep your key.
       </p>
     </div>
   );

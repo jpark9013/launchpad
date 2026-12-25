@@ -72,6 +72,9 @@ export async function setEnv(projectId: string, values: Record<string, string>) 
   if (r.failed?.length) throw new Error(`Vercel didn't accept a variable: ${r.failed[0].error.message}`);
 }
 
+export const hasEnv = async (projectId: string, key: string) =>
+  (await call<{ envs: { key: string; target?: string | string[] }[] }>(`/v10/projects/${projectId}/env`)).envs.some((e) => e.key === key && (!e.target || e.target.includes("production")));
+
 export const removeEnv = async (projectId: string, key: string) => {
   const { envs } = await call<{ envs: { id: string; key: string }[] }>(`/v10/projects/${projectId}/env`);
   for (const e of envs) if (e.key === key) await call(`/v9/projects/${projectId}/env/${e.id}`, { method: "DELETE" });

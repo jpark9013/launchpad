@@ -1,8 +1,9 @@
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import { APP_DIR, DATA_DIR, PORT } from "./config.ts";
 import { repos } from "./db.ts";
 import { hasTool, isInside, killTree, npmTool, OS, real, toolPath } from "./platform.ts";
@@ -129,19 +130,23 @@ let windowsMode: "mxc" | "elevated" = "elevated";
  * readable even when denied, so each .env gets a rule of its own. And Node looks up every folder
  * above a script, so those may be looked at (not listed or read). Its rules also stay on the
  * folders after a run, so one that an earlier run put on a parent of this repo is taken off.
+ * Windows can take a minute over a big folder, and the app has to keep answering meanwhile.
  */
-const seen = new Set<string>();
-function windowsAccess(root: string, home: string, env: string[], hide: boolean) {
+const seen = new Map<string, Promise<void>>();
+async function windowsAccess(root: string, home: string, env: string[], hide: boolean) {
   if (windowsMode !== "elevated") return;
   const group = "CodexSandboxUsers";
-  const set = (...args: string[]) => execFileSync("icacls.exe", args, { stdio: "ignore", windowsHide: true });
-  for (const f of env) hide ? set(f, "/deny", `${group}:(R)`) : set(f, "/remove:d", group);
+  const set = (...args: string[]) => promisify(execFile)("icacls.exe", args, { windowsHide: true });
+  for (const f of env) await (hide ? set(f, "/deny", `${group}:(R)`) : set(f, "/remove:d", group));
   for (const start of [root, path.join(home, "tmp"), nodeDir()]) {
     for (let dir = path.dirname(start); dir !== path.dirname(dir); dir = path.dirname(dir)) {
-      if (seen.has(dir) || !isInside(dir, path.dirname(homedir()))) continue;
-      seen.add(dir);
-      set(dir, "/remove:d", group);
-      set(dir, "/grant", `${group}:(X,RA)`);
+      if (!isInside(dir, path.dirname(homedir()))) continue;
+      // Kept as a promise, so another agent that needs the same folder waits for it too.
+      if (!seen.has(dir)) seen.set(dir, set(dir, "/remove:d", group).then(async () => void (await set(dir, "/grant", `${group}:(X,RA)`))));
+      await seen.get(dir)!.catch((e) => {
+        seen.delete(dir);
+        throw e;
+      });
     }
   }
 }
@@ -190,19 +195,27 @@ export async function turn(repoPath: string, signal?: AbortSignal): Promise<() =
  * above on the same folder. So after a change of repo it first runs nothing, to get that over with.
  */
 const settled = new Map<string, string>();
-export async function settle(repo: { id: string; path: string }, codexHome: string) {
+export async function settle(repo: { id: string; path: string }, codexHome: string, signal?: AbortSignal) {
   if (OS !== "windows" || windowsMode !== "elevated") return;
   const place = teamOf(real(repo.path));
   if (settled.get(codexHome) === place) return;
   const [file, ...first] = CODEX;
-  const args = [...first, "sandbox", ...codexPermissions(repo, { readOnly: false, network: true }), "-P", "launchpad", "-C", repo.path, "--", "cmd.exe", "/d", "/c", "exit"];
-  await new Promise<void>((done) => execFile(file, args, { cwd: repo.path, env: { ...cleanEnv(sandboxHome(repo.id)), CODEX_HOME: codexHome }, timeout: 60_000, windowsHide: true }, () => done()));
+  const args = [...first, "sandbox", ...(await codexPermissions(repo, { readOnly: false, network: true })), "-P", "launchpad", "-C", repo.path, "--", "cmd.exe", "/d", "/c", "exit"];
+  await new Promise<void>((resolve) => {
+    // Rewriting the rules on a big folder can take half a minute, so Stop has to work here too.
+    const stop = () => killTree(child);
+    const done = () => (signal?.removeEventListener("abort", stop), resolve());
+    const child = execFile(file, args, { cwd: repo.path, env: { ...cleanEnv(sandboxHome(repo.id)), CODEX_HOME: codexHome }, timeout: 60_000, windowsHide: true }, done);
+    if (signal?.aborted) stop();
+    signal?.addEventListener("abort", stop, { once: true });
+  });
+  signal?.throwIfAborted(); // half done, so not settled
   seen.clear();
   settled.set(codexHome, place);
 }
 
 /** The same limits as the Seatbelt profile, as settings for Codex's own sandbox. */
-export function codexPermissions(repo: { id: string; path: string }, o: { readOnly: boolean; network: boolean; readEnv?: boolean }) {
+export async function codexPermissions(repo: { id: string; path: string }, o: { readOnly: boolean; network: boolean; readEnv?: boolean }) {
   const home = sandboxHome(repo.id);
   const root = real(repo.path);
   const fsRules: Record<string, unknown> = {};
@@ -214,7 +227,7 @@ export function codexPermissions(repo: { id: string; path: string }, o: { readOn
   if (OS === "linux" && !fsRules["/tmp"]) fsRules[":slash_tmp"] = "read";
   fsRules[home] = "write";
   const hidden = envFiles(root);
-  if (OS === "windows") windowsAccess(root, home, hidden, !o.readEnv);
+  if (OS === "windows") await windowsAccess(root, home, hidden, !o.readEnv);
   for (const dir of Object.keys(fsRules)) seen.delete(dir);
   if (!o.readEnv) for (const f of hidden) fsRules[f] = "deny";
   const env = Object.fromEntries(["", ".local", ".*.local", ".production", ".development"].map((e) => [`**/.env${e}`, "deny"]));
@@ -303,14 +316,14 @@ export async function runSandboxed(o: {
 }): Promise<CommandResult> {
   const done = await turn(o.repoPath, o.signal);
   try {
-    await settle({ id: o.repoId, path: real(o.repoPath) }, sandboxHome("codex"));
+    await settle({ id: o.repoId, path: real(o.repoPath) }, sandboxHome("codex"), o.signal);
     return await runNow(o);
   } finally {
     done();
   }
 }
 
-function runNow(o: Parameters<typeof runSandboxed>[0]) {
+async function runNow(o: Parameters<typeof runSandboxed>[0]) {
   const repo = real(o.repoPath);
   const home = sandboxHome(o.repoId);
   let file = "/usr/bin/sandbox-exec";
@@ -323,7 +336,7 @@ function runNow(o: Parameters<typeof runSandboxed>[0]) {
     writeFileSync(script, `${OS === "windows" ? "trap 'code=$?; kill $(jobs -p) 2>/dev/null; exit $code' EXIT\n" : ""}${o.command}\n`);
     const [codex, ...first] = CODEX;
     file = codex;
-    args = [...first, "sandbox", ...codexPermissions({ id: o.repoId, path: repo }, { readOnly: false, network: true, readEnv: o.readEnv }), "-P", "launchpad", "-C", repo, "--", bash(), script];
+    args = [...first, "sandbox", ...(await codexPermissions({ id: o.repoId, path: repo }, { readOnly: false, network: true, readEnv: o.readEnv })), "-P", "launchpad", "-C", repo, "--", bash(), script];
   }
   const env = { ...cleanEnv(home), ...o.env, ...(SEATBELT ? {} : { CODEX_HOME: sandboxHome("codex") }) };
   return collect(spawn(file, args, { cwd: repo, env, detached: OS !== "windows", stdio: ["ignore", "pipe", "pipe"] }), o);

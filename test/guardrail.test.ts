@@ -32,6 +32,21 @@ test("the AI rule leaves alone visitors' own accounts and everything that isn't 
   expect(["STRIPE_SECRET_KEY", "DATABASE_URL", "AI_COOKIE_SECRET", "GOOGLE_MAPS_KEY"].some((n) => isAiKey(n))).toBe(false);
 });
 
+test("in an app made here, a visitor's AI account is reached only through lib/ai.ts", () => {
+  const dir = tmp();
+  const bad = {
+    "a.ts": 'import { unseal } from "@/lib/ai-key";',
+    "b.ts": 'const { unseal } = await import("../lib/ai-key.ts");',
+    "c.ts": "process.env.AI_COOKIE_SECRET",
+    "d.ts": 'fetch("https://openrouter.ai/api/v1/chat/completions", { headers: { authorization: pasted } })',
+    "e.ts": 'import { createOpenAI } from "@ai-sdk/openai"; createOpenAI({ apiKey: pasted });',
+    "f.ts": 'import OpenAI from "openai"; new OpenAI({ apiKey: pasted });',
+  };
+  const fine = { "lib/ai.ts": 'import { unseal } from "@/lib/ai-key";', "lib/ai-key.ts": "process.env.AI_COOKIE_SECRET", "app/page.tsx": 'import { aiConnected } from "@/lib/ai"; const a = "openrouter.ai/settings/keys";' };
+  put(dir, { ...bad, ...fine });
+  expect(ownerAi(dir, [...Object.keys(bad), ...Object.keys(fine)], true).map((u) => u.file)).toEqual(Object.keys(bad));
+});
+
 test("who may show a site in a frame", () => {
   const ok = (h: Record<string, string>) => framable(new Headers(h), "http://127.0.0.1:4321");
   expect(ok({})).toBe(true);
