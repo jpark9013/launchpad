@@ -6,6 +6,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import path from "node:path";
 import { app, BrowserWindow, dialog, Menu, safeStorage, session, shell } from "electron";
+import { findRunning, stopRunning } from "./running.mjs";
 
 /**
  * The desktop shell. It starts the same server that `npm start` runs, using the Node that ships
@@ -44,9 +45,7 @@ function show() {
 
 async function start() {
   menu();
-  // Launchpad may already be running from a terminal. Two servers on one database would clash, so share it.
-  const running = await tokenAt(FIRST_PORT);
-  const link = running ?? (await launch());
+  const link = (await share()) ?? (await launch());
   origin = new URL(link).origin;
   // The page may use the clipboard for keys and codes, and nothing else.
   const allowed = new Set(["clipboard-read", "clipboard-sanitized-write"]);
@@ -55,6 +54,24 @@ async function start() {
   session.defaultSession.setPermissionRequestHandler((_, permission, done, details) => done(allowed.has(permission) && ours(details.requestingUrl)));
   session.defaultSession.setPermissionCheckHandler((_, permission, from) => allowed.has(permission) && ours(from));
   open(link);
+}
+
+/**
+ * Launchpad may already be running from a terminal. Two servers on one database would clash, so
+ * the same version is shared. Another version would show its own, different screens in this window.
+ */
+async function share() {
+  const running = await findRunning(DATA, FIRST_PORT);
+  if (!running || running.version === app.getVersion()) return running?.link;
+  const { response } = await dialog.showMessageBox({
+    type: "question",
+    message: "Another version of Launchpad is already running",
+    detail: `It was started from a terminal${running.version ? ` and is version ${running.version}` : " and is an older version"}. This is ${app.getVersion()}. Close the other one to use this one; your projects and settings stay.${running.working ? `\n\nIt's working on ${running.working === 1 ? "a request" : `${running.working} requests`}, which would stop. The files changed so far are kept.` : ""}`,
+    buttons: [`Close it and open ${app.getVersion()}`, "Show the other one", "Quit"], defaultId: running.working ? 1 : 0, cancelId: 2,
+  });
+  if (response === 1) return running.link;
+  if (response === 2) return app.exit(0), new Promise(() => {});
+  await stopRunning(running);
 }
 
 function open(link = origin) {
@@ -75,15 +92,6 @@ function open(link = origin) {
   w.once("ready-to-show", () => w.show());
   w.on("closed", () => (window = undefined));
   void w.loadURL(link);
-}
-
-/** The sign-in link of a Launchpad already running on this data, if there is one. */
-async function tokenAt(/** @type {number} */ port) {
-  const file = path.join(DATA, "session-token");
-  if (!existsSync(file)) return null;
-  const token = readFileSync(file, "utf8").trim();
-  const r = await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { cookie: `launchpad=${token}` }, signal: AbortSignal.timeout(3000) }).catch(() => null);
-  return r?.ok && r.headers.get("content-type")?.includes("json") ? `http://127.0.0.1:${port}/?k=${token}` : null;
 }
 
 const free = (/** @type {number} */ port) =>

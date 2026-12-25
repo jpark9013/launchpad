@@ -97,13 +97,13 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
             </div>
           )}
           <select aria-label="How to choose the model and agents" title="Auto decides the model, thinking level and number of agents from what you write" value={priority} onChange={(e) => (setPriority(e.target.value as Choice), setManual(""), setAgents(""))} className="min-h-9 rounded-md bg-sunk px-2 font-medium">
-            {PRIORITIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            {PRIORITIES.map(([v, l]) => <option key={v} value={v}>{v === "auto" ? "Auto: model and agents" : l}</option>)}
           </select>
           {mode === "create" && (
             <select aria-label="What to build" title="An always-on program is a bot, scraper or scheduled job. It runs on Fly.io." value={kind} onChange={(e) => setKind(e.target.value)} className="min-h-9 rounded-md bg-sunk px-2 font-medium">
               <option value="">Kind: decide for me</option>
               <option value="web">Kind: website or app</option>
-              <option value="service">Kind: always-on program</option>
+              <option value="service">Kind: always-on program (Fly.io)</option>
             </select>
           )}
           {mode === "create" && kind !== "service" && (
@@ -126,7 +126,7 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
           <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-1.5 text-left text-soft hover:text-ink">
             <span>
               {custom ? "Your settings: " : "Will likely use "}
-              <strong className="font-semibold text-ink">{route.agents! > 1 ? `${route.agents} agents led by ${best.label}` : best.label}</strong>
+              <strong className="font-semibold text-ink">{route.agents! > 1 ? `${route.agents} agents led by ${best.label}` : `one agent, ${best.label}`}</strong>
               {`, ${best.effort} effort, ${best.provider === "chatgpt" ? "on your plan" : `about ${money(crew?.cost ?? best.cost)}`}, ${minutes(crew?.minutes ?? best.minutes)}`}
             </span>
             <ChevronDown className={`size-4 ${open ? "rotate-180" : ""}`} />

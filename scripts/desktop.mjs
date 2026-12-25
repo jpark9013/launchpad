@@ -55,7 +55,7 @@ await build({
     // The server runs in its own Node, which can't read Electron's archive format.
     asar: false,
     npmRebuild: false,
-    files: ["desktop/main.mjs", "server", { from: "release/work/dist", to: "dist" }, "package.json"],
+    files: ["desktop/main.mjs", "desktop/running.mjs", "server", { from: "release/work/dist", to: "dist" }, "package.json"],
     extraResources: [{ from: "release/work/node", to: "node" }, { from: "templates", to: "app/templates", filter: ["**/*", "!**/node_modules", "!**/.next", "!**/.data"] }],
     artifactName: "Launchpad-${version}-${os}-${arch}.${ext}",
     icon: "desktop/icon.png",

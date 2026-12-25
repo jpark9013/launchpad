@@ -2,32 +2,32 @@
 @import "@fontsource-variable/schibsted-grotesk";
 @import "@fontsource-variable/jetbrains-mono";
 
+/* Each color is for light, then dark. The theme only switches color-scheme. */
 :root {
-  --bg: #eff2f0;
-  --panel: #ffffff;
-  --sunk: #e6ebe8;
-  --ink: #17211d;
-  --soft: #55635d;
-  --line: #d3dbd7;
+  --bg: light-dark(#eff2f0, #111513);
+  --panel: light-dark(#ffffff, #1a201d);
+  --sunk: light-dark(#e6ebe8, #0c0f0e);
+  --ink: light-dark(#17211d, #e9efec);
+  --soft: light-dark(#55635d, #9aaaa3);
+  --line: light-dark(#d3dbd7, #2f3934);
   --go: #ffd21f;
   --go-ink: #17211d;
-  --ok: #14744a;
-  --bad: #b3271e;
-  color-scheme: light;
+  --ok: light-dark(#14744a, #4fc48c);
+  --bad: light-dark(#b3271e, #ff8a7e);
+  color-scheme: light dark;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #111513;
-    --panel: #1a201d;
-    --sunk: #0c0f0e;
-    --ink: #e9efec;
-    --soft: #9aaaa3;
-    --line: #2f3934;
-    --ok: #4fc48c;
-    --bad: #ff8a7e;
-    color-scheme: dark;
-  }
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+/* Also on the samples in Settings. All are light enough for the same dark text. */
+[data-accent="yellow"] { --go: #ffd21f; }
+[data-accent="coral"] { --go: #ffab8f; }
+[data-accent="mint"] { --go: #86e0b6; }
+[data-accent="sky"] { --go: #8ccbff; }
+[data-accent="lilac"] { --go: #cbb5ff; }
+/* Everything is measured from this, so spacing grows with the text. */
+:root[data-size="small"] { font-size: 90%; }
+:root[data-size="large"] { font-size: 112.5%; }
+:root[data-size="huge"] { font-size: 125%; }
 @theme inline {
   --color-bg: var(--bg);
   --color-panel: var(--panel);
@@ -43,7 +43,7 @@
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
 }
 @layer base {
-  body { background: var(--bg); color: var(--ink); font-size: 15px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  body { background: var(--bg); color: var(--ink); font-size: 0.9375rem; line-height: 1.5; -webkit-font-smoothing: antialiased; }
   button:not(:disabled), select, summary { cursor: pointer; }
   :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   h1, h2, h3 { text-wrap: balance; }

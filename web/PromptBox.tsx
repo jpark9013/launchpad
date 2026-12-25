@@ -224,7 +224,7 @@ export function PromptBox({ draft, repoId, onSend, label, placeholder, rows = 3,
       )}
       <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
         <input ref={picker} type="file" multiple hidden onChange={(e) => (void add([...(e.target.files ?? [])]), (e.target.value = ""))} />
-        <button type="button" className="grid size-9 place-items-center rounded-md hover:bg-sunk" aria-label="Attach pictures or files" title="Attach pictures or files. You can also paste or drop them here." onClick={() => picker.current?.click()}><Paperclip className="size-4.5" /></button>
+        <button type="button" className="flex min-h-9 items-center gap-1.5 rounded-md px-2 font-medium hover:bg-sunk" aria-label="Attach pictures or files" title="Attach pictures or files. You can also paste or drop them here." onClick={() => picker.current?.click()}><Paperclip className="size-4.5" /> Attach</button>
         {repoId && <button type="button" className="grid size-9 place-items-center rounded-md hover:bg-sunk" aria-label="Point at a file in the repo" title="Point at a file in the repo" onClick={() => (setClosed(false), write(`${text.slice(0, caret)}${/\S$/.test(before) ? " " : ""}@${text.slice(caret)}`, caret + (/\S$/.test(before) ? 2 : 1)))}><AtSign className="size-4.5" /></button>}
         {children}
       </div>
