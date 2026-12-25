@@ -38,8 +38,8 @@ function walk(root: string, dir = "", depth = 0, out: string[] = []): string[] {
   }
   for (const e of entries) {
     if (out.length >= 5000) break;
-    if (e.isFile()) out.push(path.join(dir, e.name));
-    else if (e.isDirectory() && depth < 5 && !SKIP.test(e.name)) walk(root, path.join(dir, e.name), depth + 1, out);
+    if (e.isFile()) out.push(path.posix.join(dir, e.name));
+    else if (e.isDirectory() && depth < 5 && !SKIP.test(e.name)) walk(root, path.posix.join(dir, e.name), depth + 1, out);
   }
   return out;
 }

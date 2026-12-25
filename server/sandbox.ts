@@ -1,9 +1,9 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { DATA_DIR, PORT } from "./config.ts";
+import { APP_DIR, DATA_DIR, PORT } from "./config.ts";
 import { repos } from "./db.ts";
 import { hasTool, isInside, killTree, npmTool, OS, real, toolPath } from "./platform.ts";
 
@@ -80,6 +80,9 @@ const OUTSIDE = {
   windows: [],
 }[OS];
 
+/** Codex starts itself again inside the sandbox, so its own program has to stay readable. */
+const CODEX_FILES = process.env.LAUNCHPAD_CODEX ? path.dirname(process.env.LAUNCHPAD_CODEX) : real(path.join(APP_DIR, "node_modules", "@openai"));
+
 /** Files that hold a person's local secrets. */
 export const isEnv = (name: string) => /^\.env($|\.)/i.test(name) && !/\.(example|sample|template)$/i.test(name);
 
@@ -104,6 +107,26 @@ function envFiles(dir: string, depth = 0): string[] {
  */
 let windowsMode: "mxc" | "elevated" = "elevated";
 
+/**
+ * Two things Codex leaves out in its administrator-approved mode. A file inside the repo stays
+ * readable even when denied, so each .env gets a rule of its own. And Node looks up every folder
+ * above a script, so those may be looked at (not listed or read).
+ */
+const seen = new Set<string>();
+function windowsAccess(root: string, home: string, env: string[], hide: boolean) {
+  if (windowsMode !== "elevated") return;
+  const group = "CodexSandboxUsers";
+  const set = (...args: string[]) => execFileSync("icacls.exe", args, { stdio: "ignore", windowsHide: true });
+  for (const f of env) hide ? set(f, "/deny", `${group}:(R)`) : set(f, "/remove:d", group);
+  for (const start of [root, home, nodeDir()]) {
+    for (let dir = path.dirname(start); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+      if (seen.has(dir) || !isInside(dir, path.dirname(homedir()))) continue;
+      seen.add(dir);
+      set(dir, "/grant", `${group}:(X,RA)`);
+    }
+  }
+}
+
 /** The same limits as the Seatbelt profile, as settings for Codex's own sandbox. */
 export function codexPermissions(repo: { id: string; path: string }, o: { readOnly: boolean; network: boolean; readEnv?: boolean }) {
   const home = sandboxHome(repo.id);
@@ -111,9 +134,11 @@ export function codexPermissions(repo: { id: string; path: string }, o: { readOn
   const fsRules: Record<string, unknown> = {};
   const others = repos.all().map((r) => r.path).filter((p) => !isInside(root, p));
   const users = OS === "mac" ? [] : [path.dirname(homedir())].filter((p) => p !== path.parse(p).root);
-  for (const dir of [...users, homedir(), real(DATA_DIR), ...OUTSIDE, ...others]) denyAround(dir, [root, home, nodeDir()], fsRules);
+  for (const dir of [...users, homedir(), real(DATA_DIR), ...OUTSIDE, ...others]) denyAround(dir, [root, home, nodeDir(), CODEX_FILES], fsRules);
   fsRules[home] = "write";
-  if (!o.readEnv) for (const f of envFiles(root)) fsRules[f] = "deny";
+  const hidden = envFiles(root);
+  if (OS === "windows") windowsAccess(root, home, hidden, !o.readEnv);
+  if (!o.readEnv) for (const f of hidden) fsRules[f] = "deny";
   const env = Object.fromEntries(["", ".local", ".*.local", ".production", ".development"].map((e) => [`**/.env${e}`, "deny"]));
   fsRules[":workspace_roots"] = { ".": o.readOnly ? "read" : "write", ...(o.readEnv ? {} : env) };
   const toml = (v: unknown): string => (typeof v === "string" ? JSON.stringify(v) : `{${Object.entries(v as object).map(([k, x]) => `${JSON.stringify(k)}=${toml(x)}`).join(",")}}`);
@@ -173,7 +198,7 @@ export interface CommandResult {
   timedOut: boolean;
 }
 
-export function runSandboxed(o: {
+export async function runSandboxed(o: {
   repoId: string;
   repoPath: string;
   command: string;
@@ -192,7 +217,8 @@ export function runSandboxed(o: {
   else {
     // From a file, because Windows would mangle the quotes in a long argument.
     const script = path.join(home, "tmp", `run-${randomUUID()}.sh`);
-    writeFileSync(script, `${o.command}\n`);
+    // Windows can't stop a group of processes at once, so there the shell ends what it left running.
+    writeFileSync(script, `${OS === "windows" ? "trap 'code=$?; kill $(jobs -p) 2>/dev/null; exit $code' EXIT\n" : ""}${o.command}\n`);
     const [codex, ...first] = CODEX;
     file = codex;
     args = [...first, "sandbox", ...codexPermissions({ id: o.repoId, path: repo }, { readOnly: false, network: true, readEnv: o.readEnv }), "-P", "launchpad", "-C", repo, "--", bash(), script];
@@ -222,8 +248,9 @@ async function checkSandbox() {
   for (const mode of OS === "windows" ? (["mxc", "elevated"] as const) : [windowsMode]) {
     windowsMode = mode;
     output = await runSandboxed({ repoId: "probe", repoPath: dir, command: probe, timeoutMs: 90_000 }).then((r) => r.output, (e: Error) => e.message);
-    if (/^works\s/m.test(output)) return /visible-(env|data)/.test(output) ? stop("Its sandbox isn't hiding private files, so Launchpad won't run code written by a model.") : { problem: null, fixable: false };
+    if (/^works\s/m.test(output) && !/visible-(env|data)/.test(output)) return { problem: null, fixable: false };
   }
+  if (/visible-(env|data)/.test(output)) return stop("Its sandbox isn't hiding private files, so Launchpad won't run code written by a model.");
   const details = `Details: ${output.trim().slice(-300)}`;
   if (OS === "windows") return stop("Code written by a model runs in a sandbox that can't reach your other files. Windows needs your approval once to set it up: it adds two restricted accounts and a firewall rule.", true);
   if (OS === "linux" && hasTool("apt-get")) return stop(`Code written by a model runs in a sandbox that can't reach your other files. It needs the bubblewrap package${/uid map|namespace/i.test(output) ? " and permission from AppArmor to use it" : ""}. ${details}`, hasTool("pkexec"));
