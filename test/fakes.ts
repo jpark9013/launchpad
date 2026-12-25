@@ -10,7 +10,7 @@ export interface Turn {
 export type Script = (turn: { provider: string; model: string; body: any; n: number }) => Turn | Promise<Turn>;
 
 export async function fakes(script: Script, plan: () => object) {
-  const seen = { requests: [] as { path: string; method: string; body: any }[], uploads: new Map<string, string>(), env: {} as Record<string, string>, fly: { apps: ["taken"], secrets: {} as Record<string, string | null>, state: "started", auth: new Set<string>() }, gone: [] as string[], power: [] as string[], limits: {} as Record<string, string>, siteHeaders: { "content-type": "text/html" } as Record<string, string>, envTargets: [] as any[], deploys: [] as any[], models: [] as string[] };
+  const seen = { requests: [] as { path: string; method: string; body: any }[], uploads: new Map<string, string>(), env: {} as Record<string, string>, fly: { apps: ["taken"], secrets: {} as Record<string, string | null>, state: "started", events: [] as object[], auth: new Set<string>() }, gone: [] as string[], power: [] as string[], limits: {} as Record<string, string>, siteHeaders: { "content-type": "text/html" } as Record<string, string>, site: {} as Record<string, [number, string]>, envTargets: [] as any[], deploys: [] as any[], models: [] as string[] };
   let n = 0;
   let failBuilds = 0;
   const read = async (q: IncomingMessage) => {
@@ -90,7 +90,7 @@ export async function fakes(script: Script, plan: () => object) {
       if (what === "secrets") return Object.assign(seen.fly.secrets, body.values), json({ secrets: [] });
       if (action?.endsWith("cordon")) return seen.power.push(`fly ${action}`), json({ ok: true });
       if (action) return (seen.fly.state = action === "stop" ? "stopped" : "started"), json({ ok: true });
-      if (what === "machines") return json([{ id: "m1", state: seen.fly.state, region: "iad", created_at: "2026-12-25T00:00:00Z", updated_at: "2026-12-25T00:00:00Z", config: { guest: { cpu_kind: "shared", cpus: 1, memory_mb: 256 } } }]);
+      if (what === "machines") return json([{ id: "m1", state: seen.fly.state, events: seen.fly.events, region: "iad", created_at: "2026-12-25T00:00:00Z", updated_at: "2026-12-25T00:00:00Z", config: { guest: { cpu_kind: "shared", cpus: 1, memory_mb: 256 } } }]);
       return json({ id: "a", name: app });
     }
     if (p === "/vercel/v2/user") return json({ user: { username: "tester", defaultTeamId: "team_1" } });
@@ -115,6 +115,7 @@ export async function fakes(script: Script, plan: () => object) {
     if (/events$/.test(p)) return json([{ created: 1, type: "stdout", text: "Installing…" }]);
     if (p === "/vercel/v6/deployments") return json({ deployments: seen.deploys.map((_, i) => ({ uid: `dpl_${i + 1}`, url: "x.vercel.app", readyState: "READY", target: "production", created: Date.now() })) });
     // The "live site"
+    if (seen.site[p]) return s.writeHead(seen.site[p][0], seen.site[p][1].startsWith("<") ? seen.siteHeaders : { "content-type": "application/json" }).end(seen.site[p][1]);
     if (p === "/") return s.writeHead(200, seen.siteHeaders).end("ok");
     if (p === "/api/auth/sign-in/email") return json({ message: "Invalid email or password" }, 401);
     json({ error: { message: `unhandled ${q.method} ${p}` } }, 404);

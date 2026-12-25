@@ -1,5 +1,5 @@
-import { Activity, Plus, Settings2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Activity, FolderInput, Plus, Settings2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { usePoll, type Connections, type LiveRepo, type Run } from "./api.ts";
 import { Home } from "./Home.tsx";
 import { Import } from "./Import.tsx";
@@ -29,11 +29,26 @@ export function App() {
   const { data: about } = usePoll<{ version: string; update: { version: string; url: string } | null }>("/api/version", 6 * 3600_000);
   const [, page, id] = route.split("/");
 
+  // Says so when something finishes while you're looking at something else.
+  const was = useRef(new Set<string>());
+  useEffect(() => {
+    const now = state.data?.runs ?? [];
+    for (const r of now) {
+      if (r.state === "running" || !was.current.has(r.id) || document.hasFocus() || !("Notification" in window) || Notification.permission !== "granted") continue;
+      const repo = state.data!.repos.find((x) => x.id === r.repoId)?.name ?? "Launchpad";
+      new Notification(`${repo}: ${{ succeeded: "done", failed: "failed", cancelled: "stopped" }[r.state]}`, { body: (r.error ?? r.summary ?? r.prompt).slice(0, 160), tag: r.id }).onclick = () => (window.focus(), go(`/run/${r.id}`));
+    }
+    was.current = new Set(now.filter((r) => r.state === "running").map((r) => r.id));
+  }, [state.data]);
+
   const reload = () => void state.reload();
   if (!state.data || !links.data) {
     return <p className="p-8 text-soft">{state.error || links.error || "Loading…"}</p>;
   }
   const s = state.data;
+  // A run belongs to an app, so it opens inside that app's page.
+  const run = page === "run" ? s.runs.find((r) => r.id === id) : undefined;
+  const at = page === "repo" ? id : (run?.repoId ?? "");
   const c = links.data;
   const going = s.runs.filter((r) => r.state === "running").length;
 
@@ -47,6 +62,7 @@ export function App() {
             <Settings2 className="size-4.5" />
           </a>
         </div>
+        <div className="px-3 pb-3"><a href="#/new" className="btn-go w-full"><Plus className="size-4" /> New app</a></div>
         <ul className="min-h-0 flex-1 overflow-y-auto px-2 max-md:flex max-md:gap-1 max-md:pb-3">
           <li className="shrink-0 md:mb-2">
             <a href="#/running" aria-current={page === "running" ? "page" : undefined} className="flex min-h-9 items-center gap-2 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
@@ -56,7 +72,7 @@ export function App() {
           </li>
           {s.repos.map((r) => (
             <li key={r.id} className="shrink-0">
-              <a href={`#/repo/${r.id}`} aria-current={page === "repo" && id === r.id ? "page" : undefined} className="flex min-h-9 items-center gap-2.5 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
+              <a href={`#/repo/${r.id}`} aria-current={at === r.id ? "page" : undefined} className="flex min-h-9 items-center gap-2.5 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
                 <Dot state={repoState(r).tone} />
                 <span className="truncate">{r.name}</span>
               </a>
@@ -65,24 +81,24 @@ export function App() {
         </ul>
         <div className="space-y-2 p-3 max-md:hidden">
           {about?.update && <a href={about.update.url} target="_blank" rel="noreferrer" className="link block px-1 text-center font-medium">Version {about.update.version} is ready to download</a>}
-          <a href="#/import" className="btn w-full"><Plus className="size-4" /> Import a repo</a>
+          <a href="#/import" className="btn w-full"><FolderInput className="size-4" /> Import a repo</a>
           {about && <p className="text-center text-sm text-soft">Version {about.version}</p>}
         </div>
       </nav>
       <main className="min-w-0">
         {state.error && <p role="alert" className="border-b border-line bg-panel px-6 py-2 text-bad">{state.error}</p>}
-        {page === "repo" ? (
-          <RepoPage key={id} id={id} connections={c} onChange={reload} />
+        {at ? (
+          <RepoPage key={at} id={at} runId={page === "run" && run!.mode !== "create" || run?.state === "failed" ? id : undefined} connections={c} onChange={reload} />
         ) : page === "run" ? (
-          <div className="mx-auto max-w-4xl p-5 md:p-8"><RunView key={id} id={id} repo={s.repos.find((r) => r.id === s.runs.find((x) => x.id === id)?.repoId)} onChange={reload} /></div>
+          <div className="mx-auto max-w-4xl p-5 md:p-8"><RunView key={id} id={id} onChange={reload} /></div>
         ) : page === "settings" ? (
           <SettingsPage connections={c} reload={() => void links.reload()} />
         ) : page === "running" ? (
-          <Running />
+          <Running repos={s.repos} />
         ) : page === "import" ? (
           <Import parent={s.parent} onDone={reload} />
         ) : (
-          <Home state={s} connections={c} onChange={reload} onConnect={() => void links.reload()} />
+          <Home key={page} fresh={page === "new"} state={s} connections={c} onChange={reload} onConnect={() => void links.reload()} />
         )}
       </main>
     </div>

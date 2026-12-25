@@ -8,7 +8,7 @@ import { fakes, type Script } from "./fakes.ts";
 import { tmp } from "./helpers.ts";
 
 /** The real server in its own process, with every outside service faked. */
-export function launch() {
+export function launch(env: Record<string, string> = {}) {
   const parent = tmp();
   const remotes = tmp();
   const PORT = 20_000 + Math.floor(Math.random() * 20_000);
@@ -66,7 +66,7 @@ else { console.error('gh: Not Found (HTTP 404) This API operation needs the "use
 console.log(JSON.stringify({ plan: "hobby", allowances: [{ name: "Fast Data Transfer", used: 95, limit: 100, unit: "GB", period: "rolling_30_days", overage: "blocked" }] }));`);
     // And for Fly.io's: it notes what it was given, and fails a deploy when told to.
     const flyctl = path.join(tmp(), "flyctl.mjs");
-    writeFileSync(flyctl, `import { appendFileSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+    writeFileSync(flyctl, `import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const a = process.argv.slice(2), root = ${JSON.stringify(remotes)};
 const what = a.slice(0, 2).join(" ");
 const token = process.env.FLY_API_TOKEN;
@@ -77,7 +77,7 @@ else if (what === "tokens create") console.log(JSON.stringify({ token: "FlyV1 fm
 else if (a[0] === "logs") console.log("app log line with " + token);
 else if (a[0] === "deploy") {
   appendFileSync(root + "/fly-deploys", JSON.stringify({ args: a, files: readdirSync(".", { recursive: true }).sort() }) + "\\n");
-  if (existsSync(root + "/fly-fail")) { rmSync(root + "/fly-fail"); console.error("Error: the build failed: missing module"); process.exit(1); }
+  if (existsSync(root + "/fly-fail")) { const times = Number(readFileSync(root + "/fly-fail", "utf8") || 1); if (times > 1) writeFileSync(root + "/fly-fail", String(times - 1)); else rmSync(root + "/fly-fail"); console.error("Error: the build failed: missing module" + (existsSync(root + "/fly-says") ? readFileSync(root + "/fly-says", "utf8") : "")); process.exit(1); }
   console.log("deployed");
 } else process.exit(1);
 `);
@@ -90,7 +90,7 @@ else if (a[0] === "deploy") {
         // Never the real ChatGPT sign-in: its limits are the person's own.
         LAUNCHPAD_NO_CHATGPT: "1", LAUNCHPAD_GH: gh, LAUNCHPAD_VERCEL_CLI: vercelCli, LAUNCHPAD_FLYCTL: flyctl, LAUNCHPAD_FLY_URL: fake("fly"), LAUNCHPAD_FLY_HOST: `127.0.0.1:${app.services.port}`, LAUNCHPAD_VERCEL_AUTH: path.join(parent, "none.json"), ANTHROPIC_CONFIG_DIR: path.join(parent, "none"),
         LAUNCHPAD_ANTHROPIC_URL: fake("anthropic"), LAUNCHPAD_OPENAI_URL: fake("openai"), LAUNCHPAD_GEMINI_URL: fake("gemini"), LAUNCHPAD_VERCEL_URL: fake("vercel"), LAUNCHPAD_NEON_URL: fake("neon"),
-        GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: `url.${remotes.replaceAll("\\", "/")}/.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/", GIT_CONFIG_KEY_1: "user.name", GIT_CONFIG_VALUE_1: "t", GIT_CONFIG_KEY_2: "user.email", GIT_CONFIG_VALUE_2: "t@example.com",
+        GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: `url.${remotes.replaceAll("\\", "/")}/.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/", GIT_CONFIG_KEY_1: "user.name", GIT_CONFIG_VALUE_1: "t", GIT_CONFIG_KEY_2: "user.email", GIT_CONFIG_VALUE_2: "t@example.com", ...env,
       },
     });
     server.stdout!.on("data", (d) => (log += d));

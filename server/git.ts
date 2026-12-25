@@ -108,6 +108,13 @@ export async function restore(dir: string, before: string, after: string, ref: s
   return files;
 }
 
+/** Makes the whole folder match an earlier snapshot, leaving out what git ignores. */
+export async function goTo(dir: string, from: string, to: string) {
+  const files = (await git(dir, ["diff", "--name-only", "-z", "--no-renames", from, to])).split("\0").filter(Boolean);
+  await take(dir, to, files);
+  return files;
+}
+
 /** Makes these files in the working tree match a commit, deleting the ones it doesn't have. */
 async function take(dir: string, commit: string, files: string[]) {
   const has = new Set((await git(dir, ["ls-tree", "-r", "-z", "--name-only", commit])).split("\0"));

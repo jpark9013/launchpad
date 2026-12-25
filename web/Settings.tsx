@@ -4,6 +4,8 @@ import type { Service, SignIn } from "../server/types.ts";
 import { Appearance } from "./Appearance.tsx";
 import { api, useAction, type Choice, type Connections } from "./api.ts";
 import { Dot, Err, Section } from "./bits.tsx";
+import { Mcp } from "./Mcp.tsx";
+import { ReviewChoice, type Prefs as Habits } from "./Reviews.tsx";
 
 interface Info { name: string; about: string; key?: string; button?: string; forget?: string }
 const SERVICES: Record<Service, Info> = {
@@ -30,8 +32,54 @@ export function SettingsPage({ connections: c, reload }: { connections: Connecti
       <Appearance />
       <Section title="AI models" note="Connect at least one. With more than one, Launchpad picks per request and can switch if a provider is down.">{list(["chatgpt", "claude", "openai", "gemini"])}</Section>
       <Section title="Getting online" note="GitHub and Vercel take an app from this computer to a public address. The other two are only for apps that need them.">{list(["github", "vercel", "neon", "fly"])}</Section>
+      <Always />
+      <Section title="Tools for every AI" note="MCP servers give models more to work with, such as documentation, a browser or your issue tracker. Claude, OpenAI, Gemini and ChatGPT all get the same ones. They run outside the sandbox and see what a model sends them, so add only ones you trust. When you only ask a question, models can use just the tools marked as changing nothing.">
+        <Mcp />
+      </Section>
       <Prefs />
     </div>
+  );
+}
+
+const STYLE = `Frontends must not look machine-made:
+- Take the palette, type and layout from the app's own subject. No purple or blue gradients, glass effects, glowing blobs or emoji as icons.
+- No centered hero over three cards, no pill badge above the headline, no grid of identical rounded boxes. Open on the working tool itself.
+- Plain, specific wording. No slogans, no "seamless", "powerful" or "unlock", no invented numbers or testimonials.
+- Few type sizes with real contrast between them, generous and uneven spacing, one accent color used sparingly.
+- Animation only where it explains a change.`;
+
+/** What holds for every app: standing instructions, auto-debug and the reviewer. */
+function Always() {
+  const [p, setP] = useState<Habits | null>(null);
+  const [text, setText] = useState("");
+  const { busy, error, act } = useAction();
+  useEffect(() => void api<Habits>("GET", "/api/prefs").then((r) => (setP(r), setText(r.instructions)), () => {}), []);
+  if (!p) return null;
+  const save = (patch: Partial<Habits>) => void act(async () => setP(await api<Habits>("PUT", "/api/prefs", patch)));
+  return (
+    <>
+      <Section title="Instructions for every app" note="Every model follows these, in apps you have now and ones you make later. A request wins where the two conflict.">
+        <form onSubmit={(e) => (e.preventDefault(), save({ instructions: text }))}>
+          <textarea className="field resize-y" rows={Math.min(14, Math.max(4, text.split("\n").length + 1))} aria-label="Instructions for every app" value={text} onChange={(e) => setText(e.target.value)} placeholder="Use British spelling. Prefer plain CSS. Support dark mode." />
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button className="btn" disabled={busy || text.trim() === p.instructions}>{text.trim() === p.instructions && text.trim() ? "Saved" : "Save"}</button>
+            {!text.includes(STYLE) && <button type="button" className="btn" onClick={() => setText([text.trim(), STYLE].filter(Boolean).join("\n\n"))}>Add "no generic AI look"</button>}
+          </div>
+        </form>
+      </Section>
+      <Section title="Working by itself">
+        <label className="flex items-start gap-3">
+          <input type="checkbox" className="mt-1 size-4 accent-ink" checked={p.autoDebug} disabled={busy} onChange={(e) => save({ autoDebug: e.target.checked })} />
+          <span><span className="font-medium">Debug automatically</span><span className="block max-w-prose text-soft">When a deploy fails, a live app goes down or a button in it doesn't work, find the cause, fix it and deploy again. After every deploy and every six hours, Launchpad goes through each live app in a hidden browser, which costs no tokens. A crashed program is restarted first, which costs nothing. Then a cheap model reads only the telling part of the log, and a stronger one steps in if that isn't enough. It stops after two tries.</span></span>
+        </label>
+        <div className="mt-5">
+          <p className="font-medium">Have another model review every app</p>
+          <p className="mb-2 max-w-prose text-soft">Set it per app under Reviewer on its page. This is for the ones you haven't set.</p>
+          <ReviewChoice value={p.review} disabled={busy} onChange={(review) => save({ review })} />
+        </div>
+        <div className="mt-2"><Err>{error}</Err></div>
+      </Section>
+    </>
   );
 }
 

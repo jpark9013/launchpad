@@ -10,7 +10,7 @@ const AIM: Record<Priority, string> = { balanced: "a balance of quality, cost an
 
 type Doing = "change" | "plan" | "ask";
 const DOING: Record<Doing, { label: string; go: string; hint: string }> = {
-  change: { label: "Change", go: "Make the change", hint: "Add a dark mode toggle to the header" },
+  change: { label: "Build", go: "Make the change", hint: "Add a dark mode toggle to the header" },
   plan: { label: "Plan", go: "Make a plan", hint: "Let people share a list with a link. Plan it first." },
   ask: { label: "Ask", go: "Ask", hint: "How does the scoring work?" },
 };
@@ -24,7 +24,7 @@ const COMMANDS: BuiltIn[] = [
 const REVIEW = "Review the changes in this repo that aren't committed yet, or the latest ones if everything is. Look for bugs, security problems and anything left unfinished. List what you find, worst first, with file and line. If it's sound, say so.";
 
 /** `follows` is the plan this continues; `first` is what it starts out set to. */
-export function Composer({ mode, repoId, disabled, onRun, first = "change", follows, placeholder }: { mode: "create" | "edit"; repoId?: string; disabled?: string; onRun: (r: Run) => void; first?: Doing; follows?: string; placeholder?: string }) {
+export function Composer({ mode, repoId, disabled, onRun, first = "change", follows, placeholder, ideas, autoFocus }: { mode: "create" | "edit"; repoId?: string; disabled?: string; onRun: (r: Run) => void; first?: Doing; follows?: string; placeholder?: string; ideas?: string[]; autoFocus?: boolean }) {
   const draft = useDraft();
   const prompt = draft.text;
   const [doing, setDoing] = useState<Doing>(first);
@@ -77,12 +77,14 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
   const best = route?.chosen;
   const crew = route?.crews?.find((c) => c.agents === route.agents);
   const custom = Boolean(manual || agents);
+  const goes = mode === "create" ? "Build and launch" : DOING[doing].go;
   const ready = !draft.empty && !draft.uploading && !busy && !disabled;
   return (
     <div>
       <PromptBox
         draft={draft}
         repoId={repoId}
+        autoFocus={autoFocus}
         onSend={() => void send()}
         rows={mode === "create" ? 4 : 3}
         builtIn={mode === "edit" ? COMMANDS : []}
@@ -90,33 +92,38 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
         placeholder={placeholder ?? (mode === "create" ? "A shared grocery list for my apartment. Anyone with the invite can add items and check them off, and it remembers what we buy most." : DOING[doing].hint)}
       >
           {mode === "edit" && (
-            <div role="group" aria-label="What to do" className="flex rounded-md bg-sunk p-0.5">
+            <div role="group" aria-label="What to do" className="flex shrink-0 rounded-md bg-sunk p-0.5">
               {(Object.keys(DOING) as Doing[]).map((d) => (
-                <button key={d} aria-pressed={doing === d} onClick={() => setDoing(d)} className="min-h-8 rounded px-3 font-medium text-soft aria-pressed:bg-panel aria-pressed:text-ink">{DOING[d].label}</button>
+                <button key={d} aria-pressed={doing === d} onClick={() => setDoing(d)} className="min-h-8 rounded px-2.5 font-medium text-soft @max-sm:px-2 aria-pressed:bg-panel aria-pressed:text-ink">{DOING[d].label}</button>
               ))}
             </div>
           )}
-          <select aria-label="How to choose the model and agents" title="Auto decides the model, thinking level and number of agents from what you write" value={priority} onChange={(e) => (setPriority(e.target.value as Choice), setManual(""), setAgents(""))} className="min-h-9 rounded-md bg-sunk px-2 font-medium">
-            {PRIORITIES.map(([v, l]) => <option key={v} value={v}>{v === "auto" ? "Auto: model and agents" : l}</option>)}
+          <select aria-label="How to choose the model and agents" title="Auto decides the model, thinking level and number of agents from what you write" value={priority} onChange={(e) => (setPriority(e.target.value as Choice), setManual(""), setAgents(""))} className="pick">
+            {PRIORITIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
           {mode === "create" && (
-            <select aria-label="What to build" title="An always-on program is a bot, scraper or scheduled job. It runs on Fly.io." value={kind} onChange={(e) => setKind(e.target.value)} className="min-h-9 rounded-md bg-sunk px-2 font-medium">
-              <option value="">Kind: decide for me</option>
-              <option value="web">Kind: website or app</option>
-              <option value="service">Kind: always-on program (Fly.io)</option>
+            <select aria-label="What to build" title="An always-on program is a bot, scraper or scheduled job. It runs on Fly.io." value={kind} onChange={(e) => setKind(e.target.value)} className="pick">
+              <option value="">Any kind</option>
+              <option value="web">Website or app</option>
+              <option value="service">Always-on program</option>
             </select>
           )}
           {mode === "create" && kind !== "service" && (
-            <select aria-label="Who can create an account" value={access} onChange={(e) => setAccess(e.target.value)} className="min-h-9 rounded-md bg-sunk px-2 font-medium">
-              <option value="">Sign-ups: decide for me</option>
-              <option value="invite">Sign-ups: invite only</option>
-              <option value="open">Sign-ups: anyone</option>
+            <select aria-label="Who can create an account" value={access} onChange={(e) => setAccess(e.target.value)} className="pick">
+              <option value="">Any sign-ups</option>
+              <option value="invite">Invite only</option>
+              <option value="open">Anyone can join</option>
             </select>
           )}
-          <button className="btn-go ml-auto" disabled={!ready} onClick={() => void send()}>
-            {mode === "create" ? "Build and launch" : DOING[doing].go} <ArrowUp className="size-4" />
+          <button className="go" title={goes} disabled={!ready} onClick={() => void send()}>
+            <span>{goes}</span> <ArrowUp className="size-4" />
           </button>
       </PromptBox>
+      {ideas && draft.empty && (
+        <p className="mt-3 flex flex-wrap items-center gap-2 text-sm"><span className="text-soft">Or start from one of these:</span>
+          {ideas.map((i) => <button key={i} className="rounded-md border border-line px-2.5 py-1 text-left hover:border-soft" onClick={() => draft.setText(i)}>{i}</button>)}
+        </p>
+      )}
       <div className="mt-2 space-y-1">
         <Err>{error || draft.error}</Err>
         {pick.problem && !disabled && <p className="max-w-prose">{pick.problem} <a href="#/running" className="link">See your limits</a></p>}

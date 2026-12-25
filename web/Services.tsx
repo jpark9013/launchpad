@@ -1,26 +1,26 @@
-import { useState } from "react";
+import { Pause, Play, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { api, useAction, type HostedService, type LiveRepo } from "./api.ts";
 import { Dot, Err } from "./bits.tsx";
 
 const ABOUT: Record<HostedService, { label: string; name: (r: LiveRepo) => string | null | undefined; paused: string; loses: (r: LiveRepo) => string }> = {
-  vercel: { label: "Vercel", name: (r) => r.vercelProjectId && "website", paused: "Visitors see a page saying it's paused.", loses: () => "The Vercel project: the website goes offline, with its past deployments, settings and domain connections" },
-  fly: { label: "Fly.io", name: (r) => r.flyApp, paused: "It's stopped. Only its storage is charged for.", loses: (r) => `The Fly.io app ${r.flyApp}: the program stops, and everything it has stored is deleted` },
-  neon: { label: "Neon", name: (r) => r.neonProjectId && "database", paused: "The data is kept, and nothing can connect to it.", loses: () => "The Neon database: every account and all data in it" },
-  github: { label: "GitHub", name: (r) => r.github, paused: "It's archived: readable, but nothing can be pushed.", loses: (r) => `The GitHub repo ${r.github}: its history, issues, releases, and any branch that isn't also in your folder` },
+  vercel: { label: "Vercel", name: (r) => r.vercelProjectId && "website", paused: "Visitors see a page saying it's paused.", loses: () => "The website goes offline, with its past deployments, settings and domain connections." },
+  fly: { label: "Fly.io", name: (r) => r.flyApp, paused: "It's stopped. Only its storage is charged for.", loses: (r) => `${r.flyApp} stops, and everything it has stored is deleted.` },
+  neon: { label: "Neon", name: (r) => r.neonProjectId && "database", paused: "The data is kept, and nothing can connect to it.", loses: () => "Every account and all data in the database is deleted." },
+  github: { label: "GitHub", name: (r) => r.github, paused: "It's archived: readable, but nothing can be pushed.", loses: (r) => `${r.github} is deleted: its history, issues, releases, and any branch that isn't also in your folder.` },
 };
 const ALL = Object.keys(ABOUT) as HostedService[];
+type Action = "pause" | "resume" | "remove";
 
-export function Services({ repo, again }: { repo: LiveRepo; again: () => Promise<void> }) {
+/** What a repo is connected to, and changing that. */
+function useServices(repo: LiveRepo, again: () => Promise<void>) {
   const { busy, error, act } = useAction();
   const [doing, setDoing] = useState("");
   const linked = ALL.filter((s) => ABOUT[s].name(repo));
-  const isPaused = (s: HostedService) => Boolean(repo.paused?.includes(s));
-  const running = linked.filter((s) => !isPaused(s));
-
-  const change = (action: "pause" | "resume" | "remove", services: HostedService[]) => {
-    if (action === "remove" && !confirm(`Permanently delete this for ${repo.name}? It can't be undone.\n\n${services.map((s) => `• ${ABOUT[s].loses(repo)}`).join("\n")}\n\nThe folder on this computer stays.`)) return;
+  const paused = linked.filter((s) => repo.paused?.includes(s));
+  const change = (action: Action, services: HostedService[]) => {
     setDoing({ pause: "Pausing…", resume: "Resuming…", remove: "Removing…" }[action]);
-    void act(async () => {
+    return act(async () => {
       try {
         const { failed } = await api<{ failed: { service: HostedService; error: string }[] }>("POST", `/api/repos/${repo.id}/services`, { action, services, ...(action === "remove" ? { confirm: repo.name } : {}) });
         if (failed.length) throw new Error(failed.map((f) => `Couldn't ${action} ${ABOUT[f.service].label}: ${f.error}`).join("\n"));
@@ -30,33 +30,90 @@ export function Services({ repo, again }: { repo: LiveRepo; again: () => Promise
       }
     });
   };
+  return { linked, paused, running: linked.filter((s) => !paused.includes(s)), change, doing, error, off: busy || repo.busy };
+}
 
-  if (!linked.length) return <p className="text-soft">This repo isn't on any service yet. Press Ship to put it on GitHub and online.</p>;
-  const off = busy || repo.busy;
+/** Pause and Remove for the whole app, at the top of its page. */
+export function PowerButtons({ repo, again }: { repo: LiveRepo; again: () => Promise<void> }) {
+  const s = useServices(repo, again);
+  const [removing, setRemoving] = useState(false);
+  if (!s.linked.length) return null;
+  const on = s.running.length > 0 && !s.paused.length;
+  return (
+    <>
+      <button className="btn" disabled={s.off} title={on ? "Takes it offline and keeps everything. Resume any time." : "Puts it back online"} onClick={() => void s.change(on ? "pause" : "resume", on ? s.linked : s.paused)}>
+        {on ? <Pause className="size-4" /> : <Play className="size-4" />} {s.doing || (on ? "Pause" : "Resume")}
+      </button>
+      <button className="btn text-bad" disabled={s.off} title="Deletes it from Vercel, GitHub and so on. Asks first." onClick={() => setRemoving(true)}><Trash2 className="size-4" /> Remove</button>
+      {s.error && <div className="w-full whitespace-pre-line"><Err>{s.error}</Err></div>}
+      {removing && <Remove repo={repo} linked={s.linked} close={() => setRemoving(false)} remove={(which) => (setRemoving(false), void s.change("remove", which))} />}
+    </>
+  );
+}
+
+/** Says exactly what will be lost, and needs the name typed: none of this can be undone. */
+function Remove({ repo, linked, close, remove }: { repo: LiveRepo; linked: HostedService[]; close: () => void; remove: (which: HostedService[]) => void }) {
+  const box = useRef<HTMLDialogElement>(null);
+  const [which, setWhich] = useState(linked);
+  const [name, setName] = useState("");
+  useEffect(() => box.current?.showModal(), []);
+  const list = which.map((s) => ABOUT[s].label);
+  const sure = which.length > 0 && name.trim().toLowerCase() === repo.name.toLowerCase();
+  return (
+    <dialog ref={box} onClose={close} aria-labelledby="remove-title" className="m-auto w-full max-w-lg rounded-lg border border-line bg-panel p-6 text-ink backdrop:bg-black/50">
+      <form onSubmit={(e) => (e.preventDefault(), sure && remove(which))}>
+        <h2 id="remove-title" className="text-lg font-semibold">Remove {repo.name}</h2>
+        <p className="mt-1 text-soft">This deletes it from the services you pick, for good. The folder on this computer stays.</p>
+        <ul className="mt-4 space-y-3">
+          {linked.map((s) => (
+            <li key={s}>
+              <label className="flex items-start gap-3">
+                <input type="checkbox" className="mt-1 size-4 accent-ink" checked={which.includes(s)} onChange={(e) => setWhich(e.target.checked ? [...which, s] : which.filter((x) => x !== s))} />
+                <span><span className="font-medium">{ABOUT[s].label}</span><span className="block text-soft">{ABOUT[s].loses(repo)}</span></span>
+              </label>
+            </li>
+          ))}
+        </ul>
+        <label className="mt-5 block">Type <strong className="font-semibold">{repo.name}</strong> to confirm
+          <input className="field mt-1" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" spellCheck={false} />
+        </label>
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <button type="button" className="btn" onClick={close}>Keep it</button>
+          <button className="btn border-bad text-bad" disabled={!sure}>Delete{list.length ? ` from ${list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : list[0]}` : ""}</button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+/** The same, one service at a time. */
+export function Services({ repo, again }: { repo: LiveRepo; again: () => Promise<void> }) {
+  const s = useServices(repo, again);
+  const [removing, setRemoving] = useState<HostedService | null>(null);
+  if (!s.linked.length) return <p className="text-soft">This repo isn't on any service yet. Press Ship to put it on GitHub and online.</p>;
   return (
     <div className="max-w-2xl">
       <p className="max-w-prose text-soft">Pausing takes it offline and keeps everything, and nothing ships until you resume. Removing deletes it from the service for good.</p>
       <ul className="mt-4 divide-y divide-line rounded-lg border border-line bg-panel">
-        {linked.map((s) => (
-          <li key={s} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
-            <span className="min-w-0 flex-1 basis-56">
-              <span className="flex items-center gap-2.5"><Dot state={isPaused(s) ? "idle" : "ok"} /><span className="font-medium">{ABOUT[s].label}</span><span className="truncate text-soft">{isPaused(s) ? "paused" : ABOUT[s].name(repo)}</span></span>
-              {isPaused(s) && <span className="ml-5 block text-sm text-soft">{ABOUT[s].paused}</span>}
-            </span>
-            <span className="flex gap-2">
-              <button className="btn" disabled={off} aria-label={`${isPaused(s) ? "Resume" : "Pause"} ${ABOUT[s].label}`} onClick={() => change(isPaused(s) ? "resume" : "pause", [s])}>{isPaused(s) ? "Resume" : "Pause"}</button>
-              <button className="btn text-bad" disabled={off} aria-label={`Remove from ${ABOUT[s].label}`} onClick={() => change("remove", [s])}>Remove</button>
-            </span>
-          </li>
-        ))}
+        {s.linked.map((x) => {
+          const paused = s.paused.includes(x);
+          return (
+            <li key={x} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+              <span className="min-w-0 flex-1 basis-56">
+                <span className="flex items-center gap-2.5"><Dot state={paused ? "idle" : "ok"} /><span className="font-medium">{ABOUT[x].label}</span><span className="truncate text-soft">{paused ? "paused" : ABOUT[x].name(repo)}</span></span>
+                {paused && <span className="ml-5 block text-sm text-soft">{ABOUT[x].paused}</span>}
+              </span>
+              <span className="flex gap-2">
+                <button className="btn" disabled={s.off} aria-label={`${paused ? "Resume" : "Pause"} ${ABOUT[x].label}`} onClick={() => void s.change(paused ? "resume" : "pause", [x])}>{paused ? "Resume" : "Pause"}</button>
+                <button className="btn text-bad" disabled={s.off} aria-label={`Remove from ${ABOUT[x].label}`} onClick={() => setRemoving(x)}>Remove</button>
+              </span>
+            </li>
+          );
+        })}
       </ul>
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        {running.length > 0 && <button className="btn" disabled={off} onClick={() => change("pause", running)}>Pause everything</button>}
-        {running.length < linked.length && <button className="btn" disabled={off} onClick={() => change("resume", linked.filter(isPaused))}>Resume everything</button>}
-        <button className="btn text-bad" disabled={off} onClick={() => change("remove", linked)}>Remove from every service</button>
-        {doing && <span role="status" className="text-soft">{doing}</span>}
-      </div>
-      <div className="mt-3 whitespace-pre-line"><Err>{error}</Err></div>
+      {s.doing && <p role="status" className="mt-3 text-soft">{s.doing}</p>}
+      <div className="mt-3 whitespace-pre-line"><Err>{s.error}</Err></div>
+      {removing && <Remove repo={repo} linked={[removing]} close={() => setRemoving(null)} remove={(which) => (setRemoving(null), void s.change("remove", which))} />}
     </div>
   );
 }

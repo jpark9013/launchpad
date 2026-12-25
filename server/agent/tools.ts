@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import path from "node:path";
 import { z } from "zod";
 import { git, trackedAndNew } from "../git.ts";
+import { callMcp, mcpTools } from "../mcp.ts";
 import { redact } from "../scan.ts";
 import { OS, real } from "../platform.ts";
 import { isEnv, runSandboxed } from "../sandbox.ts";
@@ -129,15 +130,17 @@ export const TOOLS: Tool[] = [
   }),
 ];
 
-export const toolsFor = (readOnly: boolean) =>
-  TOOLS.filter((t) => !readOnly || !t.writes).map((t) => {
+export const toolsFor = (readOnly: boolean) => [
+  ...TOOLS.filter((t) => !readOnly || !t.writes).map((t) => {
     const { $schema: _, ...parameters } = z.toJSONSchema(t.schema) as Record<string, unknown>;
     return { name: t.name, description: t.description, parameters };
-  });
+  }),
+  ...mcpTools(readOnly),
+];
 
 export async function callTool(name: string, input: unknown, ctx: ToolContext): Promise<{ text: string; ok: boolean }> {
   const t = TOOLS.find((t) => t.name === name && (!ctx.readOnly || !t.writes));
-  if (!t) return { text: `There is no tool called ${name}.`, ok: false };
+  if (!t) return callOther(name, input, ctx);
   const parsed = t.schema.safeParse(input);
   if (!parsed.success) {
     ctx.onTool({ name, detail: "invalid input", ok: false });
@@ -156,4 +159,20 @@ export async function callTool(name: string, input: unknown, ctx: ToolContext): 
     ctx.onTool({ name, detail, ok: false, output: text });
     return { text, ok: false };
   }
+}
+
+/** A tool from an MCP server. What it returns is treated like any command's output. */
+async function callOther(name: string, input: unknown, ctx: ToolContext): Promise<{ text: string; ok: boolean }> {
+  const detail = redact(JSON.stringify(input ?? {})).slice(0, 300);
+  let r: Awaited<ReturnType<typeof callMcp>>;
+  try {
+    r = await callMcp(name, input, ctx.readOnly, ctx.signal);
+  } catch (e) {
+    ctx.signal.throwIfAborted();
+    r = { text: (e as Error).message, ok: false };
+  }
+  if (!r) return { text: `There is no tool called ${name}.`, ok: false };
+  const text = clip(redact(r.text));
+  ctx.onTool({ name: name.replace("__", ": "), detail, ok: r.ok, output: text.slice(-4000) });
+  return { text, ok: r.ok };
 }

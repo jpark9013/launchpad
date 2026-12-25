@@ -4,9 +4,10 @@ import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import type { Media, Message } from "../files.ts";
+import { codexMcp } from "../mcp.ts";
 import { killTree, OS, real } from "../platform.ts";
 import { redact } from "../scan.ts";
-import { cleanEnv, CODEX, codexPermissions, sandboxHome, settle, turn } from "../sandbox.ts";
+import { cleanEnv, CODEX, codexPermissions, sandboxHome, settle, toml, turn } from "../sandbox.ts";
 import type { LimitWindow } from "../types.ts";
 import { AgentError, arrival, opening, type Session, type SessionOptions } from "./index.ts";
 
@@ -62,13 +63,13 @@ interface CodexEvent {
   message?: string;
   error?: { message: string };
   usage?: { input_tokens: number; cached_input_tokens?: number; output_tokens: number };
-  item?: { type: string; text?: string; command?: string; aggregated_output?: string; exit_code?: number | null; status?: string; changes?: { path: string; kind: string }[]; message?: string };
+  item?: { type: string; text?: string; command?: string; aggregated_output?: string; exit_code?: number | null; status?: string; changes?: { path: string; kind: string }[]; message?: string; server?: string; tool?: string; arguments?: unknown; error?: { message?: string } | null; result?: { content?: { text?: string }[] } | null };
 }
 
-export async function runCodex(args: string[], prompt: string, o: { repoId: string; cwd: string; signal?: AbortSignal; onEvent: (e: CodexEvent) => void; /** True to end the turn here. The thread can be resumed. */ breakAt?: (e: CodexEvent) => boolean }) {
+export async function runCodex(args: string[], prompt: string, o: { repoId: string; cwd: string; env?: Record<string, string>; signal?: AbortSignal; onEvent: (e: CodexEvent) => void; /** True to end the turn here. The thread can be resumed. */ breakAt?: (e: CodexEvent) => boolean }) {
   const child = spawn(codex, [...codexArgs, ...args], {
     cwd: o.cwd,
-    env: { ...cleanEnv(homedir()), TMPDIR: codexTmp(o.repoId), TEMP: codexTmp(o.repoId), TMP: codexTmp(o.repoId), ...(process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}) },
+    env: { ...cleanEnv(homedir()), TMPDIR: codexTmp(o.repoId), TEMP: codexTmp(o.repoId), TMP: codexTmp(o.repoId), ...(process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}), ...o.env },
     detached: OS !== "windows",
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -141,7 +142,8 @@ export class CodexSession implements Session {
 
   private async sendNow({ text: prompt, media }: Message) {
     const { o } = this;
-    const flags = ["--json", "--ignore-user-config", "--ignore-rules", "-m", o.model.id, "--effort", o.effort, "--reasoning-summary", "auto", ...(await codexPermissions(o.repo, { readOnly: o.readOnly, network: false }))];
+    const mcp = codexMcp(o.readOnly);
+    const flags = ["--json", "--ignore-user-config", "--ignore-rules", "-m", o.model.id, "--effort", o.effort, "--reasoning-summary", "auto", ...(await codexPermissions(o.repo, { readOnly: o.readOnly, network: false })), ...Object.entries(mcp.config).flatMap(([name, c]) => ["-c", `mcp_servers.${name}=${toml(c)}`])];
     const args = this.thread ? ["exec", "-C", o.repo.path, ...flags, "resume", ...pictures(media), this.thread, "-"] : ["exec", "-C", o.repo.path, ...pictures(media), ...flags, "-"];
     const note = "Your shell has no network access and can't open a port, so installs, production builds and `npm run check` fail in it. Don't run them, whatever is said above; use the type checker and any unit tests. Edit package.json when you need a dependency. After your turn Launchpad installs, runs the full check and sends you any failure.";
     let last = "";
@@ -149,6 +151,7 @@ export class CodexSession implements Session {
     await runCodex(args, this.thread ? prompt : `${o.system}\n\n${note}\n\n${prompt}`, {
       repoId: o.repo.id,
       cwd: o.repo.path,
+      env: mcp.env,
       signal: o.signal,
       // Between two steps is the one moment a turn can stop without leaving something half done.
       breakAt: (e) => Boolean(this.thread && e.type === "item.completed" && (e.item?.type === "command_execution" || e.item?.type === "file_change") && o.waiting?.()),
@@ -160,6 +163,7 @@ export class CodexSession implements Session {
         if (i.type === "agent_message" && i.text) o.onText(`${(last = i.text)}\n\n`);
         else if (i.type === "reasoning" && i.text) o.onThinking(i.text);
         else if (i.type === "command_execution") o.onTool({ name: "run_command", detail: redact(unwrap(i.command ?? "")).slice(0, 300), ok: i.exit_code === 0, output: redact(i.aggregated_output ?? "").slice(-4000) });
+        else if (i.type === "mcp_tool_call") o.onTool({ name: `${i.server}: ${i.tool}`, detail: redact(JSON.stringify(i.arguments ?? {})).slice(0, 300), ok: i.status !== "failed", output: redact(i.error?.message ?? i.result?.content?.map((c) => c.text ?? "").join("\n") ?? "").slice(-4000) });
         else if (i.type === "file_change") for (const c of i.changes ?? []) o.onTool({ name: c.kind === "add" ? "write_file" : c.kind === "delete" ? "delete_file" : "edit_file", detail: path.relative(o.repo.path, c.path) || c.path, ok: i.status !== "failed" });
       },
     });

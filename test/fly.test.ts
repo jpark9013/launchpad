@@ -77,7 +77,7 @@ test("a failed deploy goes back to be fixed, and an oversized machine is refused
   const dir = path.join(parent, "taken");
   writeFileSync(path.join(remotes, "fly-fail"), "");
   let step = 0;
-  app.script = ({ body }) => (JSON.stringify(body.messages).includes("deploying it to Fly.io fails") && !step++ ? { calls: [{ name: "write_file", input: { path: "src/fix.ts", content: "export const fixed = true;\n" } }] } : { text: "Fixed." });
+  app.script = ({ body }) => (JSON.stringify(body.messages).includes("deployed to Fly.io and doesn't work there") && !step++ ? { calls: [{ name: "write_file", input: { path: "src/fix.ts", content: "export const fixed = true;\n" } }] } : { text: "Fixed." });
   const { run } = await runTo({ mode: "ship", repoId, prompt: "" });
   expect(run.error).toBeNull();
   expect(execFileSync("git", ["log", "--format=%s", "-1"], { cwd: dir, encoding: "utf8" })).toBe("Fix the Fly.io deploy\n");

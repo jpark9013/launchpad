@@ -1,5 +1,6 @@
-import { Code2, ExternalLink, FolderOpen, RefreshCw, Rocket } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Bug, Code2, ExternalLink, FolderOpen, RefreshCw, Rocket } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import Markdown from "react-markdown";
 import type { AiUse } from "../server/guardrail.ts";
 import type { Finding } from "../server/scan.ts";
 import { ago, api, host, minutes, money, useAction, usePoll, type Connections, type LiveRepo, type Repo, type Run } from "./api.ts";
@@ -8,104 +9,160 @@ import { Dot, Err, gitLine, repoState, Section, type Tone } from "./bits.tsx";
 import { Composer } from "./Composer.tsx";
 import { hasModel } from "./Home.tsx";
 import { AppPreview } from "./Preview.tsx";
-import { Services } from "./Services.tsx";
+import { Files } from "./PromptBox.tsx";
+import { DEBUG, RunView, Then } from "./RunView.tsx";
+import { Reviewer } from "./Reviews.tsx";
+import { PowerButtons, Services } from "./Services.tsx";
 import { Steer } from "./Steer.tsx";
 import { Share } from "./Share.tsx";
 
 interface Data { repo: LiveRepo; runs: Run[]; secrets: string[] }
-const TABS = ["Activity", "Deploy", "Secrets", "Services", "Options"] as const;
+const TABS = ["Chat", "Preview", "Deploy", "Reviewer", "Secrets", "Services", "Options"] as const;
+type Tab = (typeof TABS)[number];
 
-export function RepoPage({ id, connections, onChange }: { id: string; connections: Connections; onChange: () => void }) {
+/** One app: the conversation about it on the left, the app itself and its settings on the right. */
+export function RepoPage({ id, runId, connections, onChange }: { id: string; runId?: string; connections: Connections; onChange: () => void }) {
   const { data, error: loadError, reload } = usePoll<Data>(`/api/repos/${id}`, 4000);
-  const [tab, setTab] = useState<(typeof TABS)[number]>("Activity");
+  // On a narrow window there's one pane, so Chat is a tab of its own.
+  const [tab, setTab] = useState<Tab>("Chat");
+  useEffect(() => void (runId && setTab("Chat")), [runId]);
   const { busy, error, act } = useAction();
   if (!data) return <p className="p-8 text-soft">{loadError || "Loading…"}</p>;
   const { repo, runs, secrets } = data;
   const s = repo.status;
   const state = repoState(repo);
   const again = async () => (await reload(), onChange());
-  const ship = () =>
+  const ship = (debug = false) =>
     act(async () => {
       if (repo.origin === "imported" && s?.dirty && !confirm(`Commit ${s.dirty} changed ${s.dirty === 1 ? "file" : "files"} in ${repo.name}, push to GitHub${repo.analysis?.automatic || repo.host ? " and deploy" : ""}?`)) return;
-      const { run } = await api<{ run: Run }>("POST", "/api/runs", { mode: "ship", repoId: id, prompt: "" });
-      onChange();
-      go(`/run/${run.id}`);
+      await api("POST", "/api/runs", { mode: "ship", repoId: id, prompt: debug ? DEBUG : "", ...(debug ? { debug } : {}) });
+      await again();
+      go(`/repo/${id}`);
     });
-
-  const going = repo.busy ? runs.find((r) => r.state === "running" && r.mode !== "ship") : undefined;
   const latest = s?.deployments.find((d) => d.state === "ready" && d.environment !== "preview");
+  const faults = (repo.liveUrl && repo.tried?.faults) || [];
+  const down = (state.tone === "bad" || faults.length > 0) && s?.exists && !repo.busy;
+  const side = tab === "Chat" ? "Preview" : tab;
   return (
-    <div className="mx-auto flex max-w-[84rem] flex-col gap-10 p-5 md:p-8 min-[72rem]:flex-row">
-    <div className="mx-auto w-full max-w-4xl min-w-0 flex-1">
-      <header className="flex flex-wrap items-start gap-x-6 gap-y-3">
-        <div className="min-w-0 flex-1 basis-72">
-          <h1 className="text-2xl font-semibold tracking-tight">{repo.name}</h1>
-          {repo.description && <p className="max-w-prose text-soft">{repo.description}</p>}
-          <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1">
-            <span className="flex items-center gap-2 font-medium"><Dot state={state.tone} />{state.label}{s?.health?.ok && <span className="font-normal text-soft">{s.health.ms} ms</span>}</span>
-            {repo.liveUrl && <a className="link inline-flex items-center gap-1" href={repo.liveUrl} target="_blank" rel="noreferrer">{host(repo.liveUrl)} <ExternalLink className="size-3.5" /></a>}
-            {repo.github && <a className="link inline-flex items-center gap-1" href={`https://github.com/${repo.github}`} target="_blank" rel="noreferrer">{repo.github} <ExternalLink className="size-3.5" /></a>}
+    <div className="flex flex-col lg:h-dvh">
+      <header className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line px-5 py-3">
+        <div className="min-w-0 flex-1 basis-64">
+          <h1 className="truncate text-lg font-semibold tracking-tight"><a href={`#/repo/${id}`}>{repo.name}</a></h1>
+          <div className="flex flex-wrap items-center gap-x-4">
+            <span className="flex items-center gap-2 font-medium"><Dot state={state.tone} />{state.label}</span>
+            {repo.liveUrl && <a className="link inline-flex min-w-0 items-center gap-1" href={repo.liveUrl} target="_blank" rel="noreferrer"><span className="truncate">{host(repo.liveUrl)}</span> <ExternalLink className="size-3.5 shrink-0" /></a>}
+            {repo.github && <a className="link inline-flex items-center gap-1" href={`https://github.com/${repo.github}`} target="_blank" rel="noreferrer">GitHub <ExternalLink className="size-3.5" /></a>}
             <span className="text-soft">{gitLine(repo)}</span>
           </div>
         </div>
-        <div className="flex gap-2">
-          <button className="btn px-2.5" aria-label="Show the folder" title="Show the folder" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "finder" }))}><FolderOpen className="size-4" /></button>
-          <button className="btn px-2.5" aria-label="Open in VS Code" title="Open in VS Code" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "editor" }))}><Code2 className="size-4" /></button>
-          <button className="btn px-2.5" aria-label="Refresh status" title="Refresh status" disabled={busy} onClick={() => void act(async () => (await api("POST", `/api/repos/${id}/refresh`), await again()))}><RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} /></button>
-          <button className="btn" disabled={busy || repo.busy || !s?.isGit} onClick={() => void ship()}><Rocket className="size-4" /> Ship</button>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="flex">
+            <button className="tool" aria-label="Show the folder" title="Show the folder" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "finder" }))}><FolderOpen className="size-4" /></button>
+            <button className="tool" aria-label="Open in VS Code" title="Open in VS Code" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "editor" }))}><Code2 className="size-4" /></button>
+            <button className="tool" aria-label="Refresh status" title="Refresh status" disabled={busy} onClick={() => void act(async () => (await api("POST", `/api/repos/${id}/refresh`), await again()))}><RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} /></button>
+          </span>
+          <PowerButtons repo={repo} again={again} />
+          {down && <button className="btn" disabled={busy} title="Deploys the folder as it is now, reads the log if it fails, and fixes the cause" onClick={() => void ship(true)}><Bug className="size-4" /> Debug</button>}
+          <button className="btn-go min-h-9" disabled={busy || repo.busy || !s?.isGit} title="Commit, push to GitHub and put it online" onClick={() => void ship()}><Rocket className="size-4" /> Ship</button>
         </div>
-      </header>
-      <div className="mt-2 space-y-1"><Err>{error}</Err>{s?.problem && <p className="text-bad">{s.problem}</p>}</div>
-
-      <div className="mt-6">
-        {s && s.exists && !s.isGit ? (
-          <p className="rounded-md border border-line bg-panel px-4 py-3">
-            This folder isn't a git repo. Setting up git lets Launchpad show and undo every change. <button className="link font-medium" onClick={() => void act(async () => (await api("POST", `/api/repos/${id}/git-init`), await again()))}>Set up git</button>
-          </p>
-        ) : going ? (
-          <>
-            <p className="mb-3">Working on: <a href={`#/run/${going.id}`} className="link font-medium">{going.prompt.split("\n")[0].slice(0, 120)}</a></p>
-            <Steer run={going} onChange={reload} />
-          </>
-        ) : (
-          <Composer mode="edit" repoId={id} disabled={!hasModel(connections) ? "Connect an AI model in Settings first." : repo.busy ? "It's being shipped. You can send the next request when that finishes." : undefined} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
+        {(error || s?.problem) && <div className="w-full"><Err>{error}</Err>{s?.problem && <p className="text-bad">{s.problem}</p>}</div>}
+        {faults.length > 0 && (
+          <details className="w-full" open={faults.length === 1}>
+            <summary className="cursor-pointer font-medium text-bad">{faults.length === 1 ? "Something in the live app doesn't work" : `${faults.length} things in the live app don't work`}</summary>
+            <ul className="mt-1 max-w-prose space-y-1">{faults.map((f) => <li key={f.key} className="break-words">{f.did}. <span className="text-soft">{f.saw}</span></li>)}</ul>
+          </details>
         )}
-      </div>
+      </header>
 
-      <div className="mt-8 flex gap-4 overflow-x-auto overflow-y-hidden border-b border-line sm:gap-6" role="tablist">
-        {TABS.map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className="-mb-px border-b-2 border-transparent pb-2 font-medium text-soft aria-selected:border-ink aria-selected:text-ink">{t}</button>)}
+      <div className="flex min-h-0 flex-1 max-lg:flex-col">
+        <nav className="flex shrink-0 gap-4 overflow-x-auto border-b border-line px-5 pt-2 lg:hidden"><Tabs tab={tab} set={setTab} /></nav>
+        <section aria-label="Chat" className={`flex min-h-0 flex-col border-line lg:w-[clamp(22rem,42%,38rem)] lg:shrink-0 lg:border-r ${tab === "Chat" ? "" : "max-lg:hidden"}`}>
+          {runId ? <div data-scroll className="min-h-0 flex-1 overflow-y-auto p-5"><RunView key={runId} id={runId} repo={repo} onChange={() => void again()} /></div>
+            : <Chat repo={repo} runs={runs} connections={connections} again={again} />}
+        </section>
+        <section aria-label="App" className={`flex min-w-0 flex-1 flex-col lg:min-h-0 ${tab === "Chat" ? "max-lg:hidden" : ""}`}>
+          <nav className="flex shrink-0 gap-5 overflow-x-auto border-b border-line px-5 pt-3 max-lg:hidden"><Tabs tab={side} set={setTab} wide /></nav>
+          <div className="min-h-0 flex-1 overflow-y-auto p-5">
+            {side === "Preview" && <><AppPreview repo={repo} version={latest?.id ?? ""} />{repo.liveUrl && repo.tried && <p className="mt-3 text-soft">{repo.tried.blind ? "Launchpad tries out live apps in Google Chrome or Microsoft Edge, and found neither here." : `Launchpad last tried this app out ${ago(repo.tried.at)}${faults.length ? "" : " and everything it pressed worked"}.`}</p>}</>}
+            {side === "Deploy" && <Deploy repo={repo} again={again} />}
+            {side === "Reviewer" && <Reviewer repo={repo} again={again} />}
+            {side === "Secrets" && <Secrets repo={repo} names={secrets} again={again} />}
+            {side === "Services" && <Services repo={repo} again={again} />}
+            {side === "Options" && <Options repo={repo} again={again} onChange={onChange} />}
+          </div>
+        </section>
       </div>
-      <div className="pt-6">
-        {tab === "Activity" && <Activity runs={runs} />}
-        {tab === "Deploy" && <Deploy repo={repo} again={again} />}
-        {tab === "Secrets" && <Secrets repo={repo} names={secrets} again={again} />}
-        {tab === "Services" && <Services repo={repo} again={again} />}
-        {tab === "Options" && <Options repo={repo} again={again} onChange={onChange} />}
-      </div>
-    </div>
-    {repo.liveUrl && state.label !== "Paused" && <AppPreview repo={repo} version={latest?.id ?? ""} />}
     </div>
   );
 }
 
-const RUN: Record<Run["state"], [Tone, string]> = { running: ["busy", "Working"], succeeded: ["ok", "Done"], failed: ["bad", "Failed"], cancelled: ["idle", "Stopped"] };
+const Tabs = ({ tab, set, wide }: { tab: Tab; set: (t: Tab) => void; wide?: boolean }) => (
+  <div className="flex gap-5" role="tablist">
+    {TABS.filter((t) => !wide || t !== "Chat").map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => set(t)} className="-mb-px border-b-2 border-transparent pb-2 font-medium text-soft aria-selected:border-ink aria-selected:text-ink">{t}</button>)}
+  </div>
+);
 
-function Activity({ runs }: { runs: Run[] }) {
-  if (!runs.length) return <p className="text-soft">No runs yet. Ask a question or request a change above.</p>;
+/** Everything asked of an app, oldest first, with the prompt box always in reach below. */
+function Chat({ repo, runs, connections, again }: { repo: LiveRepo; runs: Run[]; connections: Connections; again: () => Promise<void> }) {
+  const [all, setAll] = useState(false);
+  const { error, act } = useAction();
+  const box = useRef<HTMLDivElement>(null);
+  const last = runs[0];
+  const shown = (all ? runs : runs.slice(0, 12)).toReversed();
+  useEffect(() => void box.current?.scrollTo(0, box.current.scrollHeight), [last?.id, last?.state]);
+  const steer = last?.state === "running" && last.mode !== "ship";
+  const planned = last?.plan && last.summary && last.state === "succeeded";
   return (
-    <ul className="divide-y divide-line">
-      {runs.map((r) => (
-        <li key={r.id}>
-          <a href={`#/run/${r.id}`} className="block py-3 hover:bg-sunk/60">
-            <span className="flex items-center gap-2.5"><Dot state={RUN[r.state][0]} /><span className="sr-only">{RUN[r.state][1]}</span><span className="truncate font-medium">{r.prompt || "Ship the current version"}</span></span>
-            <span className="ml-5 block text-sm text-soft">
-              {[ago(r.startedAt), r.route?.chosen.label, r.finishedAt && minutes((r.finishedAt - r.startedAt) / 60_000), r.cost > 0 && money(r.cost), r.undone && "undone"].filter(Boolean).join(", ")}
-            </span>
-            {(r.error || r.summary) && <span className={`ml-5 line-clamp-2 max-w-prose text-sm ${r.error ? "text-bad" : ""}`}>{r.error || r.summary?.replace(/\*\*|`/g, "")}</span>}
-          </a>
-        </li>
-      ))}
-    </ul>
+    <>
+      <div ref={box} data-scroll className="min-h-0 flex-1 space-y-8 overflow-y-auto p-5">
+        {repo.status?.exists && !repo.status.isGit && (
+          <p className="rounded-md border border-line bg-panel px-4 py-3">
+            This folder isn't a git repo. Setting up git lets Launchpad show and undo every change. <button className="link font-medium" onClick={() => void act(async () => (await api("POST", `/api/repos/${repo.id}/git-init`), await again()))}>Set up git</button>
+          </p>
+        )}
+        {runs.length > shown.length && <button className="link text-soft" onClick={() => setAll(true)}>Show {runs.length - shown.length} earlier</button>}
+        {!runs.length && <p className="text-soft">{repo.description || "Ask for a change, a plan, or a question about the code. Everything you ask stays here, and you can go back to any point."}</p>}
+        {shown.map((r) => <Turn key={r.id} run={r} repo={repo} last={r === last} again={again} />)}
+        <Err>{error}</Err>
+      </div>
+      <div className="shrink-0 border-t border-line p-4 max-lg:sticky max-lg:bottom-0 max-lg:z-10 max-lg:bg-bg">
+        {steer ? <Steer run={last} onChange={again} /> : (
+          <Composer key={planned ? last.id : ""} mode="edit" repoId={repo.id} first={planned ? "plan" : "change"} follows={planned ? last.id : undefined} placeholder={planned ? "Change something in the plan" : undefined} disabled={!hasModel(connections) ? "Connect an AI model in Settings first." : repo.busy ? "It's being shipped. You can send the next request when that finishes." : undefined} onRun={() => void again()} />
+        )}
+      </div>
+    </>
+  );
+}
+
+/** One request and what came of it. Finished work folds down to its result and a checkpoint. */
+function Turn({ run: r, repo, last, again }: { run: Run; repo: LiveRepo; last: boolean; again: () => Promise<void> }) {
+  const { busy, error, act } = useAction();
+  const running = r.state === "running";
+  const who = r.auto === "review" ? "Reviewer" : r.auto === "debug" ? "Auto-debug" : "";
+  const files = r.changed.length;
+  const back = () => confirm(`Put the files in ${repo.name} back to how they were after this step?\n\nEverything changed since then is taken out, your own edits included. You can undo this afterwards. The database isn't affected.${repo.autoShip ? "\n\nThe older version then goes online." : ""}`) && void act(async () => (await api("POST", `/api/runs/${r.id}/rollback`), await again()));
+  return (
+    <article aria-label={r.prompt.split("\n")[0] || "Ship"}>
+      <div className={`ml-auto w-fit max-w-[90%] rounded-lg px-4 py-2.5 ${who ? "mr-auto ml-0 border border-line" : "bg-sunk"}`}>
+        {who && <p className="text-sm font-medium text-soft">{who}</p>}
+        <p className="line-clamp-6 break-words whitespace-pre-wrap">{who === "Reviewer" ? r.prompt.split("\n")[0] : r.prompt || "Ship the current version"}</p>
+        {r.files && r.files.length > 0 && <div className="mt-2"><Files files={r.files} /></div>}
+      </div>
+      {running ? <div className="mt-3"><RunView id={r.id} repo={repo} onChange={() => void again()} inThread /></div> : (
+        <div className="mt-3">
+          {r.error ? <p className={`break-words whitespace-pre-wrap ${r.state === "failed" ? "text-bad" : "text-soft"} ${last ? "" : "line-clamp-3"}`}>{r.error}</p> : r.summary ? <div className={`prose-run ${last ? "" : "line-clamp-5"}`}><Markdown>{r.summary}</Markdown></div> : <p>{r.mode === "ship" ? (r.url ? `Live at ${host(r.url)}` : "Shipped.") : "Done."}</p>}
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-2 text-sm text-soft">
+            <Dot state={r.state === "succeeded" ? "ok" : r.state === "failed" ? "bad" : "idle"} />
+            <span>{[ago(r.startedAt), r.finishedAt && minutes((r.finishedAt - r.startedAt) / 60_000), r.cost > 0 && money(r.cost), files > 0 && `${files} ${files === 1 ? "file" : "files"} changed`, r.undone && "undone"].filter(Boolean).join(", ")}</span>
+            <a className="link" href={`#/run/${r.id}`}>Show the work</a>
+            {!last && r.after && files > 0 && <button className="link" disabled={busy || repo.busy} onClick={back}>Go back to here</button>}
+            {last && r.mode === "edit" && files > 0 && !r.undone && <button className="link" disabled={busy || repo.busy} onClick={() => void act(async () => (await api("POST", `/api/runs/${r.id}/undo`), await again()))}>Undo</button>}
+          </div>
+          {last && <Then run={r} repo={repo} onChange={() => void again()} />}
+          <Err>{error}</Err>
+        </div>
+      )}
+    </article>
   );
 }
 
@@ -120,7 +177,7 @@ function FlyControls({ repo }: { repo: LiveRepo }) {
   const machines = repo.status?.deployments.filter((d) => d.source === "fly") ?? [];
   const on = machines.some((d) => d.state !== "canceled");
   return (
-    <Section title={`Running on Fly.io as ${repo.flyApp}`} note={on ? "It runs, and is charged for, all the time. Pause it under Services." : machines.length ? "It's stopped. Only its storage is charged for." : undefined}>
+    <Section title={`Running on Fly.io as ${repo.flyApp}`} note={on ? "It runs, and is charged for, all the time. Pause it at the top of this page." : machines.length ? "It's stopped. Only its storage is charged for." : undefined}>
       <div className="flex flex-wrap gap-2">
         <button className="btn" disabled={busy} onClick={() => void act(async () => setLogs((await api<{ logs: string }>("GET", `/api/repos/${repo.id}/logs`)).logs))}>{logs === null ? "Show its log" : "Refresh the log"}</button>
       </div>

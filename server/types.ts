@@ -79,7 +79,30 @@ export interface Repo {
   analysis: Analysis | null;
   status: RepoStatus | null;
   acceptedFindings: string[];
+  /** Left out, the choice in Settings applies. */
+  review?: Review | null;
+  /** The last look: when, at which code, about what, and how many in a row found the code unchanged. */
+  reviewed?: { at: number; code: string; topic: number; same: number };
+  /** Whether it was working when last seen so, since when it isn't, and when it was last put right by itself. */
+  up?: boolean;
+  downAt?: number | null;
+  fixedAt?: number;
+  /** The commit that's online, as far as Launchpad put it there, and a fingerprint of the setup it wrote for it. */
+  shipped?: string;
+  setup?: string;
+  /** The last time a browser went through the live app, what broke, and which of that was already worked on. */
+  tried?: { at: number; faults: Fault[]; known: string[]; /** No browser here to do it with. */ blind?: boolean };
 }
+
+/** Something that broke when a visitor's steps were followed. The key stays the same from one visit to the next. */
+export interface Fault { key: string; did: string; saw: string }
+
+/** How often another model looks an app over, and whether it may change things. 0 hours is off. */
+export interface Review { every: number; does: "suggest" | "change"; paused?: boolean }
+
+/** A program or address that gives every model more tools. Its secrets are in the vault by name. */
+export interface McpServer { name: string; on: boolean; url?: string; command?: string; args?: string[]; plain: Record<string, string>; secrets: string[]; tools: McpTool[] }
+export interface McpTool { name: string; description: string; schema: Record<string, unknown>; /** It says it changes nothing. */ reads: boolean }
 
 /** One allowance that refills, such as ChatGPT's five hours. */
 export interface LimitWindow { name: string; used: number; minutes: number | null; resetsAt: number | null }
@@ -174,6 +197,8 @@ export interface Run {
   mode: Mode;
   prompt: string;
   files?: Attached[];
+  /** Launchpad started this by itself. */
+  auto?: "debug" | "review";
   /** The run was asked for a plan to approve, not for the work itself. */
   plan?: boolean;
   /** The run whose plan this one carries out. */

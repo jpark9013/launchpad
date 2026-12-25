@@ -7,7 +7,10 @@ import { SandboxWarning } from "./Settings.tsx";
 
 export const hasModel = (c: Connections) => c.claude.ok || c.openai.ok || c.gemini.ok || c.chatgpt.ok;
 
-export function Home({ state, connections: c, onChange, onConnect }: { state: State; connections: Connections; onChange: () => void; onConnect: () => void }) {
+const IDEAS = ["A shared grocery list for my apartment", "A tip splitter that remembers our usual group", "A bot that plays chess on Lichess all day"];
+
+/** `fresh` is the New app page: the same box, by itself and ready to type in. */
+export function Home({ fresh, state, connections: c, onChange, onConnect }: { fresh?: boolean; state: State; connections: Connections; onChange: () => void; onConnect: () => void }) {
   const missing = [
     !hasModel(c) && "an AI model",
     !c.github.ok && "GitHub",
@@ -17,9 +20,10 @@ export function Home({ state, connections: c, onChange, onConnect }: { state: St
   return (
     <div className="mx-auto max-w-5xl space-y-10 p-5 md:p-8">
       <section>
-        <h1 className="mb-4 text-3xl font-semibold tracking-tight">What should we launch?</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">Create a new app</h1>
+        <p className="mt-1 mb-4 max-w-prose text-soft">Describe it in a sentence or two. Launchpad makes the folder, writes and tests the code, keeps it in a private GitHub repo and puts it online.</p>
         <SandboxWarning c={c} reload={onConnect} />
-        <Composer mode="create" disabled={hasModel(c) ? undefined : "Connect an AI model in Settings to start building."} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
+        <Composer mode="create" ideas={IDEAS} autoFocus={fresh} disabled={hasModel(c) ? undefined : "Connect an AI model in Settings to start building."} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
         {missing.length > 0 && (
           <p className="mt-3 rounded-md border border-line bg-panel px-4 py-3">
             Not connected yet: {missing.join(", ")}.{" "}
@@ -29,9 +33,9 @@ export function Home({ state, connections: c, onChange, onConnect }: { state: St
         )}
       </section>
 
-      <section>
+      {!fresh && <section>
         <div className="mb-3 flex items-baseline justify-between gap-4">
-          <h2 className="text-lg font-semibold">Repos</h2>
+          <h2 className="text-lg font-semibold">Your apps and repos</h2>
           <a href="#/import" className="link">Import a repo</a>
         </div>
         {state.repos.length === 0 ? (
@@ -64,7 +68,8 @@ export function Home({ state, connections: c, onChange, onConnect }: { state: St
             </table>
           </div>
         )}
-      </section>
+      </section>}
+      {fresh && <p>Already have the code? <a href="#/import" className="link font-medium">Import a folder or GitHub repo</a> instead.</p>}
     </div>
   );
 }

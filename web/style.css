@@ -53,6 +53,12 @@
   .btn { @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-line bg-panel px-3.5 font-medium whitespace-nowrap hover:border-soft disabled:opacity-50; }
   .btn-go { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-go px-4 font-semibold whitespace-nowrap text-go-ink hover:brightness-95 disabled:opacity-50; }
   .field { @apply min-h-10 w-full rounded-md border border-line bg-panel px-3 py-2 placeholder:text-soft; }
+  /* One row at every width: menus give way first, then words give way to icons. */
+  .toolbar { @apply flex shrink-0 items-center gap-1.5 px-3 pb-3; }
+  .tool { @apply grid size-9 shrink-0 place-items-center rounded-md hover:bg-sunk; }
+  .pick { @apply min-h-9 min-w-0 shrink truncate rounded-md bg-sunk px-2 font-medium; }
+  .go { @apply inline-flex items-center justify-center gap-2 rounded-md bg-go font-semibold whitespace-nowrap text-go-ink hover:brightness-95 disabled:opacity-50 ml-auto min-h-9 shrink-0 px-3.5 @max-lg:px-2.5; }
+  .go > span { @apply @max-lg:sr-only; }
   .link { @apply underline decoration-line decoration-2 underline-offset-4 hover:decoration-ink; }
   .prose-run p, .prose-run ul, .prose-run ol, .prose-run pre { @apply my-2; }
   .prose-run ul { @apply list-disc pl-5; }

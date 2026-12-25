@@ -41,7 +41,7 @@ export function scanFiles(root: string, files: string[]): Finding[] {
       const at = buffer.indexOf(s.value);
       if (at >= 0) {
         const line = buffer.subarray(0, at).toString("latin1").split("\n").length;
-        add(file, line, s.scope === "provider" ? `Your ${s.name}` : `Stored secret ${s.name}`, "vault", s.value);
+        add(file, line, s.scope === "provider" || s.scope === "mcp" ? `Your ${s.name}` : `Stored secret ${s.name}`, "vault", s.value);
       }
     }
     if (stat.size > 2_000_000 || buffer.subarray(0, 8000).includes(0)) continue;

@@ -35,7 +35,7 @@ function masterKey(): Buffer {
 let key: Buffer | undefined;
 const getKey = () => (key ??= masterKey());
 
-export type Scope = "provider" | `repo:${string}`;
+export type Scope = "provider" | "mcp" | `repo:${string}`;
 const aad = (scope: string, name: string) => Buffer.from(JSON.stringify([scope, name]));
 
 export const vault = {

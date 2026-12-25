@@ -100,13 +100,18 @@ export const setSecrets = async (app: string, values: Record<string, string | nu
   if (Object.keys(values).length) await call(`/apps/${encodeURIComponent(app)}/secrets`, { method: "POST", body: { values } });
 };
 
-interface Machine { id: string; state: string; region: string; created_at: string; updated_at: string; config?: { guest?: { cpu_kind?: string; cpus?: number; memory_mb?: number } } }
+interface Machine { id: string; state: string; events?: { type: string; request?: { exit_event?: { requested_stop?: boolean; exit_code?: number; oom_killed?: boolean } } }[]; region: string; created_at: string; updated_at: string; config?: { guest?: { cpu_kind?: string; cpus?: number; memory_mb?: number } } }
 const machines = async (app: string) => (await call<Machine[]>(`/apps/${encodeURIComponent(app)}/machines`)).filter((m) => !["destroyed", "destroying", "replaced"].includes(m.state));
 
 const STATE: Record<string, Deployment["state"]> = { started: "ready", stopped: "canceled", stopping: "canceled", suspended: "canceled", failed: "error" };
+/** Stopped by itself, as opposed to by a person or for lack of visitors. */
+const crashed = (m: Machine) => {
+  const exit = m.state === "stopped" ? m.events?.find((e) => e.type === "exit")?.request?.exit_event : undefined;
+  return Boolean(exit && !exit.requested_stop && (exit.exit_code || exit.oom_killed));
+};
 export const listMachines = async (app: string): Promise<Deployment[]> =>
   (await machines(app)).map((m) => ({
-    id: m.id, source: "fly", state: STATE[m.state] ?? "building", environment: `Machine in ${m.region}`, url: null,
+    id: m.id, source: "fly", state: crashed(m) ? "error" : (STATE[m.state] ?? "building"), environment: `Machine in ${m.region}`, url: null,
     inspect: `https://fly.io/apps/${app}/machines/${m.id}`, commit: null, createdAt: Date.parse(m.updated_at ?? m.created_at),
   }));
 
@@ -118,6 +123,9 @@ export async function power(app: string, on: boolean) {
     await tell(on ? "start" : "stop");
     if (on) await tell("uncordon").catch(() => {});
   }
+}
+export async function restart(app: string) {
+  for (const m of await machines(app)) await call(`/apps/${encodeURIComponent(app)}/machines/${m.id}/${m.state === "started" ? "restart" : "start"}`, { method: "POST", body: {} });
 }
 export const deleteApp = (app: string) => call(`/apps/${encodeURIComponent(app)}?force=true`, { method: "DELETE" });
 

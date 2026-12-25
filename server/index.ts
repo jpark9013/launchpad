@@ -18,9 +18,11 @@ import * as vercel from "./deploy/vercel.ts";
 import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, trackedAndNew } from "./git.ts";
 import { commands, dataOf, findFile, MAX_FILE, saveFile, saveView, sweepFiles } from "./files.ts";
 import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
+import { OFF, tend } from "./keeper.ts";
+import { addMcp, mcpServers, removeMcp, switchMcp } from "./mcp.ts";
 import { MODELS } from "./models.ts";
 import { readPlan, setBudget, usage } from "./limits.ts";
-import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, isWeb, recoverInterrupted, staff, start, stopAll, undo } from "./pipeline.ts";
+import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, isWeb, recoverInterrupted, staff, start, stopAll, rollback, stopReviews, undo } from "./pipeline.ts";
 import { isInside, newer, OS, openEditor, openWith, pickFolder, real } from "./platform.ts";
 import { isEnv, prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
@@ -28,7 +30,7 @@ import { change } from "./services.ts";
 import { preview, refresh, refreshAll, refreshNow, web } from "./tracker.ts";
 import { cancelSignIn, signIn, signInState } from "./signin.ts";
 import { sizeByRules } from "./triage.ts";
-import type { Choice, Repo } from "./types.ts";
+import type { Choice, Repo, Review } from "./types.ts";
 import { hostUsage } from "./usage.ts";
 import { vault } from "./vault.ts";
 
@@ -125,20 +127,33 @@ app.post("/api/sandbox", async (c) => (await prepareSandbox(), c.json(await conn
 /* ---------- Preferences and model choice ---------- */
 
 const PriorityChoice = z.enum(["auto", "balanced", "quality", "cheap", "fast"]);
-const readPrefs = () => ({ priority: settings.get<Choice>("priority", "auto"), cap: settings.get<number | null>("cap", 5), maxAgents: settings.get("maxAgents", 5), parent: parentDir() });
+const readPrefs = () => ({ priority: settings.get<Choice>("priority", "auto"), cap: settings.get<number | null>("cap", 5), maxAgents: settings.get("maxAgents", 5), parent: parentDir(),
+  autoDebug: settings.get("autoDebug", true), instructions: settings.get("instructions", ""), review: settings.get<Review>("review", OFF), reviewPaused: settings.get("reviewPaused", false) });
+const ReviewChoice = z.object({ every: z.literal([0, 4, 24, 168]), does: z.enum(["suggest", "change"]), paused: z.boolean().optional() });
 app.get("/api/prefs", (c) => c.json(readPrefs()));
 app.put("/api/prefs", async (c) => {
-  const p = await body(c, z.object({ priority: PriorityChoice, cap: z.number().min(0.1).max(500).nullable(), maxAgents: z.int().min(1).max(6), parent: z.string().trim().min(1).max(1000) }).partial());
+  const p = await body(c, z.object({ priority: PriorityChoice, cap: z.number().min(0.1).max(500).nullable(), maxAgents: z.int().min(1).max(6), parent: z.string().trim().min(1).max(1000),
+    autoDebug: z.boolean(), instructions: z.string().trim().max(10_000), review: ReviewChoice, reviewPaused: z.boolean() }).partial());
   if (p.parent !== undefined) {
     const dir = path.resolve(p.parent.replace(/^~(?=[\\/]|$)/, homedir()));
     if (!path.isAbsolute(p.parent.replace(/^~/, homedir())) || !existsSync(dir) || !statSync(dir).isDirectory()) throw new Error("There's no folder at that path.");
     settings.set("parent", dir);
   }
-  if (p.maxAgents !== undefined) settings.set("maxAgents", p.maxAgents);
-  if (p.priority !== undefined) settings.set("priority", p.priority);
-  if (p.cap !== undefined) settings.set("cap", p.cap);
+  for (const k of ["maxAgents", "priority", "cap", "autoDebug", "instructions", "review", "reviewPaused"] as const) if (p[k] !== undefined) settings.set(k, p[k]);
+  if (p.reviewPaused) stopReviews();
   return c.json(readPrefs());
 });
+
+/** Extra tools for the models. The page never gets the keys back, only their names. */
+const mcpList = () => mcpServers().map((s) => ({ ...s, plain: Object.keys(s.plain), tools: s.tools.map(({ name, reads }) => ({ name, reads })) }));
+app.get("/api/mcp", (c) => c.json({ servers: mcpList() }));
+app.post("/api/mcp", async (c) => {
+  const { text, key } = await body(c, z.object({ text: z.string().trim().min(3).max(20_000), key: z.string().trim().max(5000).optional() }));
+  await addMcp(text, key);
+  return c.json({ servers: mcpList() });
+});
+app.patch("/api/mcp/:name", async (c) => (switchMcp(c.req.param("name"), (await body(c, z.object({ on: z.boolean() }))).on), c.json({ servers: mcpList() })));
+app.delete("/api/mcp/:name", (c) => (removeMcp(c.req.param("name")), c.json({ servers: mcpList() })));
 
 const Manual = z.object({ model: z.string(), provider: z.enum(["claude", "openai", "chatgpt", "gemini"]), effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional() });
 const Agents = z.int().min(1).max(6);
@@ -239,11 +254,13 @@ app.get("/api/repos/:id", async (c) => {
   return c.json({ repo: { ...repo, busy: busy(repo.id) }, runs: runs.forRepo(repo.id), secrets: vault.names(`repo:${repo.id}`) });
 });
 app.patch("/api/repos/:id", async (c) => {
-  const patch = await body(c, z.object({ name: z.string().trim().min(1).max(60), autoShip: z.boolean(), liveUrl: z.string().trim().max(500).nullable(), checkCommand: z.string().trim().max(500).nullable(), access: z.enum(["open", "invite"]), host: z.enum(["vercel", "fly"]).nullable() }).partial().strict());
+  const patch = await body(c, z.object({ name: z.string().trim().min(1).max(60), autoShip: z.boolean(), liveUrl: z.string().trim().max(500).nullable(), checkCommand: z.string().trim().max(500).nullable(), access: z.enum(["open", "invite"]), host: z.enum(["vercel", "fly"]).nullable(), review: ReviewChoice.nullable() }).partial().strict());
   if (patch.liveUrl && !web(patch.liveUrl)) throw new Error("The address must start with https:// or http://");
   if (patch.liveUrl === "") patch.liveUrl = null;
   if (patch.checkCommand === "") patch.checkCommand = null;
-  return c.json({ repo: repos.update(theRepo(c.req.param("id")).id, patch) });
+  const repo = repos.update(theRepo(c.req.param("id")).id, patch);
+  if (patch.review && (patch.review.paused || !patch.review.every)) stopReviews(repo.id);
+  return c.json({ repo });
 });
 /** Stops tracking only. The folder, GitHub repo and hosting are left alone. */
 app.delete("/api/repos/:id", (c) => {
@@ -355,7 +372,7 @@ const Files = z.array(z.string()).max(20);
 app.post("/api/runs", async (c) => {
   const req = await body(c, z.object({
     mode: z.enum(["create", "edit", "ask", "ship"]), repoId: z.string().optional(), prompt: z.string().trim().max(100_000), files: Files.optional(), plan: z.boolean().optional(), follows: z.string().optional(),
-    priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional(), access: z.enum(["open", "invite"]).optional(), kind: z.enum(["web", "service"]).optional(),
+    priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional(), access: z.enum(["open", "invite"]).optional(), kind: z.enum(["web", "service"]).optional(), debug: z.boolean().optional(),
   }));
   if (req.plan && req.mode !== "ask") throw new Error("A plan is made without changing anything.");
   if (!req.prompt && !req.files?.length && req.mode !== "ship") throw new Error("Write what you want first.");
@@ -388,6 +405,7 @@ app.put("/api/budgets/:provider", async (c) => {
   return c.json({ usage: usage(await availableProviders()) });
 });
 app.post("/api/runs/:id/undo", async (c) => c.json(await undo(c.req.param("id"))));
+app.post("/api/runs/:id/rollback", async (c) => c.json(await rollback(c.req.param("id"))));
 app.post("/api/runs/:id/rate", async (c) => {
   rate(c.req.param("id"), (await body(c, z.object({ feedback: z.enum(["good", "bad"]) }))).feedback);
   return c.json({ run: runs.get(c.req.param("id")) });
@@ -447,7 +465,13 @@ server.on("error", (e: NodeJS.ErrnoException) => {
   console.error(e.code === "EADDRINUSE" ? `Port ${PORT} is in use. Launchpad may already be running at ${origin}; otherwise start it with LAUNCHPAD_PORT=4322 npm start.` : e);
   process.exit(1);
 });
-setInterval(() => void refreshAll(5 * 60_000), 60_000).unref();
+let tending = false;
+setInterval(() => {
+  void refreshAll(5 * 60_000);
+  if (tending) return;
+  tending = true;
+  void tend().finally(() => (tending = false));
+}, Number(process.env.LAUNCHPAD_TICK ?? 60_000)).unref();
 let leaving = false;
 const leave = () => {
   if (leaving) return;
