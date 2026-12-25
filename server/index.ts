@@ -23,7 +23,7 @@ import { addMcp, mcpServers, removeMcp, switchMcp } from "./mcp.ts";
 import { MODELS } from "./models.ts";
 import { readPlan, setBudget, usage } from "./limits.ts";
 import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, isWeb, recoverInterrupted, staff, start, stopAll, rollback, stopReviews, undo } from "./pipeline.ts";
-import { isInside, newer, OS, openEditor, openWith, pickFolder, real } from "./platform.ts";
+import { isInside, OS, openEditor, openWith, pickFolder, real } from "./platform.ts";
 import { isEnv, prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
 import { change } from "./services.ts";
@@ -31,6 +31,7 @@ import { preview, refresh, refreshAll, refreshNow, web } from "./tracker.ts";
 import { cancelSignIn, signIn, signInState } from "./signin.ts";
 import { sizeByRules } from "./triage.ts";
 import type { Choice, Repo, Review } from "./types.ts";
+import { settled, update, updateProblem, updates } from "./update.ts";
 import { hostUsage } from "./usage.ts";
 import { vault } from "./vault.ts";
 
@@ -92,20 +93,19 @@ app.post("/api/quit", (c) => {
   return c.json({ ok: true });
 });
 
-/** Only the installed app has versions to compare; a source checkout updates with git. */
-let release: { version: string; url: string; at: number } | undefined;
-app.get("/api/version", async (c) => {
-  const pkg = JSON.parse(readFileSync(path.join(APP_DIR, "package.json"), "utf8")) as { version: string; repository: { url: string } };
-  if (DESKTOP && (!release || Date.now() - release.at > 6 * 3600_000)) {
-    // The repo is private, so this asks through the person's own GitHub sign-in. Each system's file
-    // is added when it's ready, so only a release that has the one for this computer counts.
-    const file = { mac: ".dmg", windows: ".exe", linux: ".AppImage" }[OS];
-    const found = await gh(["api", `repos/${parseGithub(pkg.repository.url)}/releases?per_page=20`, "-q", `[.[] | select((.draft or .prerelease | not) and any(.assets[]; .name | endswith("${file}")))][0] | .tag_name + " " + .html_url`]).catch(() => "");
-    const [tag = "", url = ""] = found.trim().split(" ");
-    release = { version: tag.replace(/^v/, ""), url, at: Date.now() };
-  }
-  return c.json({ version: pkg.version, update: release && newer(release.version, pkg.version) ? { version: release.version, url: release.url } : null });
+app.get("/api/version", (c) => c.json(updates()));
+app.post("/api/update/check", async (c) => {
+  updates(true);
+  // Long enough to hear whether there is one; a download goes on by itself.
+  await Promise.race([settled(), new Promise((r) => setTimeout(r, 4000))]);
+  return c.json(updates());
 });
+app.post("/api/update", async (c) => {
+  if ((await update()) === "restart") setTimeout(() => void stopAll().finally(again), 200);
+  return c.json({ ok: true });
+});
+/** The same process with the new code, so it stays in the terminal it was started from. */
+const again = () => process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)], { ...process.env, LAUNCHPAD_NO_OPEN: "1" });
 
 const KeyService = z.enum(Object.keys(KEYS) as [keyof typeof KEYS, ...(keyof typeof KEYS)[]]);
 const BrowserService = z.enum(["github", "vercel", "neon", "fly", "claude", "chatgpt"]);
@@ -128,18 +128,18 @@ app.post("/api/sandbox", async (c) => (await prepareSandbox(), c.json(await conn
 
 const PriorityChoice = z.enum(["auto", "balanced", "quality", "cheap", "fast"]);
 const readPrefs = () => ({ priority: settings.get<Choice>("priority", "auto"), cap: settings.get<number | null>("cap", 5), maxAgents: settings.get("maxAgents", 5), parent: parentDir(),
-  autoDebug: settings.get("autoDebug", true), instructions: settings.get("instructions", ""), review: settings.get<Review>("review", OFF), reviewPaused: settings.get("reviewPaused", false) });
+  autoDebug: settings.get("autoDebug", true), instructions: settings.get("instructions", ""), review: settings.get<Review>("review", OFF), reviewPaused: settings.get("reviewPaused", false), autoUpdate: settings.get("autoUpdate", true) });
 const ReviewChoice = z.object({ every: z.literal([0, 4, 24, 168]), does: z.enum(["suggest", "change"]), paused: z.boolean().optional() });
 app.get("/api/prefs", (c) => c.json(readPrefs()));
 app.put("/api/prefs", async (c) => {
   const p = await body(c, z.object({ priority: PriorityChoice, cap: z.number().min(0.1).max(500).nullable(), maxAgents: z.int().min(1).max(6), parent: z.string().trim().min(1).max(1000),
-    autoDebug: z.boolean(), instructions: z.string().trim().max(10_000), review: ReviewChoice, reviewPaused: z.boolean() }).partial());
+    autoDebug: z.boolean(), instructions: z.string().trim().max(10_000), review: ReviewChoice, reviewPaused: z.boolean(), autoUpdate: z.boolean() }).partial());
   if (p.parent !== undefined) {
     const dir = path.resolve(p.parent.replace(/^~(?=[\\/]|$)/, homedir()));
     if (!path.isAbsolute(p.parent.replace(/^~/, homedir())) || !existsSync(dir) || !statSync(dir).isDirectory()) throw new Error("There's no folder at that path.");
     settings.set("parent", dir);
   }
-  for (const k of ["maxAgents", "priority", "cap", "autoDebug", "instructions", "review", "reviewPaused"] as const) if (p[k] !== undefined) settings.set(k, p[k]);
+  for (const k of ["maxAgents", "priority", "cap", "autoDebug", "instructions", "review", "reviewPaused", "autoUpdate"] as const) if (p[k] !== undefined) settings.set(k, p[k]);
   if (p.reviewPaused) stopReviews();
   return c.json(readPrefs());
 });
@@ -480,7 +480,7 @@ const leave = () => {
 };
 for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, leave);
 // The desktop app says "quit" when it closes; if it crashes, the channel just ends.
-process.on("message", (m) => m === "quit" && leave());
+process.on("message", (m: unknown) => (m === "quit" ? leave() : typeof m === "object" && m && "updateProblem" in m && updateProblem(String(m.updateProblem))));
 process.on("disconnect", leave);
 process.on("unhandledRejection", (e) => console.error("Unhandled:", redact(String((e as Error)?.stack ?? e))));
 

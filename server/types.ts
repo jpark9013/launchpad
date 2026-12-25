@@ -94,6 +94,13 @@ export interface Repo {
   tried?: { at: number; faults: Fault[]; known: string[]; /** No browser here to do it with. */ blind?: boolean };
 }
 
+/** Where Launchpad's own update stands. */
+export type UpdateState =
+  | { stage: "none" }
+  | { stage: "available" | "ready"; version: string; url: string; problem?: string }
+  | { stage: "downloading"; version: string; url: string; percent: number }
+  | { stage: "problem"; problem: string };
+
 /** Something that broke when a visitor's steps were followed. The key stays the same from one visit to the next. */
 export interface Fault { key: string; did: string; saw: string }
 

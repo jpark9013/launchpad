@@ -6,6 +6,7 @@ import { Import } from "./Import.tsx";
 import { RepoPage } from "./RepoPage.tsx";
 import { Running } from "./Running.tsx";
 import { RunView } from "./RunView.tsx";
+import { UpdateButton, useAbout } from "./Update.tsx";
 import { SettingsPage } from "./Settings.tsx";
 import { Dot, repoState } from "./bits.tsx";
 
@@ -26,7 +27,7 @@ export function App() {
   }, []);
   const state = usePoll<State>("/api/state", 5000);
   const links = usePoll<Connections>("/api/connections", 60_000);
-  const { data: about } = usePoll<{ version: string; update: { version: string; url: string } | null }>("/api/version", 6 * 3600_000);
+  const { about } = useAbout();
   const [, page, id] = route.split("/");
 
   // Says so when something finishes while you're looking at something else.
@@ -80,7 +81,7 @@ export function App() {
           ))}
         </ul>
         <div className="space-y-2 p-3 max-md:hidden">
-          {about?.update && <a href={about.update.url} target="_blank" rel="noreferrer" className="link block px-1 text-center font-medium">Version {about.update.version} is ready to download</a>}
+          {about && <UpdateButton update={about.update} />}
           <a href="#/import" className="btn w-full"><FolderInput className="size-4" /> Import a repo</a>
           {about && <p className="text-center text-sm text-soft">Version {about.version}</p>}
         </div>

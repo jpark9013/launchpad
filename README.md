@@ -12,9 +12,9 @@ Download the file for your system from [Releases](https://github.com/jpark9013/l
 - **Windows:** choose More info, then Run anyway.
 - **Linux:** the `.deb` also installs what the sandbox needs. With the `.AppImage`, install `bubblewrap` yourself.
 
-When a newer version exists, a link to it appears at the bottom left.
+After that it updates itself. New versions download in the background, through the GitHub sign-in in Settings since this repo is private, and are checked against the checksum GitHub gives. **Restart to update** at the bottom left closes Launchpad, swaps it and opens it again; otherwise the new version is put in place when you quit. The `.deb` only updates when you press the button, because it asks for your password. Turn the background part off under **Updates** in Settings. On a Mac, Launchpad has to be in Applications, not opened from the disk image.
 
-Or run it from source on a Mac, with Node 24 or newer: `npm install`, then `npm start`. The app and the source version share the same data, so only one runs at a time. If a different version is already running when you open the app, it offers to close that one.
+Or run it from source on a Mac, with Node 24 or newer: `npm install`, then `npm start`. Its **Update** button brings in the newest `main`, rebuilds and restarts in place, as long as that folder is on `main` without changes of its own. The app and the source version share the same data, so only one runs at a time. If a different version is already running when you open the app, it offers to close that one.
 
 ## Connect
 
