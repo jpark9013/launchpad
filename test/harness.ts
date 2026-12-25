@@ -68,7 +68,9 @@ else process.exit(1);
     const link = /\?k=([0-9a-f]+)/.exec(log);
     if (!link) throw new Error(`The server didn't start:\n${log}`);
     app.token = link[1];
-  }, 60_000);
+    // The "Set it up" button. On a build machine the approval passes without a prompt.
+    if (process.platform === "win32" && process.env.CI) expect((await app.call("POST", "/api/sandbox")).json.sandbox).toBeNull();
+  }, 240_000);
   afterAll(() => {
     server?.kill();
     app.services?.close();

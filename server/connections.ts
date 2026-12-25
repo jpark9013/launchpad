@@ -7,7 +7,7 @@ import { openaiClient } from "./agent/openai.ts";
 import { geminiClient } from "./agent/gemini.ts";
 import { githubAccount } from "./git.ts";
 import { claudeProfile } from "./profile.ts";
-import { sandboxProblem } from "./sandbox.ts";
+import { sandboxState } from "./sandbox.ts";
 import { existingSession, takeNeonKey, type SignInService } from "./signin.ts";
 import type { Connections, Provider, Service } from "./types.ts";
 import { vault } from "./vault.ts";
@@ -31,7 +31,7 @@ const via = (k: "claude" | "vercel") => settings.get<"browser" | "key">(`${k}Via
 const claudeOk = () => (via("claude") === "browser" ? claudeProfile() !== null : has("claude"));
 
 export async function connections(): Promise<Connections> {
-  const [github, signedIn, vercel, claude, sandbox] = await Promise.all([githubAccount(), chatgptSignedIn(), existingSession("vercel"), existingSession("claude"), sandboxProblem()]);
+  const [github, signedIn, vercel, claude, sandbox] = await Promise.all([githubAccount(), chatgptSignedIn(), existingSession("vercel"), existingSession("claude"), sandboxState()]);
   const accounts = settings.get<Record<string, string>>("accounts", {});
   const key = (k: keyof typeof KEYS) => ({ ok: has(k), account: accounts[k] ?? null, via: has(k) ? ("key" as const) : null, ready: null });
   return {
@@ -42,7 +42,8 @@ export async function connections(): Promise<Connections> {
     gemini: key("gemini"),
     vercel: { ...key("vercel"), via: has("vercel") ? via("vercel") : null, ready: vercel },
     neon: key("neon"),
-    sandbox,
+    sandbox: sandbox.problem,
+    sandboxFixable: sandbox.fixable,
   };
 }
 

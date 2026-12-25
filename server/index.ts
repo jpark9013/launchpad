@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { serve } from "@hono/node-server";
@@ -17,7 +17,8 @@ import * as vercel from "./deploy/vercel.ts";
 import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, trackedAndNew } from "./git.ts";
 import { MODELS } from "./models.ts";
 import { bus, busy, cancel, estimateTokens, rate, recoverInterrupted, staff, start, stopAll, undo } from "./pipeline.ts";
-import { isInside, newer, openEditor, openWith, pickFolder } from "./platform.ts";
+import { isInside, newer, openEditor, openWith, pickFolder, real } from "./platform.ts";
+import { prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
 import { refresh, refreshAll, web } from "./tracker.ts";
 import { cancelSignIn, signIn, signInState } from "./signin.ts";
@@ -105,6 +106,8 @@ app.post("/api/signin/:service", async (c) => c.json(await signIn(BrowserService
 app.get("/api/signin/:service", (c) => c.json(signInState(BrowserService.parse(c.req.param("service")))));
 app.delete("/api/signin/:service", (c) => (cancelSignIn(BrowserService.parse(c.req.param("service"))), c.json({ ok: true })));
 
+app.post("/api/sandbox", async (c) => (await prepareSandbox(), c.json(await connections())));
+
 /* ---------- Preferences and model choice ---------- */
 
 const PriorityChoice = z.enum(["auto", "balanced", "quality", "cheap", "fast"]);
@@ -149,9 +152,9 @@ app.post("/api/route", async (c) => {
 /* ---------- Repos ---------- */
 
 async function track(dir: string): Promise<Repo> {
-  const full = realpathSync(dir);
+  const full = real(dir);
   if (!statSync(full).isDirectory()) throw new Error("That isn't a folder.");
-  if (full === homedir() || full === path.parse(full).root || isInside(full, realpathSync(DATA_DIR))) throw new Error("Pick a single project folder.");
+  if (full === homedir() || full === path.parse(full).root || isInside(full, real(DATA_DIR))) throw new Error("Pick a single project folder.");
   const known = repos.byPath(full);
   if (known) return known;
   const analysis = await analyze(full);
@@ -173,9 +176,9 @@ const vercelLink = (dir: string) => {
 
 /** Git repos in a folder, up to two levels down. */
 app.post("/api/scan", async (c) => {
-  const given = (await body(c, z.object({ folder: z.string().trim().min(1) }))).folder.replace(/^~(?=\/|$)/, homedir());
+  const given = (await body(c, z.object({ folder: z.string().trim().min(1) }))).folder.replace(/^~(?=[\\/]|$)/, homedir());
   if (!path.isAbsolute(given) || !existsSync(given)) throw new Error("There's no folder at that path.");
-  const root = realpathSync(given);
+  const root = real(given);
   const found: { path: string; name: string; git: boolean; tracked: boolean }[] = [];
   const visit = (dir: string, depth: number) => {
     if (found.length >= 200) return;

@@ -1,11 +1,11 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { DATA_DIR, PORT } from "./config.ts";
 import { repos } from "./db.ts";
-import { isInside, killTree, npmTool, OS, toolPath } from "./platform.ts";
+import { hasTool, isInside, killTree, npmTool, OS, real, toolPath } from "./platform.ts";
 
 /**
  * Everything a model runs, and every build of code a model wrote, goes through here: writes
@@ -15,7 +15,7 @@ import { isInside, killTree, npmTool, OS, toolPath } from "./platform.ts";
  */
 const quote = (s: string) => JSON.stringify(s);
 const nodeDir = () => {
-  const dir = path.dirname(realpathSync(process.execPath));
+  const dir = path.dirname(real(process.execPath));
   return OS === "windows" ? dir : path.dirname(dir);
 };
 
@@ -36,7 +36,7 @@ function profile(repo: string, home: string, readEnv: boolean) {
   return `(version 1)
 (allow default)
 (deny file-write*)
-(deny file-read-data (subpath ${quote(homedir())}) (subpath ${quote(realpathSync(DATA_DIR))}) (subpath "/Volumes")${others.map((p) => ` (subpath ${quote(p)})`).join("")})
+(deny file-read-data (subpath ${quote(homedir())}) (subpath ${quote(real(DATA_DIR))}) (subpath "/Volumes")${others.map((p) => ` (subpath ${quote(p)})`).join("")})
 (allow file-read-data (subpath ${quote(node)}) (subpath ${quote(repo)}) (subpath ${quote(home)}))
 (allow file-write* (subpath ${quote(repo)}) (subpath ${quote(home)}) (literal "/dev/null") (literal "/dev/tty") (literal "/dev/dtracehelper") (regex #"^/dev/fd/"))
 (deny file-write* (subpath ${quote(git)}) (literal ${quote(git)}))
@@ -80,15 +80,40 @@ const OUTSIDE = {
   windows: [],
 }[OS];
 
+/** Files that hold a person's local secrets. */
+export const isEnv = (name: string) => /^\.env($|\.)/i.test(name) && !/\.(example|sample|template)$/i.test(name);
+
+/** By full path, because Codex ignores name patterns on Windows. The patterns below still cover files made later. */
+function envFiles(dir: string, depth = 0): string[] {
+  let entries: import("node:fs").Dirent[] = [];
+  try {
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries.flatMap((e) => {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) return depth < 8 && !["node_modules", ".git", ".next"].includes(e.name) ? envFiles(full, depth + 1) : [];
+    return isEnv(e.name) ? [full] : [];
+  });
+}
+
+/**
+ * Windows has two sandboxes that can hide files. MXC comes with recent builds of Windows 11;
+ * the other needs an administrator's approval once. The self-check finds out which works.
+ */
+let windowsMode: "mxc" | "elevated" = "elevated";
+
 /** The same limits as the Seatbelt profile, as settings for Codex's own sandbox. */
 export function codexPermissions(repo: { id: string; path: string }, o: { readOnly: boolean; network: boolean; readEnv?: boolean }) {
   const home = sandboxHome(repo.id);
-  const root = realpathSync(repo.path);
+  const root = real(repo.path);
   const fsRules: Record<string, unknown> = {};
   const others = repos.all().map((r) => r.path).filter((p) => !isInside(root, p));
   const users = OS === "mac" ? [] : [path.dirname(homedir())].filter((p) => p !== path.parse(p).root);
-  for (const dir of [...users, homedir(), realpathSync(DATA_DIR), ...OUTSIDE, ...others]) denyAround(dir, [root, home, nodeDir()], fsRules);
+  for (const dir of [...users, homedir(), real(DATA_DIR), ...OUTSIDE, ...others]) denyAround(dir, [root, home, nodeDir()], fsRules);
   fsRules[home] = "write";
+  if (!o.readEnv) for (const f of envFiles(root)) fsRules[f] = "deny";
   const env = Object.fromEntries(["", ".local", ".*.local", ".production", ".development"].map((e) => [`**/.env${e}`, "deny"]));
   fsRules[":workspace_roots"] = { ".": o.readOnly ? "read" : "write", ...(o.readEnv ? {} : env) };
   const toml = (v: unknown): string => (typeof v === "string" ? JSON.stringify(v) : `{${Object.entries(v as object).map(([k, x]) => `${JSON.stringify(k)}=${toml(x)}`).join(",")}}`);
@@ -98,6 +123,7 @@ export function codexPermissions(repo: { id: string; path: string }, o: { readOn
     `permissions.launchpad.filesystem=${toml(fsRules)}`,
     `permissions.launchpad.network.enabled=${o.network}`,
     'approval_policy="never"',
+    ...(OS === "windows" ? [`windows.sandbox="${windowsMode}"`] : []),
     'shell_environment_policy.inherit="none"',
     `shell_environment_policy.set=${toml(cleanEnv(home))}`,
   ].flatMap((c) => ["-c", c]);
@@ -107,7 +133,7 @@ export function codexPermissions(repo: { id: string; path: string }, o: { readOn
 export function sandboxHome(repoId: string) {
   const dir = path.join(DATA_DIR, "homes", repoId);
   mkdirSync(path.join(dir, "tmp"), { recursive: true, mode: 0o700 });
-  return realpathSync(dir);
+  return real(dir);
 }
 
 export function cleanEnv(home: string): Record<string, string> {
@@ -135,7 +161,7 @@ export function cleanEnv(home: string): Record<string, string> {
 }
 
 /** Commands are bash everywhere. On Windows that is the one that comes with Git. */
-function bash() {
+export function bash() {
   if (OS !== "windows") return "/bin/bash";
   const roots = [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, "Programs")];
   return roots.flatMap((r) => (r ? [path.join(r, "Git", "bin", "bash.exe")] : [])).find((f) => existsSync(f)) ?? "bash.exe";
@@ -158,7 +184,7 @@ export function runSandboxed(o: {
   readEnv?: boolean;
   onOutput?: (chunk: string) => void;
 }): Promise<CommandResult> {
-  const repo = realpathSync(o.repoPath);
+  const repo = real(o.repoPath);
   const home = sandboxHome(o.repoId);
   let file = "/usr/bin/sandbox-exec";
   let args = ["-p", "", "/bin/bash", "-c", o.command];
@@ -175,23 +201,63 @@ export function runSandboxed(o: {
   return collect(spawn(file, args, { cwd: repo, env, detached: OS !== "windows", stdio: ["ignore", "pipe", "pipe"] }), o);
 }
 
-let checked: Promise<string | null> | undefined;
-/** Null when the sandbox works here, otherwise what's wrong. Asked once per start. */
-export const sandboxProblem = () =>
-  (checked ??= (async () => {
-    // Everything here rests on git, and a new computer may not have it.
-    const git = await new Promise<string>((r) => execFile("git", ["--version"], (_, out) => r(String(out))));
-    const [major, minor] = /(\d+)\.(\d+)/.exec(git)?.slice(1).map(Number) ?? [0, 0];
-    if (major * 100 + minor < 240) return `Launchpad needs Git 2.40 or newer${major ? `, and this computer has ${major}.${minor}` : ""}. Install it from https://git-scm.com, then open Launchpad again.`;
-    const dir = path.join(sandboxHome("probe"), "repo");
-    mkdirSync(dir, { recursive: true });
-    const secret = path.join(DATA_DIR, "session-token");
-    const r = await runSandboxed({ repoId: "probe", repoPath: dir, command: `echo works; cat ${quote(secret.replaceAll("\\", "/"))}`, timeoutMs: 60_000 }).catch((e: Error) => ({ output: e.message }));
-    if (/^works\s/.test(r.output) && !/^[0-9a-f]{64}$/m.test(r.output)) return null;
-    if (/^works\s/.test(r.output)) return "The sandbox on this computer isn't blocking private files, so Launchpad won't run model-written commands.";
-    const hint = OS === "linux" ? " Install bubblewrap (on Ubuntu or Debian: sudo apt install bubblewrap), then restart Launchpad." : OS === "windows" ? " Install Git for Windows from https://git-scm.com, then restart Launchpad." : "";
-    return `The sandbox that isolates model-written commands can't start here, so nothing will run.${hint} Details: ${r.output.trim().slice(-300)}`;
-  })());
+let checked: Promise<{ problem: string | null; fixable: boolean }> | undefined;
+/** Whether the sandbox works here and, if not, what's wrong and whether one click can fix it. Asked once per start. */
+export const sandboxState = () => (checked ??= checkSandbox());
+export const sandboxProblem = async () => (await sandboxState()).problem;
+
+async function checkSandbox() {
+  const stop = (problem: string, fixable = false) => ({ problem, fixable });
+  // Everything here rests on git, and a new computer may not have it.
+  const git = await new Promise<string>((r) => execFile("git", ["--version"], (_, out) => r(String(out))));
+  const [major, minor] = /(\d+)\.(\d+)/.exec(git)?.slice(1).map(Number) ?? [0, 0];
+  if (major * 100 + minor < 240) return stop(`It needs Git 2.40 or newer${major ? `, and this computer has ${major}.${minor}` : ""}. Install it from https://git-scm.com, then open Launchpad again.`);
+
+  const dir = path.join(sandboxHome("probe"), "repo");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, ".env"), "PROBE=visible-env");
+  writeFileSync(path.join(DATA_DIR, "sandbox-probe"), "visible-data");
+  const probe = `echo works; cat .env ${quote(path.join(real(DATA_DIR), "sandbox-probe").replaceAll("\\", "/"))}; true`;
+  let output = "";
+  for (const mode of OS === "windows" ? (["mxc", "elevated"] as const) : [windowsMode]) {
+    windowsMode = mode;
+    output = await runSandboxed({ repoId: "probe", repoPath: dir, command: probe, timeoutMs: 90_000 }).then((r) => r.output, (e: Error) => e.message);
+    if (/^works\s/m.test(output)) return /visible-(env|data)/.test(output) ? stop("Its sandbox isn't hiding private files, so Launchpad won't run code written by a model.") : { problem: null, fixable: false };
+  }
+  const details = `Details: ${output.trim().slice(-300)}`;
+  if (OS === "windows") return stop("Code written by a model runs in a sandbox that can't reach your other files. Windows needs your approval once to set it up: it adds two restricted accounts and a firewall rule.", true);
+  if (OS === "linux" && hasTool("apt-get")) return stop(`Code written by a model runs in a sandbox that can't reach your other files. It needs the bubblewrap package${/uid map|namespace/i.test(output) ? " and permission from AppArmor to use it" : ""}. ${details}`, hasTool("pkexec"));
+  return stop(`The sandbox for code written by a model can't start.${OS === "linux" ? " Install bubblewrap, then open Launchpad again." : ""} ${details}`);
+}
+
+/** Sets the sandbox up. The system asks the person for administrator approval; Launchpad itself never has it. */
+export async function prepareSandbox() {
+  if (!(await sandboxState()).fixable) return;
+  if (OS === "linux") {
+    // As text, because root can't read files inside a running AppImage.
+    await approved("pkexec", ["/bin/sh", "-c", readFileSync(path.join(import.meta.dirname, "linux-sandbox.sh"), "utf8")]);
+  } else {
+    const ps = (s: string) => `'${s.replaceAll("'", "''")}'`;
+    const user = await new Promise<string>((resolve, reject) => execFile("whoami.exe", (e, out) => (e ? reject(e) : resolve(out.trim()))));
+    // Once for commands run here, once for Codex working through a ChatGPT plan.
+    const homes = [sandboxHome("codex"), process.env.CODEX_HOME ?? path.join(homedir(), ".codex")];
+    for (const h of homes) mkdirSync(h, { recursive: true });
+    const setup = homes.map((h) => `& ${[...CODEX, "sandbox", "setup", "--elevated", "--user", user, "--codex-home", h].map(ps).join(" ")}; if ($LASTEXITCODE) { exit $LASTEXITCODE }`).join("\n");
+    const encoded = Buffer.from(setup, "utf16le").toString("base64");
+    await approved("powershell.exe", ["-NoProfile", "-Command", `try { $p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList '-NoProfile','-EncodedCommand','${encoded}'; exit $p.ExitCode } catch { exit 223 }`]);
+  }
+  checked = undefined;
+  const { problem } = await sandboxState();
+  if (problem) throw new Error(problem);
+}
+const approved = (file: string, args: string[]) =>
+  new Promise<void>((resolve, reject) =>
+    execFile(file, args, { timeout: 600_000, windowsHide: true }, (e, _, err) => {
+      if (!e) return resolve();
+      // 126 and 127 are pkexec's "not approved"; 223 is ours, above.
+      reject(new Error([126, 127, 223].includes(Number(e.code)) ? "The setup wasn't approved, so nothing changed." : `The setup didn't finish: ${err.trim().slice(-300) || e.message.slice(0, 200)}`));
+    }),
+  );
 
 function collect(child: ReturnType<typeof spawn>, o: { timeoutMs?: number; signal?: AbortSignal; onOutput?: (s: string) => void }) {
   return new Promise<CommandResult>((resolve, reject) => {

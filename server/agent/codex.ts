@@ -1,9 +1,9 @@
 import { execFile, spawn } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { killTree, OS } from "../platform.ts";
+import { killTree, OS, real } from "../platform.ts";
 import { redact } from "../scan.ts";
 import { cleanEnv, CODEX, codexPermissions, sandboxHome } from "../sandbox.ts";
 import { AgentError, type Session, type SessionOptions } from "./index.ts";
@@ -111,7 +111,7 @@ export class CodexSession implements Session {
 
 /** A one-off structured answer with no repo access. */
 export function codexJson(model: string, prompt: string, schema: object, signal?: AbortSignal) {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "launchpad-plan-")));
+  const dir = real(mkdtempSync(path.join(tmpdir(), "launchpad-plan-")));
   const file = path.join(dir, "schema.json");
   writeFileSync(file, JSON.stringify(schema));
   let text = "";

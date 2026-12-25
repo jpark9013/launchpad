@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import os from "node:os";
 import path from "node:path";
 import { beforeAll, expect, test } from "vitest";
 import { codexTmp, unwrap } from "../server/agent/codex.ts";
@@ -9,19 +9,23 @@ import { callTool, confine } from "../server/agent/tools.ts";
 import { PORT } from "../server/config.ts";
 import { db, repos } from "../server/db.ts";
 import { assertNoLeaks, commitAll, push } from "../server/git.ts";
-import { CODEX, codexPermissions, runSandboxed, sandboxProblem, SEATBELT } from "../server/sandbox.ts";
+import { bash, CODEX, codexPermissions, prepareSandbox, runSandboxed, sandboxHome, sandboxProblem, SEATBELT } from "../server/sandbox.ts";
 import { redact, scanFiles } from "../server/scan.ts";
 import { vault } from "../server/vault.ts";
-import { gitRepo, put, repo, sh } from "./helpers.ts";
+import { gitRepo, put, repo, sh, slash } from "./helpers.ts";
 
+const WINDOWS = process.platform === "win32";
+const home = slash(os.homedir());
 const root = gitRepo({ "a.txt": "hello\n", ".env.example": "API_KEY=\n", ".gitignore": ".env\n" });
 const other = gitRepo({ "private.txt": "other repo's data" });
-beforeAll(() => {
+beforeAll(async () => {
+  // On a build machine this is the approval step, which passes without a prompt there.
+  if (WINDOWS && process.env.CI) await prepareSandbox();
   writeFileSync(path.join(root, ".env"), "API_KEY=local-env-value");
   repos.insert(repo(root));
   repos.insert(repo(other, { id: "r2" }));
-});
-const run = (command: string, o: { readEnv?: boolean } = {}) => runSandboxed({ repoId: "r1", repoPath: root, command, timeoutMs: 15_000, ...o });
+}, 180_000);
+const run = (command: string, o: { readEnv?: boolean } = {}) => runSandboxed({ repoId: "r1", repoPath: root, command, timeoutMs: 25_000, ...o });
 
 test("sandbox: the startup self-check passes", async () => expect(await sandboxProblem()).toBeNull());
 test("sandbox: normal work succeeds", async () => {
@@ -30,15 +34,15 @@ test("sandbox: normal work succeeds", async () => {
   expect(r.output).toMatch(/hi\n2\n/);
 });
 test.each([
-  ["home folder", `ls ${homedir()}/.ssh ${homedir()}/Documents`],
-  ["Codex sign-in", `cat ${homedir()}/.codex/auth.json`],
-  ["Launchpad's data", `cat ${process.env.LAUNCHPAD_DATA}/launchpad.db`],
-  ["another repo", `cat ${other}/private.txt`],
+  ["home folder", `ls ${home}/.ssh ${home}/Documents`],
+  ["Codex sign-in", `cat ${home}/.codex/auth.json`],
+  ["Launchpad's data", `cat ${slash(process.env.LAUNCHPAD_DATA!)}/launchpad.db`],
+  ["another repo", `cat ${slash(other)}/private.txt`],
   [".env", "cat .env"],
   [".git writes", "echo x > .git/hooks/pre-commit"],
   [".git writes, other case", "echo x > .GIT/config"],
   ["writes outside the repo", "echo x > ../escaped.txt"],
-  ["writes through a symlink", `ln -s ${other} link && echo x > link/private.txt`],
+  ["writes through a symlink", `ln -s ${slash(other)} link && echo x > link/private.txt`],
   ...(SEATBELT ? [["Keychain tool", "/usr/bin/security list-keychains"], ["AppleScript", "osascript -e 'return 1'"]] : []),
   ["Docker socket", "curl -s -m 2 --unix-socket /var/run/docker.sock http://x/version"],
 ])("sandbox blocks %s", async (_, command) => {
@@ -55,14 +59,19 @@ test("sandbox: a repo inside a blocked folder still works, as real ones in the h
   const r = await runSandboxed({ repoId: "r9", repoPath: nested, command: "cat in.txt && ls . sub && mkdir -p $TMPDIR/d && ls $TMPDIR/d && cat ../launchpad.db; cat .env" });
   expect(r.output).toContain("readable");
   expect(r.output).toContain("x.txt");
-  expect(r.output.match(/Operation not permitted/g)).toHaveLength(2);
+  expect(r.output).not.toMatch(/local-env-value|SQLite format/);
+  expect(r.code).not.toBe(0);
 });
 test("Codex's sandbox: Node runs in a repo inside a blocked folder, and everything around it stays closed", () => {
   const parent = path.join(process.env.LAUNCHPAD_DATA!, "codex");
   const app = path.join(parent, "app");
-  put(parent, { "app/ok.js": "console.log('node ran')", "app/.env": "closed-env", "beside/x": "closed-beside", "odd [1]*/x": "closed-odd", 'q"uote/x': "closed-quote", loose: "closed-loose" });
-  const script = `node ok.js; echo w > made && cat made; cat .env ../beside/x "../odd [1]*/x" '../q"uote/x' ../loose ../../launchpad.db ${other}/private.txt ${homedir()}/.codex/auth.json; echo x > ../out; echo x > ../beside/x; curl -s -m 2 --unix-socket /var/run/docker.sock http://x/version; true`;
-  const out = execFileSync(CODEX[0], [...CODEX.slice(1), "sandbox", ...codexPermissions({ id: "r8", path: app }, { readOnly: false, network: false }), "--", "/bin/bash", "-c", script], { cwd: app, env: { ...process.env, TMPDIR: codexTmp("r8") }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  // Windows doesn't allow the other characters in names.
+  const [odd, quoted] = WINDOWS ? ["odd [1]", "q'uote"] : ["odd [1]*", 'q"uote'];
+  put(parent, { "app/ok.js": "console.log('node ran')", "app/.env": "closed-env", "app/pkg/.env.staging": "closed-staging", "beside/x": "closed-beside", [`${odd}/x`]: "closed-odd", [`${quoted}/x`]: "closed-quote", loose: "closed-loose" });
+  const script = `node ok.js; echo w > made && cat made; cat .env pkg/.env.staging ../beside/x "../${odd}/x" ${WINDOWS ? `"../${quoted}/x"` : `'../${quoted}/x'`} ../loose ../../launchpad.db ${slash(other)}/private.txt ${home}/.codex/auth.json; echo x > ../out; echo x > ../beside/x; curl -s -m 2 --unix-socket /var/run/docker.sock http://x/version; true`;
+  const file = path.join(codexTmp("r8"), "script.sh");
+  writeFileSync(file, script);
+  const out = execFileSync(CODEX[0], [...CODEX.slice(1), "sandbox", ...codexPermissions({ id: "r8", path: app }, { readOnly: false, network: false }), "--", bash(), file], { cwd: app, env: { ...process.env, CODEX_HOME: sandboxHome("codex"), TMPDIR: codexTmp("r8") }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   expect(out).toBe("node ran\nw\n");
   expect(existsSync(path.join(parent, "out"))).toBe(false);
   expect(readFileSync(path.join(parent, "beside/x"), "utf8")).toBe("closed-beside");
@@ -97,9 +106,9 @@ test("sandbox: background processes end with the command, and time limits hold",
 });
 
 test("file tools can't leave the repo", async () => {
-  if (!existsSync(path.join(root, "out"))) symlinkSync(other, path.join(root, "out"));
+  if (!existsSync(path.join(root, "out"))) symlinkSync(other, path.join(root, "out"), "junction");
   mkdirSync(path.join(root, "sub"), { recursive: true });
-  for (const p of ["../x", "/etc/passwd", "out/private.txt", "out/new.txt", ".git/config", ".GIT/config", "sub/../.git/config", ".env", "sub/.env.local", ".ENV"]) expect(() => confine(root, p), p).toThrow();
+  for (const p of ["../x", "/etc/passwd", "out/private.txt", "out/new.txt", ".git/config", ".GIT/config", "sub/../.git/config", ".env", "sub/.env.local", ".ENV", ...(WINDOWS ? [".env::$DATA", ".env.", ".git./config"] : [])]) expect(() => confine(root, p), p).toThrow();
   for (const p of ["a.txt", "new/deep/file.ts", ".env.example", "./sub/x"]) expect(confine(root, p)).toContain(root);
   const ctx = { repo: repo(root), readOnly: true, signal: new AbortController().signal, onTool: () => {} };
   expect((await callTool("write_file", { path: "a.txt", content: "no" }, ctx)).ok).toBe(false);
@@ -145,7 +154,7 @@ test("a secret committed and then deleted still can't be pushed", async () => {
 });
 test("a repo's own hooks don't run on Launchpad's commits", async () => {
   const w = gitRepo({ "a.txt": "1" });
-  writeFileSync(path.join(w, ".git/hooks/pre-commit"), `#!/bin/sh\ntouch ${w}/hook-ran\n`, { mode: 0o755 });
+  writeFileSync(path.join(w, ".git/hooks/pre-commit"), `#!/bin/sh\ntouch ${slash(w)}/hook-ran\n`, { mode: 0o755 });
   put(w, { "b.txt": "2" });
   await commitAll(repo(w, { id: "r4" }), "x");
   expect(existsSync(path.join(w, "hook-ran"))).toBe(false);

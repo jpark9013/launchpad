@@ -33,11 +33,12 @@ jobs:
           node-version: 26.8.1
           cache: npm
       - if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -yqq bubblewrap
+        run: sudo sh server/linux-sandbox.sh
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
-      - run: npx vitest run
+      # Windows sets its sandbox up per test file, and those setups can't overlap.
+      - run: npx vitest run ${{ runner.os == 'Windows' && '--no-file-parallelism' || '' }}
 
   version:
     runs-on: ubuntu-24.04
@@ -73,7 +74,7 @@ jobs:
           node-version: 26.8.1
           cache: npm
       - if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -yqq bubblewrap xvfb
+        run: sudo sh server/linux-sandbox.sh && sudo apt-get install -yqq xvfb
       - run: npm ci
       - if: runner.os == 'macOS'
         run: npx vitest run

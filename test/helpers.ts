@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Repo } from "../server/types.ts";
 
-export const tmp = () => realpathSync(mkdtempSync(path.join(tmpdir(), "launchpad-repo-")));
+export const tmp = () => realpathSync.native(mkdtempSync(path.join(tmpdir(), "launchpad-repo-")));
 export const put = (root: string, files: Record<string, string>) => {
   for (const [f, text] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
@@ -24,3 +24,5 @@ export const repo = (p: string, over: Partial<Repo> = {}): Repo => ({
   id: "r1", name: "r", path: p, origin: "imported", description: "", createdAt: 0, github: null, autoShip: false, template: null, access: null, vercelProjectId: null, neonProjectId: null,
   liveUrl: null, checkCommand: null, neededSecrets: [], analysis: null, status: null, acceptedFindings: [], ...over,
 });
+/** A path as bash wants it, on Windows too. */
+export const slash = (p: string) => p.replaceAll("\\", "/");

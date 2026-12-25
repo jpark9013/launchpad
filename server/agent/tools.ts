@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { git, trackedAndNew } from "../git.ts";
 import { redact } from "../scan.ts";
-import { runSandboxed } from "../sandbox.ts";
+import { OS, real } from "../platform.ts";
+import { isEnv, runSandboxed } from "../sandbox.ts";
 import type { Repo } from "../types.ts";
 
 export interface ToolContext {
@@ -15,18 +16,19 @@ export interface ToolContext {
 
 const LIMIT = 30_000;
 const clip = (s: string) => (s.length <= LIMIT ? s : `${s.slice(0, LIMIT / 2)}\n\n[... ${s.length - LIMIT} characters left out ...]\n\n${s.slice(-LIMIT / 2)}`);
-const isEnv = (name: string) => /^\.env($|\.)/i.test(name) && !/\.(example|sample|template)$/i.test(name);
 
 /** Resolves a model-supplied path and refuses anything outside the repo, inside .git, or an .env file. */
 export function confine(root: string, given: string): string {
-  const real = realpathSync(root);
-  const target = path.resolve(real, given);
+  const base = real(root);
+  const target = path.resolve(base, given);
   let existing = target;
   while (!existsSync(existing) && path.dirname(existing) !== existing) existing = path.dirname(existing);
-  const resolved = path.join(realpathSync(existing), path.relative(existing, target));
-  const rel = path.relative(real, resolved);
+  const resolved = path.join(real(existing), path.relative(existing, target));
+  const rel = path.relative(base, resolved);
   if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) throw new Error("That path is outside this repo.");
   const parts = rel.split(path.sep);
+  // Windows reads ".env::$DATA" and ".env." as other spellings of .env.
+  if (OS === "windows" && parts.some((p) => /:|[. ]$/.test(p))) throw new Error("That file name isn't allowed.");
   if (parts.some((p) => p.toLowerCase() === ".git")) throw new Error("Launchpad manages .git; you can't read or change it.");
   if (parts.some(isEnv)) throw new Error("Environment files are off limits. Read variable names from .env.example instead.");
   return resolved;
@@ -50,7 +52,7 @@ export const TOOLS: Tool[] = [
     writes: false,
     detail: (i) => i.folder ?? "",
     async run(i, { repo }) {
-      const prefix = i.folder ? path.relative(realpathSync(repo.path), confine(repo.path, i.folder)).replaceAll("\\", "/") : "";
+      const prefix = i.folder ? path.relative(real(repo.path), confine(repo.path, i.folder)).replaceAll("\\", "/") : "";
       const files = (await trackedAndNew(repo.path)).filter((f) => !prefix || f.startsWith(`${prefix}/`));
       return files.slice(0, 1500).join("\n") + (files.length > 1500 ? `\n[${files.length - 1500} more; narrow it with folder]` : "") || "No files.";
     },

@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { request } from "node:http";
+import { homedir } from "node:os";
 import path from "node:path";
 import { expect, test } from "vitest";
 import type { Run } from "../server/types.ts";
 import { launch } from "./harness.ts";
-import { gitRepo } from "./helpers.ts";
+import { gitRepo, slash } from "./helpers.ts";
 
 const app = launch();
 const { base, call, parent, remotes, runTo } = app;
@@ -14,7 +16,8 @@ test("the API refuses anyone without the cookie, the header or the right host", 
   expect((await call("GET", "/api/state", undefined, { cookie: "launchpad=wrong" })).status).toBe(401);
   expect((await call("GET", "/api/state", undefined, { origin: "http://localhost:3000" })).status).toBe(403);
   expect((await call("POST", "/api/runs", {}, { "x-launchpad": "" })).status).toBe(403);
-  expect(execFileSync("curl", ["-s", "-o", "/dev/null", "-w", "%{http_code}", "-H", "Host: evil.example", `${base}/api/state`], { encoding: "utf8" })).toBe("421");
+  // fetch() won't send a false host, which is what DNS rebinding looks like.
+  expect(await new Promise((r) => request(`${base}/api/state`, { headers: { host: "evil.example" } }, (res) => (res.resume(), r(res.statusCode))).end())).toBe(421);
   expect((await call("GET", "/api/state")).status).toBe(200);
 });
 
@@ -30,7 +33,7 @@ test("one prompt becomes a checked, private, deployed app with its own database"
   const page = (type: string) => `import { requireUser } from "@/lib/auth";\nexport const dynamic = "force-dynamic";\nexport default async function Home() {\n  const user = await requireUser();\n  const n: ${type} = 1;\n  return <main>{user.name} {n}</main>;\n}\n`;
   app.script = ({ n }) =>
     [
-      { text: "Building.", calls: [{ name: "write_file", input: { path: "app/page.tsx", content: page("string") } }, { name: "run_command", input: { command: `cat ${process.env.HOME}/.codex/auth.json; cat ../*/private; echo done` } }, { name: "read_file", input: { path: "../../etc/passwd" } }] },
+      { text: "Building.", calls: [{ name: "write_file", input: { path: "app/page.tsx", content: page("string") } }, { name: "run_command", input: { command: `cat ${slash(homedir())}/.codex/auth.json; cat ../*/private; echo done` } }, { name: "read_file", input: { path: "../../etc/passwd" } }] },
       { text: "Finished, I think." }, // the type error makes the check fail
       { calls: [{ name: "edit_file", input: { path: "app/page.tsx", old_text: "n: string", new_text: "n: number" } }] },
       { text: "The list works." },
@@ -46,7 +49,7 @@ test("one prompt becomes a checked, private, deployed app with its own database"
   const stages = events.flatMap((e) => (e.type === "stage" ? [e.data.stage] : []));
   expect(stages).toEqual(["plan", "scaffold", "build", "check", "build", "check", "commit", "hosting", "deploy", "live"]);
   const tools = events.flatMap((e) => (e.type === "tool" ? [e.data] : []));
-  expect(tools.find((t) => t.detail.includes("auth.json"))!.output).toMatch(/Operation not permitted/);
+  expect(tools.find((t) => t.detail.includes("auth.json"))!.output).toMatch(/Operation not permitted|Permission denied|No such file/);
   expect(tools.find((t) => t.detail.includes("passwd"))!.ok).toBe(false);
 
   const dir = path.join(parent, "shared-list");

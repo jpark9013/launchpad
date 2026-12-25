@@ -71,7 +71,7 @@ export function App() {
         ) : page === "import" ? (
           <Import parent={s.parent} onDone={reload} />
         ) : (
-          <Home state={s} connections={c} onChange={reload} />
+          <Home state={s} connections={c} onChange={reload} onConnect={() => void links.reload()} />
         )}
       </main>
     </div>

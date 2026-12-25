@@ -24,7 +24,7 @@ export function SettingsPage({ connections: c, reload }: { connections: Connecti
   return (
     <div className="mx-auto max-w-3xl p-5 md:p-8">
       <h1 className="mb-6 text-2xl font-semibold tracking-tight">Settings</h1>
-      <SandboxWarning problem={c.sandbox} />
+      <SandboxWarning c={c} reload={reload} />
       <Section title="AI models" note="Connect at least one. With more than one, Launchpad picks per request and can switch if a provider is down.">{list(["chatgpt", "claude", "openai", "gemini"])}</Section>
       <Section title="Getting online" note="These three take an app from this computer to a public address.">{list(["github", "vercel", "neon"])}</Section>
       <Prefs />
@@ -32,8 +32,17 @@ export function SettingsPage({ connections: c, reload }: { connections: Connecti
   );
 }
 
-export const SandboxWarning = ({ problem }: { problem: string | null }) =>
-  problem ? <p role="alert" className="mb-6 max-w-prose rounded-md border border-bad bg-panel px-4 py-3"><strong className="font-semibold">Launchpad can't build on this computer yet.</strong> {problem}</p> : null;
+export function SandboxWarning({ c, reload }: { c: Connections; reload: () => void }) {
+  const { busy, error, act } = useAction();
+  if (!c.sandbox) return null;
+  return (
+    <div role="alert" className="mb-6 space-y-3 rounded-md border border-bad bg-panel px-4 py-3">
+      <p className="max-w-prose"><strong className="font-semibold">Launchpad can't build on this computer yet.</strong> {c.sandbox}</p>
+      {c.sandboxFixable && <button className="btn" disabled={busy} onClick={() => void act(async () => (await api("POST", "/api/sandbox"), reload()))}>{busy ? "Waiting for your approval…" : "Set it up"}</button>}
+      <Err>{error}</Err>
+    </div>
+  );
+}
 
 function ServiceRow({ id, c, reload }: { id: Service; c: Connections; reload: () => void }) {
   const info = SERVICES[id];

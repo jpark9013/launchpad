@@ -41,16 +41,20 @@ export function parseGithub(url: string): string | null {
 /** The address as written in the config, before any url.insteadOf rewriting. */
 export const remoteOf = (dir: string) => git(dir, ["config", "--get", "remote.origin.url"]).then(parseGithub, () => null);
 
+const as = (name: string, email: string) => ({ GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email });
+/** For snapshots and merges only Launchpad sees. */
+const OURSELVES = as("Launchpad", "launchpad@localhost");
+
+/** A computer that has never used git has no author to put on commits. Use GitHub's private address. */
+async function author(dir: string): Promise<Record<string, string>> {
+  if (await git(dir, ["config", "user.email"]).then((s) => s.trim() !== "", () => false)) return {};
+  const login = await githubAccount();
+  const id = login ? (await gh(["api", "user", "-q", ".id"]).catch(() => "")).trim() : "";
+  return login && id ? as(login, `${id}+${login}@users.noreply.github.com`) : OURSELVES;
+}
+
 export async function initRepo(dir: string) {
   await git(dir, ["init", "-q", "-b", "main"]);
-  // A computer that has never used git has no author to put on commits. Use GitHub's private address.
-  const known = await git(dir, ["config", "user.email"]).then((s) => s.trim() !== "", () => false);
-  const login = known ? null : await githubAccount();
-  if (!known) {
-    const id = login ? (await gh(["api", "user", "-q", ".id"]).catch(() => "")).trim() : "";
-    await git(dir, ["config", "user.name", login ?? "Launchpad"]);
-    await git(dir, ["config", "user.email", login && id ? `${id}+${login}@users.noreply.github.com` : "launchpad@localhost"]);
-  }
   const ignore = path.join(dir, ".gitignore");
   if (!existsSync(ignore)) {
     writeFileSync(ignore, "node_modules\n.DS_Store\n.env\n.env.*\n!.env.example\n.venv\nvenv\n__pycache__\nbuild\ndist\n.next\n*.log\n");
@@ -71,7 +75,7 @@ export async function snapshot(dir: string, ref: string) {
     await git(dir, ["add", "-A"], env);
     const tree = (await git(dir, ["write-tree"], env)).trim();
     const head = await git(dir, ["rev-parse", "--verify", "-q", "HEAD"]).then((s) => s.trim(), () => "");
-    const commit = (await git(dir, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", "Launchpad snapshot"])).trim();
+    const commit = (await git(dir, ["commit-tree", tree, ...(head ? ["-p", head] : []), "-m", "Launchpad snapshot"], OURSELVES)).trim();
     await git(dir, ["update-ref", `refs/launchpad/${ref}`, commit]);
     return commit;
   } finally {
@@ -127,7 +131,7 @@ export async function mergeCopies(dir: string, base: string, results: string[]):
     if (code > 1) throw new Error("Couldn't merge the team's work. Launchpad needs git 2.40 or newer.");
     const [tree, ...files] = out.split("\0").filter(Boolean);
     for (const f of files) conflicts.add(f);
-    merged = (await git(dir, ["commit-tree", tree, "-p", merged, "-m", "Launchpad team merge"])).trim();
+    merged = (await git(dir, ["commit-tree", tree, "-p", merged, "-m", "Launchpad team merge"], OURSELVES)).trim();
   }
   await take(dir, merged, (await git(dir, ["diff", "--name-only", "-z", "--no-renames", base, merged])).split("\0").filter(Boolean));
   // npm rebuilds lock files, and half-merged JSON would only stop it.
@@ -161,7 +165,7 @@ export async function commitAll(repo: Repo, message: string) {
     await git(repo.path, ["reset", "-q"]).catch(() => {});
     throw e;
   }
-  await git(repo.path, ["commit", "-q", "-m", message]);
+  await git(repo.path, ["commit", "-q", "-m", message], await author(repo.path));
   return true;
 }
 

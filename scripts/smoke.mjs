@@ -33,7 +33,11 @@ try {
   const get = (/** @type {string} */ url) => page.evaluate(async (u) => (await fetch(u)).json(), url);
   const { version } = await get("/api/version");
   assert.equal(version, JSON.parse(readFileSync(path.join(resources, "app/package.json"), "utf8")).version);
-  const { sandbox } = await get("/api/connections");
+  let { sandbox, sandboxFixable } = await get("/api/connections");
+  if (sandboxFixable && process.env.CI) {
+    // What the "Set it up" button does; a build machine approves by itself.
+    ({ sandbox } = await page.evaluate(async () => (await fetch("/api/sandbox", { method: "POST", headers: { "x-launchpad": "1" } })).json()));
+  }
   assert.equal(sandbox, null, `the sandbox doesn't work here: ${sandbox}`);
 
   // Saving a secret needs the encryption key, so this proves the key made it from the app to the server.

@@ -1,5 +1,5 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { cpSync, existsSync } from "node:fs";
+import { cpSync, existsSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { APP_DIR, DATA_DIR } from "./config.ts";
 
@@ -17,6 +17,9 @@ process.env.PATH = toolPath();
 
 /** A command from an npm package we depend on, run by the same Node as the server. */
 export const npmTool = (file: string): [string, ...string[]] => [process.execPath, path.join(APP_DIR, "node_modules", file)];
+
+/** The true path, with links followed and Windows short names (RUNNER~1) spelled out. */
+export const real = (p: string) => realpathSync.native(p);
 
 export const isInside = (child: string, parent: string) => {
   const rel = path.relative(parent, child);

@@ -168,6 +168,8 @@ export type Service = "github" | "claude" | "chatgpt" | "openai" | "gemini" | "v
 export type Connections = Record<Service, Connection> & {
   /** Why model-written commands can't run on this computer, if they can't. */
   sandbox: string | null;
+  /** True when one click, plus the system's own approval, sets it up. */
+  sandboxFixable: boolean;
 };
 export interface SignIn {
   state: "idle" | "preparing" | "waiting" | "done" | "failed";
