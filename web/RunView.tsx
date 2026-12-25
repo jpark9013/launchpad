@@ -1,4 +1,4 @@
-import { Check, ChevronRight, Square, ThumbsDown, ThumbsUp, Undo2, X } from "lucide-react";
+import { ArrowLeft, Bug, Check, ChevronRight, Rocket, Square, ThumbsDown, ThumbsUp, Undo2, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import type { Stage, TeamMember } from "../server/types.ts";
@@ -60,7 +60,8 @@ function Fold({ label, children, tone }: { label: string; children: React.ReactN
 }
 const Pre = ({ children }: { children: string }) => <pre className="max-h-80 overflow-auto rounded-md bg-sunk p-3 font-mono text-xs whitespace-pre-wrap">{children}</pre>;
 
-export function RunView({ id, repo, onChange }: { id: string; repo?: LiveRepo; onChange: () => void }) {
+/** One run in full. `inThread` is the running one inside an app's conversation, which has its own prompt box. */
+export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: LiveRepo; onChange: () => void; inThread?: boolean }) {
   const { data, reload } = usePoll<{ run: Run | null }>(`/api/runs/${id}`, 2500);
   const events = useRunEvents(id, () => (void reload(), onChange()));
   const { lead, members } = useMemo(() => group(events), [events]);
@@ -72,7 +73,8 @@ export function RunView({ id, repo, onChange }: { id: string; repo?: LiveRepo; o
 
   // Follow the output only while the reader is already at the bottom.
   useEffect(() => {
-    if (running && window.innerHeight + window.scrollY > document.body.scrollHeight - 260) end.current?.scrollIntoView({ block: "end" });
+    const box = end.current?.closest("[data-scroll]") ?? document.scrollingElement;
+    if (running && box && box.scrollTop + box.clientHeight > box.scrollHeight - 260) box.scrollTop = box.scrollHeight;
   }, [lead, running]);
 
   if (!run) return <p className="text-soft">{data ? "That run no longer exists." : "Loading…"}</p>;
@@ -82,11 +84,11 @@ export function RunView({ id, repo, onChange }: { id: string; repo?: LiveRepo; o
 
   return (
     <article>
-      <header>
-        {repo && <a href={`#/repo/${repo.id}`} className="link text-soft">{repo.name}</a>}
-        <h1 className="mt-1 line-clamp-4 max-w-prose text-xl font-semibold whitespace-pre-wrap">{run.prompt || "Ship the current version"}</h1>
+      {!inThread && <header>
+        <a href={repo ? `#/repo/${repo.id}` : "#/"} className="btn"><ArrowLeft className="size-4" /> {repo ? `Back to ${repo.name}` : "All apps"}</a>
+        <h1 className="mt-4 line-clamp-4 max-w-prose text-xl font-semibold whitespace-pre-wrap">{run.prompt || "Ship the current version"}</h1>
         {run.files && run.files.length > 0 && <div className="mt-3"><Files files={run.files} /></div>}
-      </header>
+      </header>}
 
       <div className="sticky top-0 z-10 -mx-2 mt-3 border-b border-line bg-bg px-2 py-3">
       <ol className="flex flex-wrap gap-x-1 gap-y-2" aria-label="Progress">
@@ -104,6 +106,7 @@ export function RunView({ id, repo, onChange }: { id: string; repo?: LiveRepo; o
       </ol>
 
       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-soft">
+        {run.auto && <span>{run.auto === "review" ? "Reviewer" : "Auto-debug"}</span>}
         {run.route && <span>{run.team ? `${run.team.length} agents led by ` : ""}{run.route.chosen.label}, {run.route.chosen.effort} effort</span>}
         <span>{minutes(elapsed)}</span>
         <span>{run.route?.chosen.provider === "chatgpt" && run.cost === 0 ? "On your ChatGPT plan" : money(run.cost)}</span>
@@ -129,12 +132,7 @@ export function RunView({ id, repo, onChange }: { id: string; repo?: LiveRepo; o
       </div>
       <Err>{error}</Err>
 
-      {run.url && repo && !running && <div className="mt-5"><Share repoId={repo.id} url={run.url} /></div>}
-      {!running && run.needs.some((n) => ["vercel", "neon", "fly", "github"].includes(n)) && (
-        <p className="mt-5 rounded-md border border-line bg-panel px-4 py-3">
-          The app is built but not online yet. Connect {run.needs.filter((n) => n !== "secrets").map((n) => ({ vercel: "Vercel", neon: "Neon", fly: "Fly.io", github: "GitHub" })[n]).filter(Boolean).join(" and ")} in <a href="#/settings" className="link font-medium">Settings</a>, then press Ship on the repo's page.
-        </p>
-      )}
+      <Then run={run} repo={repo} onChange={onChange} />
 
       {run.snapshot && (
         <div className="mt-6 flex gap-5 border-b border-line" role="tablist">
@@ -151,22 +149,53 @@ export function RunView({ id, repo, onChange }: { id: string; repo?: LiveRepo; o
           <div ref={end} />
         </div>
       )}
-      {running && run.mode !== "ship" && <div className="mt-8"><Steer run={run} onChange={reload} /></div>}
+      {running && !inThread && run.mode !== "ship" && <div className="mt-8"><Steer run={run} onChange={reload} /></div>}
       {!running && repo && run.mode !== "ship" && !run.next && (
         <div className="mt-8 border-t border-line pt-6">
-          {run.plan && run.state === "succeeded" && (
-            <p className="mb-5"><button className="btn-go" disabled={busy || repo.busy} onClick={() => void act(async () => {
-              const { run: next } = await api<{ run: Run }>("POST", "/api/runs", { mode: "edit", repoId: repo.id, prompt: run.prompt, files: run.files?.map((f) => f.id), follows: run.id });
-              onChange();
-              go(`/run/${next.id}`);
-            })}>Carry out this plan</button></p>
-          )}
           <Composer mode="edit" repoId={repo.id} first={run.plan ? "plan" : run.mode === "ask" ? "ask" : "change"} follows={run.plan && run.summary ? run.id : undefined} placeholder={run.plan ? "Change something in the plan" : "Follow up"} disabled={repo.busy ? "Something else is running in this repo. You can send the next request when it finishes." : undefined} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
         </div>
       )}
     </article>
   );
 }
+
+/** What a finished run leaves to do: open the app, debug it, ship it, connect something, or carry out its plan. */
+export function Then({ run, repo, onChange }: { run: Run; repo?: LiveRepo; onChange: () => void }) {
+  const { busy, error, act } = useAction();
+  if (run.state === "running" || !repo) return null;
+  const send = (body: object) => void act(async () => {
+    await api("POST", "/api/runs", { repoId: repo.id, prompt: "", ...body });
+    onChange();
+    go(`/repo/${repo.id}`);
+  });
+  const dirty = repo.status?.dirty ?? 0;
+  const connect = run.needs.map((n) => ({ vercel: "Vercel", neon: "Neon", fly: "Fly.io", github: "GitHub" })[n]).filter(Boolean);
+  return (
+    <>
+      {run.url && <div className="mt-5"><Share repoId={repo.id} url={run.url} /></div>}
+      {connect.length > 0 && <p className="mt-5 rounded-md border border-line bg-panel px-4 py-3">The app is built but not online yet. Connect {connect.join(" and ")} in <a href="#/settings" className="link font-medium">Settings</a>, then press Ship.</p>}
+      {!repo.busy && run.state === "failed" && run.mode === "ship" && (
+        <Next text="Debug tries the deploy again, reads the log if it still fails, and fixes the cause." button={<><Bug className="size-4" /> Debug</>} busy={busy} onClick={() => send({ mode: "ship", prompt: DEBUG, debug: true })} />
+      )}
+      {!repo.busy && !repo.autoShip && run.mode === "edit" && run.state === "succeeded" && run.changed.length > 0 && !run.undone && dirty > 0 && (
+        <Next text={`These changes are only in the folder so far. Ship commits all ${dirty} changed ${dirty === 1 ? "file" : "files"} in it${repo.analysis?.automatic || repo.host ? " and puts them online" : " and pushes them"}.`} button={<><Rocket className="size-4" /> Ship</>} busy={busy} onClick={() => send({ mode: "ship" })} />
+      )}
+      {run.plan && run.state === "succeeded" && !/^nothing worth changing/i.test(run.summary ?? "") && (
+        <Next text="Nothing has changed yet. Reply below to adjust the plan." button="Carry out this plan" busy={busy || repo.busy} onClick={() => send({ mode: "edit", prompt: run.prompt, files: run.files?.map((f) => f.id), follows: run.id })} />
+      )}
+      <Err>{error}</Err>
+    </>
+  );
+}
+export const DEBUG = "Find out why it isn't working, and fix it";
+
+/** The one thing most likely wanted now, with what it does. */
+const Next = ({ text, button, busy, onClick }: { text: string; button: React.ReactNode; busy: boolean; onClick: () => void }) => (
+  <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-line bg-panel px-4 py-3">
+    <p className="min-w-0 flex-1 basis-72">{text}</p>
+    <button className="btn-go" disabled={busy} onClick={onClick}>{button}</button>
+  </div>
+);
 
 function Blocks({ blocks, team }: { blocks: Block[]; team?: React.ReactNode }) {
   return blocks.map((b) =>

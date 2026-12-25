@@ -134,6 +134,14 @@ export function crews(task: Task, parts: number, providers: Provider[], priority
   return out;
 }
 
+/** Everything the builder's own company makes, or failing that the builder's own model: whoever is left sees it differently. */
+export function otherEyes(builder: { provider: Provider; model: string }, providers: Provider[]): Set<string> {
+  const maker = (p: Provider) => (p === "chatgpt" ? "openai" : p);
+  const all = MODELS.filter((m) => providers.includes(m.provider));
+  const same = [all.filter((m) => maker(m.provider) === maker(builder.provider)), all.filter((m) => m.id === builder.model)].find((s) => s.length < all.length) ?? [];
+  return new Set(same.flatMap((m) => Object.keys(m.ability).map((e) => `${m.id}:${e}`)));
+}
+
 export interface Manual { model: string; provider: Provider; effort?: Effort }
 const manualOptions = (task: Task, m: Manual) => rank(task, [m.provider], "balanced", { ignoreLimits: true }).filter((c) => c.model === m.model && (!m.effort || c.effort === m.effort));
 

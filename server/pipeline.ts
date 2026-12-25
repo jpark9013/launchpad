@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
@@ -9,22 +9,25 @@ import { availableProviders } from "./connections.ts";
 import { events, parentDir, repos, runs, settings } from "./db.ts";
 import { sleep } from "./deploy/http.ts";
 import * as fly from "./deploy/fly.ts";
+import { evidence } from "./evidence.ts";
+import { closeMcp } from "./mcp.ts";
 import { createDatabase } from "./deploy/neon.ts";
-import { recipe, tooBig } from "./deploy/recipe.ts";
+import { recipe, tooBig, type Recipe } from "./deploy/recipe.ts";
 import * as vercel from "./deploy/vercel.ts";
-import { addCopy, changedSince, commitAll, createPrivateRemote, gh, git, githubAccount, initRepo, isIgnored, isRepo, mergeCopies, push, removeCopy, remoteOf, restore, snapshot, trackedAndNew, assertNoLeaks } from "./git.ts";
+import { addCopy, changedSince, commitAll, createPrivateRemote, gh, git, githubAccount, goTo, initRepo, isIgnored, isRepo, mergeCopies, push, removeCopy, remoteOf, restore, snapshot, trackedAndNew, assertNoLeaks } from "./git.ts";
 import { isAiKey, ownerAi, refusal, repair, WHY } from "./guardrail.ts";
 import { cloneDir } from "./platform.ts";
 import { createPrompt, editPrompt, joinPrompt, repairPrompt, splitPrompt, systemFor, takeoverPrompt, withPlan, workerPrompt } from "./prompts.ts";
 import { clearFiles, describe, expand, findFiles, mediaOf, placeFiles } from "./files.ts";
 import { limitNotes, noteFailure, readPlan } from "./limits.ts";
-import { choose, crews, escalate, recordOutcome, shares, type Manual, type Task } from "./router.ts";
+import { choose, crews, escalate, otherEyes, recordOutcome, shares, type Manual, type Task } from "./router.ts";
 import { runSandboxed, sandboxProblem } from "./sandbox.ts";
 import { installTemplate, restoreGate, writeTemplate } from "./scaffold.ts";
 import { redact } from "./scan.ts";
 import { refresh } from "./tracker.ts";
+import { inFull, inShort, tryOut } from "./tryout.ts";
 import { planApp, settle, sizeEdit, toTask, type Size } from "./triage.ts";
-import type { Access, Analysis, Attached, Candidate, Choice, Kind, Mode, Note, Priority, Provider, Repo, Route, Run, RunEvent, Stage, TeamMember } from "./types.ts";
+import type { Access, Analysis, Attached, Candidate, Choice, Fault, Kind, Mode, Note, Priority, Provider, Repo, Route, Run, RunEvent, Stage, TeamMember } from "./types.ts";
 import { vault } from "./vault.ts";
 import { z } from "zod";
 
@@ -49,14 +52,27 @@ export interface RunRequest {
   access?: Access;
   /** For a new app. Leave out to have it decided. */
   kind?: Kind;
+  /** Set when Launchpad started this by itself. */
+  auto?: Run["auto"];
+  /** Work on whatever goes wrong while shipping, even with auto-debug off. */
+  debug?: boolean;
+  /** A live app that stopped working: what was seen, and whether a restart was tried already today. */
+  outage?: { seen: string; again: boolean; faults?: Fault[] };
+  /** Who built it, to have somebody else look. */
+  not?: { provider: Provider; model: string };
 }
 
 /** Every setting for a request, decided in one place: what to optimise for, which model, how hard it thinks, how many agents. */
-export function staff(prompt: string, mode: Mode, size: Size, repoTokens: number, providers: Provider[], o: { choice: Choice; agents?: number; manual?: Manual; cap?: number }): { route: Route; task: Task } {
+export function staff(prompt: string, mode: Mode, size: Size, repoTokens: number, providers: Provider[], o: { choice: Choice; agents?: number; manual?: Manual; cap?: number; not?: RunRequest["not"] }): { route: Route; task: Task } {
   const { priority, why } = settle(o.choice, prompt, mode, size);
   const task = toTask(mode === "ask" ? { ...size, size: Math.max(1, size.size - 1) } : size, repoTokens);
   const manual = o.manual && providers.includes(o.manual.provider) ? o.manual : undefined;
-  const base = choose(task, providers, priority, { cap: o.cap, manual });
+  let base = choose(task, providers, priority, { cap: o.cap, manual });
+  if (o.not) {
+    try {
+      base = choose(task, providers, priority, { cap: o.cap, exclude: otherEyes(o.not, providers) });
+    } catch { /* the others are at their limits, so the builder's own will do */ }
+  }
   const max = o.agents ?? settings.get("maxAgents", 5);
   const options = crews(task, o.agents ?? size.parts, providers, priority, { cap: o.agents ? undefined : o.cap, max, manual });
   const best = o.agents ? options.at(-1) : options.toSorted((a, b) => a.score - b.score)[0];
@@ -90,6 +106,11 @@ export function recoverInterrupted() {
 }
 
 export const busy = (repoId: string) => [...active.values()].some((a) => a.repoId === repoId);
+export const going = () => active.size;
+/** Ends reviews that are under way, for one repo or for all. */
+export function stopReviews(repoId?: string) {
+  for (const [id, a] of active) if (runs.get(id)?.auto === "review" && (!repoId || a.repoId === repoId)) cancel(id);
+}
 
 export function cancel(runId: string) {
   active.get(runId)?.abort.abort(new Error("Stopped."));
@@ -99,6 +120,7 @@ export function cancel(runId: string) {
 export async function stopAll() {
   for (const id of active.keys()) cancel(id);
   for (let i = 0; i < 50 && active.size; i++) await sleep(100);
+  await closeMcp();
 }
 
 /* ---------- Adding to a run while it works ---------- */
@@ -134,6 +156,12 @@ const PLAN: Record<Run["mode"], Stage[]> = {
   ask: ["plan", "build"],
   ship: ["commit", "hosting", "deploy", "live"],
 };
+const RECOVER: Stage[] = ["check", "build", ...PLAN.ship];
+
+const blank = (): Run => ({
+  id: randomUUID().slice(0, 12), repoId: null, mode: "edit", prompt: "", state: "running", stage: null, stages: [], route: null, startedAt: Date.now(), finishedAt: null, cost: 0, tokensIn: 0, tokensOut: 0,
+  summary: null, error: null, snapshot: null, after: null, changed: [], undone: false, needs: [], feedback: null, url: null,
+});
 
 /** A web app made here, whose AI all goes through lib/ai.ts. */
 export const isWeb = (repo: Repo) => Boolean(repo.template && repo.template !== "service");
@@ -144,7 +172,7 @@ export function start(req: RunRequest): Run {
     if (!repo) throw new Error("Pick a repo first.");
     if (busy(repo.id)) throw new Error(`${repo.name} already has a run in progress. Wait for it, or stop it.`);
     if (!existsSync(repo.path)) throw new Error("The folder has moved or been deleted.");
-    if (req.mode === "ship" && repo.paused?.length) throw new Error(`${repo.name} is paused. Resume it on its Services tab, then press Ship.`);
+    if (req.mode === "ship" && repo.paused?.length) throw new Error(`${repo.name} is paused. Press Resume on its page first.`);
     if (req.mode !== "ask" && !isRepo(repo.path)) throw new Error("This folder isn't a git repo yet. Set up git first, so changes can be undone.");
   }
   const files = findFiles(req.files);
@@ -152,10 +180,8 @@ export function start(req: RunRequest): Run {
   if (req.follows && (!planned?.plan || !planned.summary || planned.repoId !== repo?.id)) throw new Error("That plan isn't there any more.");
   if (active.size >= 4) throw new Error("Four runs are already going. Wait for one to finish.");
   const run = runs.insert({
-    id: randomUUID().slice(0, 12), repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, plan: req.plan, follows: req.follows, state: "running", stage: null,
-    stages: req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : PLAN[req.mode],
-    route: null, startedAt: Date.now(), finishedAt: null, cost: 0, tokensIn: 0, tokensOut: 0, summary: null, error: null,
-    snapshot: null, after: null, changed: [], undone: false, needs: [], feedback: null, url: null,
+    ...blank(), repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, auto: req.auto, plan: req.plan, follows: req.follows,
+    stages: req.outage ? RECOVER : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : PLAN[req.mode],
   });
   const abort = new AbortController();
   active.set(run.id, { abort, repoId: run.repoId });
@@ -237,7 +263,8 @@ class Job {
       const problem = this.req.mode === "ship" ? null : await sandboxProblem();
       if (problem) throw new Error(problem);
       if (this.req.mode === "create") await this.create();
-      else if (this.req.mode === "ship") await this.ship(this.run.repoId!);
+      else if (this.req.outage) await this.recover(repos.get(this.run.repoId!)!);
+      else if (this.req.mode === "ship") await this.ship(this.run.repoId!, this.req.debug ? "Update" : undefined);
       else await this.edit();
     } catch (e) {
       state = this.signal.aborted ? "cancelled" : "failed";
@@ -278,7 +305,7 @@ class Job {
   private async create() {
     const providers = await this.providers();
     this.stage("plan", "Working out what to build");
-    const { plan, cost } = await planApp([this.request, describe(this.files(), undefined, false)].filter(Boolean).join("\n\n"), providers, this.signal, this.req.kind, mediaOf(this.files()));
+    const { plan, cost } = await planApp([this.request, settings.get("instructions", "").trim() && `The person wants this of every app:\n${settings.get("instructions", "")}`, describe(this.files(), undefined, false)].filter(Boolean).join("\n\n"), providers, this.signal, this.req.kind, mediaOf(this.files()));
     this.spend({ cost, input: 0, output: 0 });
     const owner = await githubAccount();
     let slug = plan.slug;
@@ -342,7 +369,7 @@ class Job {
     const passed = await this.build(repo, size, repoTokens, providers, prompt);
     if (!this.run.changed.length) return this.notice("No files changed.");
     if (!repo.autoShip) return;
-    if (repo.paused?.length) return this.notice("This app is paused, so the change stays on this computer. Resume it on its Services tab, then press Ship.", "warn");
+    if (repo.paused?.length) return this.notice("This app is paused, so the change stays on this computer. Press Resume on its page, then Ship.", "warn");
     if (!passed) return this.notice("The check is failing, so nothing was committed or shipped.", "warn");
     if (wasDirty && repo.origin === "imported") return this.notice("This repo had uncommitted changes before the run, so I didn't commit. Review the changes, then press Ship.", "warn");
     await this.ship(repo.id, subject(this.run.prompt));
@@ -418,7 +445,7 @@ class Job {
 
   /** Staffs the task. For a team this also does the split, the parallel work and the merge. */
   private async begin(repo: Repo, size: Size, repoTokens: number, providers: Provider[], prompt: string): Promise<{ task: Task; candidate: Candidate; session: Session; message: string; team: number }> {
-    const { task, route } = staff(this.req.prompt, this.req.plan ? "edit" : this.req.mode, size, repoTokens, providers, { choice: this.req.priority ?? settings.get<Choice>("priority", "auto"), agents: this.req.plan ? 1 : this.req.agents, manual: this.req.manual, cap: this.cap() ?? undefined });
+    const { task, route } = staff(this.req.prompt, this.req.plan ? "edit" : this.req.mode, size, repoTokens, providers, { choice: this.req.priority ?? settings.get<Choice>("priority", "auto"), agents: this.req.plan ? 1 : this.req.agents, manual: this.req.manual, cap: this.cap() ?? undefined, not: this.req.not });
     this.chosen = route.priority!;
     runs.update(this.id, { route });
     this.emit("route", route);
@@ -640,7 +667,8 @@ class Job {
       const result = await vercel.waitUntilLive((d.id ?? d.uid)!, this.log, this.signal);
       if (result.ok) {
         const domain = (await vercel.productionDomain(project.id)) ?? result.aliases.sort((a, b) => a.length - b.length)[0] ?? d.url;
-        await this.confirmLive(repo, `${endpoints.liveScheme}://${domain}`, github);
+        const problem = await this.confirmLive(repo, `${endpoints.liveScheme}://${domain}`, github);
+        if (problem) return { ok: false, log: result.log, problem };
       }
       return result;
     });
@@ -652,15 +680,14 @@ class Job {
       this.need("fly");
       return this.notice("The code is ready. Connect Fly.io in Settings, then press Ship to put it online.", "warn");
     }
-    const tracked = async () => (await git(repo.path, ["ls-files", "-z"])).split("\0").filter(Boolean);
     const plan = async (files: string[]) => {
-      const how = recipe(repo.path, files, { server: Boolean(repo.analysis?.framework || repo.analysis?.stack.some((s) => /^(Express|Fastify|Koa|Hono|NestJS|Apollo-server|FastAPI|Flask|Django|Starlette|Tornado|Aiohttp|Quart)$/.test(s))) });
+      const how = howToRun(repo, files);
       if (!how) throw new Error("I can't tell how this program starts. Ask for a Dockerfile in the box on its page, then press Ship.");
-      const big = repo.template && tooBig(readFileSync(path.join(repo.path, "fly.toml"), "utf8"));
+      const big = (repo.template || this.mended) && existsSync(path.join(repo.path, "fly.toml")) && tooBig(readFileSync(path.join(repo.path, "fly.toml"), "utf8"));
       if (big) throw new Error(`fly.toml asks for ${big}, which costs a lot more each month than these programs normally need, so I didn't deploy it. Ask for something smaller, or deploy it yourself with fly deploy.`);
       return how;
     };
-    await plan(await tracked());
+    const { web } = await plan(await tracked(repo));
 
     this.stage("hosting");
     let app = repo.flyApp ?? null;
@@ -678,23 +705,25 @@ class Job {
     await this.publish(repo, "Fly.io", github, async (files) => {
       const how = await plan(files);
       const dir = fly.exportFiles(repo.path, files, how);
+      let result: Awaited<ReturnType<typeof fly.deploy>>;
       try {
-        const result = await fly.deploy(app, dir, this.log, this.signal);
-        // The program's own words say more about a crash than the deploy does.
-        if (!result.ok) return { ok: false, log: `${result.log}\n${await fly.logs(app).then((l) => `The program's log:\n${l.slice(-6000)}`, () => "")}` };
+        result = await fly.deploy(app, dir, this.log, this.signal);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
+      // The program's own words say more about a crash than the deploy does.
+      const failed = async (problem?: string) => ({ ok: false, problem, log: `${result.log}\n${await this.flyLog(app)}` });
+      if (!result.ok) return failed();
       await fly.power(app, true).catch(() => {}); // it may have been stopped by hand
-      if (how.web) await this.confirmLive(repo, `${endpoints.liveScheme}://${endpoints.flyHost(app)}`, github);
-      else {
-        const steady = await this.confirmRunning(app);
-        if (steady !== null) return { ok: false, log: steady };
-      }
+      // Fly.io already said nobody will reach it. That can be a slow start, so it gets a moment, not minutes.
+      const deaf = /not listening on the expected address/i.test(result.log);
+      const problem = how.web ? await this.confirmLive(repo, `${endpoints.liveScheme}://${endpoints.flyHost(app)}`, github, deaf ? 45_000 : undefined) : await this.confirmRunning(app);
+      if (problem) return failed(deaf ? `${problem.replace(/\.$/, "")}: the program isn't listening on the port Fly.io uses` : problem);
       const cost = await fly.monthlyCost(app).catch(() => null);
-      if (cost) this.notice(`It runs all the time and costs about $${cost.toFixed(2)} a month on Fly.io, plus 15 cents per GB of storage. You can pause it on its Services tab.`);
+      if (cost) this.notice(`It runs all the time and costs about $${cost.toFixed(2)} a month on Fly.io, plus 15 cents per GB of storage. You can pause it on its page.`);
+      repos.update(repo.id, { setup: fingerprint(how) });
       return { ok: true, log: "" };
-    });
+    }, web);
   }
 
   /** With no web address to try, "running" means it is still up after a while. Null when it is, else its log. */
@@ -707,8 +736,9 @@ class Job {
       good = all.some((m) => m.state === "ready") ? good + 1 : 0;
       if (good === 4) return this.notice("It's running on Fly.io."), null;
     }
-    return `The program keeps stopping.\n${await fly.logs(app).catch(() => "")}`;
+    return "The program keeps stopping.";
   }
+  private flyLog = (app: string) => fly.logs(app).then((l) => `The program's own log:\n${l.slice(-20_000)}`, () => "");
 
   private missingSecrets(repo: Repo, names: string[]) {
     const missing = repo.neededSecrets.filter((s) => !names.includes(s.name));
@@ -717,42 +747,154 @@ class Job {
     this.notice(`The app is missing ${missing.map((s) => s.name).join(", ")}. Add ${missing.length > 1 ? "them" : "it"} under Secrets, then press Ship.`, "warn");
   }
 
-  /** Scans, uploads and, for apps made here, sends a failed build back to be fixed. */
-  private async publish(repo: Repo, host: string, github: string | null, send: (files: string[]) => Promise<{ ok: boolean; log: string }>) {
-    for (let attempt = 1; ; attempt++) {
+  /** Scans, uploads and, with auto-debug on, has a failure looked into and tries again. */
+  private async publish(repo: Repo, host: string, github: string | null, send: (files: string[]) => Promise<Sent>, page = true) {
+    for (;;) {
       this.stage("deploy");
-      const files = (await git(repo.path, ["ls-files", "-z"])).split("\0").filter(Boolean);
+      const files = await tracked(repo);
       assertNoLeaks(repo, files);
       await this.visitorsPay(repo);
       const result = await send(files);
-      if (result.ok) return;
-      if (attempt >= 3 || !repo.template) throw new Error(`${host} couldn't build or start it:\n${redact(result.log).slice(-1500)}`);
-      this.notice(`The ${host} deploy failed. Sending its log back to be fixed.`, "warn");
-      const providers = await this.providers();
-      const task = toTask({ level: 3, size: 1 }, 20_000);
-      const route = this.route(task, providers);
-      this.stage("build", route.label);
-      await this.session(repo, route).send(`This app passes its local check, but deploying it to ${host} fails.\n\n${repairPrompt(`The ${host} deploy`, redact(result.log))}`);
-      this.stage("check");
-      const check = await this.check(repo);
-      if (!check.ok) throw new Error(`The fix for the ${host} deploy broke the local check. Send a follow-up prompt to keep going.`);
-      this.stage("commit");
-      if (!(await commitAll(repo, `Fix the ${host} deploy`))) throw new Error(`${host} couldn't build or start it:\n${redact(result.log).slice(-1500)}`);
-      if (github) await push(repo);
+      const mayMend = (this.req.debug ?? settings.get("autoDebug", true)) && this.mended < 2;
+      if (result.ok) {
+        repos.update(repo.id, { shipped: (await git(repo.path, ["rev-parse", "HEAD"])).trim() });
+        const faults = page ? await this.tryIt(repos.get(repo.id)!) : [];
+        if (!faults.length) return;
+        this.notice(`It's online, but something in it doesn't work. ${inShort(faults)}`, "warn");
+        if (!mayMend) return;
+        // It is online and mostly working, so not managing to fix this isn't a failed deploy.
+        try {
+          await this.mend(repo, host, inShort(faults), await this.clues(repo, faults));
+        } catch (e) {
+          this.signal.throwIfAborted();
+          return this.notice(`I couldn't fix it: ${redact((e as Error).message)}`, "warn");
+        }
+        continue;
+      }
+      // It never worked, so it can't be said to have gone down later.
+      if (result.problem) repos.update(repo.id, { up: false, downAt: null });
+      const problem = result.problem ?? `${host} couldn't build or start it:\n${redact(result.log).slice(-1500)}`;
+      if (!mayMend) throw new Error(problem);
+      await this.mend(repo, host, problem, await this.clues(repo, [], result.log));
     }
   }
 
+  /** Goes through the live app as a visitor would. Gives back what's broken that nobody has worked on yet. */
+  private async tryIt(repo: Repo): Promise<Fault[]> {
+    if (!repo.liveUrl) return [];
+    this.stage("live", "Trying it out in a browser");
+    const faults = await tryOut(repo.liveUrl, this.signal).catch((e) => (this.signal.throwIfAborted(), console.warn(`Trying ${repo.name} failed:`, (e as Error).message), null));
+    // After a fix, the same fault again means the fix didn't work, so it's looked at once more.
+    return noteFaults(repo, faults, this.mended > 0 || this.req.debug);
+  }
+
+  /** What whoever fixes it gets to see: what a visitor saw, how Launchpad runs it, and the telling part of the log. */
+  private async clues(repo: Repo, faults: Fault[], log?: string) {
+    // Files Launchpad wrote for the deploy aren't in the repo, so they have to be shown.
+    const setup = repo.flyApp ? Object.entries(howToRun(repo, await tracked(repo))?.files ?? {}).map(([name, text]) => `${name}, written by Launchpad because the repo has none (add your own to change it):\n${text}`).join("\n") : "";
+    const said = log ?? (repo.flyApp ? await this.flyLog(repo.flyApp) : "");
+    return [faults.length && `What a browser found when it went through the live app:\n${redact(inFull(faults))}`, setup, evidence(redact(said))].filter(Boolean).join("\n\n");
+  }
+
+  /* ---------- Auto-debug ---------- */
+
+  private mended = 0;
+  private mender: { task: Task; candidate: Candidate; said: string } | null = null;
+
+  /**
+   * Looks into a failed deploy and changes the code. The first try goes to the cheapest model
+   * likely to manage, with only the telling part of the log; a second to a stronger one that
+   * hears what the first concluded. Leaves the change committed and pushed, or throws.
+   */
+  private async mend(repo: Repo, host: string, problem: string, log: string) {
+    const absent = [...new Set([...repo.neededSecrets.map((s) => s.name), ...(repo.analysis?.envNames ?? [])])].filter((n) => log.includes(n) && !vault.has(`repo:${repo.id}`, n));
+    if (absent.length) throw new Error(`${problem}\nIts log mentions ${absent.join(", ")}, which ${absent.length > 1 ? "aren't" : "isn't"} under Secrets. Add ${absent.length > 1 ? "them" : "it"}, then press Ship. No model was used.`);
+    const blocked = await sandboxProblem();
+    if (blocked) throw new Error(`${problem}\n${blocked}`);
+    let providers = await this.providers();
+    this.notice(`${this.mended++ ? "It still isn't right, so a stronger model is taking over" : "Working out what went wrong"}: ${problem.split("\n")[0].slice(0, 300)}`, "warn");
+    if (!this.run.snapshot) runs.update(this.id, { snapshot: await snapshot(repo.path, this.id) });
+
+    const first = this.mender;
+    const up = first && escalate(first.task, first.candidate, new Set([`${first.candidate.model}:${first.candidate.effort}`]), providers, "balanced", this.cap() ?? undefined);
+    const task = up?.task ?? toTask({ level: 3, size: 1 }, 20_000);
+    this.chosen = first ? "balanced" : "cheap";
+    let candidate: Candidate;
+    if (up) {
+      candidate = up.route.chosen;
+      runs.update(this.id, { route: up.route });
+      this.emit("route", up.route);
+    } else candidate = this.route(task, providers);
+    let ask = `This app was deployed to ${host} and doesn't work there: ${problem.split("\n")[0]}
+
+Find the cause before changing anything, starting from the evidence below, and make the smallest change that fixes it. It may run fine on a developer's computer: think of the address and port it listens on, files, packages, programs or certificates missing from the image, settings that only exist locally, and work done before it starts answering. If the cause isn't in this repo, change nothing and say what the person has to do.
+${first ? `\nAnother model tried first and the result still fails. It said:\n<earlier>\n${first.said.slice(0, 3000)}\n</earlier>\n` : ""}
+<evidence>
+${log}
+</evidence>`;
+    let said = "";
+    let session: Session | null = null;
+    for (let tries = 0, repaired = false; ; ) {
+      this.stage("build", `${candidate.label} is looking into it`);
+      try {
+        said = redact(await (session ??= this.session(repo, candidate)).send(ask));
+      } catch (e) {
+        this.signal.throwIfAborted();
+        await noteFailure(candidate.provider, e as Error);
+        providers = providers.filter((p) => p !== candidate.provider);
+        if (this.overCap() || !providers.length || tries++) throw e;
+        this.notice(`${candidate.label} couldn't continue: ${redact((e as Error).message).slice(0, 300)}`, "warn");
+        candidate = this.route(task, providers);
+        session = null;
+        continue;
+      }
+      const change = await changedSince(repo.path, this.run.snapshot!, `${this.id}-after`);
+      runs.update(this.id, { summary: said, after: change.now, changed: change.files });
+      this.stage("check");
+      const check = await this.check(repo);
+      if (check.ok) break;
+      if (repaired) throw new Error(`The fix for the ${host} deploy broke the local check. Send a follow-up prompt to keep going.`);
+      repaired = true;
+      ask = repairPrompt("The check", check.output);
+    }
+    this.mender = { task, candidate, said };
+    this.stage("commit");
+    if (!(await commitAll(repo, `Fix the ${host} deploy`))) throw new Error(`${problem}\n\n${said}`);
+    if (await remoteOf(repo.path)) await push(repo);
+  }
+
+  /** A live app stopped working. A restart comes first, since it's free; a model only if that isn't enough. */
+  private async recover(repo: Repo) {
+    const { seen, again, faults = [] } = this.req.outage!;
+    this.stage("check", "Looking at what went wrong");
+    const app = repo.flyApp;
+    if (app && !again && !faults.length) {
+      this.notice(`${seen} Restarting it first.`, "warn");
+      await fly.restart(app);
+      const still = repo.liveUrl ? await this.confirmLive(repo, repo.liveUrl, null) : await this.confirmRunning(app);
+      if (!still) return void runs.update(this.id, { summary: "It stopped working, and restarting it was enough. No model was used. If it happens again within a day, a model will look for the cause." });
+    }
+    // Fixing it means deploying the folder, which may hold work that isn't ready for that.
+    if ((await git(repo.path, ["status", "--porcelain"])).trim() || !(await isOnline(repo))) throw new Error(`${seen} The folder isn't the version that's online, so I left the code alone. Press Ship to put them online, or Debug to have a model look.`);
+    // Launchpad may have learned to set apps up better since. That's free to try, and shipping looks again for what's left.
+    const how = app ? howToRun(repo, await tracked(repo)) : null;
+    if (how && repo.setup !== fingerprint(how)) this.notice(`${seen} Launchpad sets apps like this up differently now, so I'm putting it online again before asking a model.`, "warn");
+    else await this.mend(repo, app ? "Fly.io" : "Vercel", seen, await this.clues(repo, faults));
+    await this.ship(repo.id, "Fix an outage");
+    if (!this.mended && !repos.get(repo.id)!.tried?.faults.length) runs.update(this.id, { summary: `${seen}\n\nPutting it online again with Launchpad's current setup fixed it. No model was used.` });
+  }
+
   /** "Deployed" means a stranger's phone can open it, so test exactly that. */
-  private async confirmLive(repo: Repo, url: string, github: string | null) {
+  private async confirmLive(repo: Repo, url: string, github: string | null, patience = 180_000): Promise<string | null> {
     this.stage("live", url);
     let last = "";
-    for (let i = 0; i < 20; i++) {
+    for (const until = Date.now() + (endpoints.liveScheme === "http" ? 1500 : patience); Date.now() < until; ) {
       this.signal.throwIfAborted();
       try {
-        const get = (p: string, init?: RequestInit) => fetch(url + p, { redirect: "manual", signal: AbortSignal.timeout(20_000), ...init });
+        const get = (p: string, init?: RequestInit) => fetch(url + p, { redirect: "manual", signal: AbortSignal.timeout(15_000), ...init });
         const home = await get("/");
         // An imported server may have nothing at "/", which is fine as long as it answers.
-        if (home.status >= (repo.template || !repo.flyApp ? 400 : 500)) throw new Error(`the home page returned ${home.status}`);
+        if (home.status >= (repo.template || !repo.flyApp ? 400 : 500)) throw new Error(`the home page returned ${[home.status, home.headers.get("x-vercel-error")].filter(Boolean).join(" ")}`);
         if (/vercel\.com\/(sso|login)/.test(home.headers.get("location") ?? "")) throw new Error("Vercel is asking visitors to log in");
         if (repo.template === "fullstack") {
           const r = await get("/api/auth/sign-in/email", { method: "POST", headers: { "content-type": "application/json", origin: url }, body: JSON.stringify({ email: "nobody@example.com", password: randomBytes(8).toString("hex") }) });
@@ -762,14 +904,14 @@ class Job {
         runs.update(this.id, { url });
         if (github && repo.origin === "created") await gh(["repo", "edit", github, "--homepage", url]).catch(() => {});
         this.notice(`Live at ${url}`);
-        return;
+        return null;
       } catch (e) {
-        last = (e as Error).message;
-        await sleep(3000, this.signal);
+        last = /timeout/i.test((e as Error).name) ? "it never answers" : (e as Error).message === "fetch failed" ? "nothing answers there" : (e as Error).message;
+        await sleep(endpoints.liveScheme === "http" ? 300 : 3000, this.signal);
       }
     }
     repos.update(repo.id, { liveUrl: url });
-    throw new Error(`It deployed to ${url}, but ${last}.`);
+    return `It deployed to ${url}, but ${last}.`;
   }
 
   /* ---------- Models ---------- */
@@ -827,10 +969,32 @@ class Job {
   }
 }
 
+const tracked = async (repo: Repo) => (await git(repo.path, ["ls-files", "-z"])).split("\0").filter(Boolean);
+const howToRun = (repo: Repo, files: string[]) => recipe(repo.path, files, { server: Boolean(repo.analysis?.framework || repo.analysis?.stack.some((s) => /^(Express|Fastify|Koa|Hono|NestJS|Apollo-server|FastAPI|Flask|Django|Starlette|Tornado|Aiohttp|Quart)$/.test(s))) });
+const fingerprint = (how: Recipe) => createHash("sha256").update(JSON.stringify(how.files)).digest("hex").slice(0, 16);
+/** Whether the folder's last commit is what's online. Ships from before that was written down count if nothing was committed since. */
+async function isOnline(repo: Repo) {
+  const [commit, at] = (await git(repo.path, ["log", "-1", "--format=%H %ct"])).trim().split(" ");
+  if (repo.shipped) return repo.shipped === commit;
+  return runs.forRepo(repo.id, 50).some((r) => r.state === "succeeded" && r.url && r.finishedAt! > Number(at) * 1000);
+}
+/** Writes down what a look at the live app found, and gives back what still needs somebody. */
+export function noteFaults(repo: Repo, found: Fault[] | null, all = false): Fault[] {
+  const faults = found ?? [];
+  const before = repo.tried?.known ?? [];
+  const fresh = faults.filter((f) => all || !before.includes(f.key));
+  // One attempt each: a fault that's gone may count as new if it ever comes back.
+  repos.update(repo.id, { tried: { at: Date.now(), faults, known: faults.map((f) => f.key), blind: !found } });
+  return fresh;
+}
+
 /** The person's choice first, then the template's own, then what the files call for. */
 const hostOf = (repo: Repo, plan: Analysis): "fly" | "vercel" => (repo.template ? (repo.template === "service" ? "fly" : "vercel") : (repo.host ?? (plan.target === "fly" && plan.automatic ? "fly" : "vercel")));
 
 class GitError extends Error {}
+
+/** How a deploy went. `problem` says it in a sentence; `setup` is what Launchpad added for it. */
+interface Sent { ok: boolean; log: string; problem?: string }
 
 const Part = z.object({ name: z.string().min(1).transform((s) => s.slice(0, 60)), task: z.string().min(1), files: z.array(z.string()).default([]), level: z.number().catch(3).transform((n) => Math.max(1, Math.min(5, n))), size: z.number().catch(3).transform((n) => Math.max(1, Math.min(5, n))) });
 type Part = z.infer<typeof Part>;
@@ -874,6 +1038,21 @@ export async function undo(runId: string) {
   // If the change was already shipped, ship its reversal too.
   const shipped = repo.autoShip && !repo.paused?.length && run.state === "succeeded" && files.length > 0;
   return { files, run: shipped ? start({ mode: "ship", repoId: repo.id, prompt: `Undo: ${subject(run.prompt)}` }) : null };
+}
+
+/** Puts the folder back to how a run left it. It's kept as a run itself, so it can be looked at and undone. */
+export async function rollback(runId: string) {
+  const to = runs.get(runId);
+  if (!to?.repoId || !to.after) throw new Error("There's no checkpoint there.");
+  if (busy(to.repoId)) throw new Error("Wait for the current run to finish first.");
+  const repo = repos.get(to.repoId)!;
+  const run = blank();
+  const before = await snapshot(repo.path, run.id);
+  const changed = await goTo(repo.path, before, to.after);
+  if (!changed.length) throw new Error("The folder is already as it was then.");
+  const { now } = await changedSince(repo.path, before, `${run.id}-after`);
+  runs.insert({ ...run, repoId: repo.id, prompt: `Go back to: ${subject(to.prompt) || "an earlier version"}`, state: "succeeded", finishedAt: Date.now(), snapshot: before, after: now, changed, summary: `${changed.length} ${changed.length === 1 ? "file is" : "files are"} back to how ${changed.length === 1 ? "it was" : "they were"} then. The database isn't changed by this.` });
+  return { run: repo.autoShip && !repo.paused?.length ? start({ mode: "ship", repoId: repo.id, prompt: `Go back to: ${subject(to.prompt)}` }) : null };
 }
 
 export function rate(runId: string, feedback: "good" | "bad") {

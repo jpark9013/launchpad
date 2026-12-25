@@ -52,7 +52,8 @@ export function recipe(root: string, tracked: string[], o: { server: boolean }):
     }
     const run = start ?? (scripts.start ? "npm start" : ["index.js", "server.js", "bot.js"].filter(has).map((f) => `node ${f}`)[0]);
     if (!run) return null;
-    return `FROM node:26-slim\nWORKDIR /app\nCOPY . .\nRUN ${has("package-lock.json") ? "npm ci" : "npm install"}${scripts.build ? " && npm run build" : ""}\nENV NODE_ENV=production PORT=8080 HOST=0.0.0.0\nCMD ${run}\n`;
+    // The slim image has no certificates, so programs other than Node itself couldn't reach any https address.
+    return `FROM node:26-slim\nRUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*\nWORKDIR /app\nCOPY . .\nRUN ${has("package-lock.json") ? "npm ci" : "npm install"}${scripts.build ? " && npm run build" : ""}\nENV NODE_ENV=production PORT=8080 HOST=0.0.0.0\nCMD ${run}\n`;
   }
   function python(start?: string) {
     const install = has("requirements.txt") ? "-r requirements.txt" : has("pyproject.toml") ? "." : null;

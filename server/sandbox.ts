@@ -214,6 +214,8 @@ export async function settle(repo: { id: string; path: string }, codexHome: stri
   settled.set(codexHome, place);
 }
 
+export const toml = (v: unknown): string => (v === null || typeof v !== "object" ? JSON.stringify(v) : Array.isArray(v) ? `[${v.map(toml).join(",")}]` : `{${Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}=${toml(x)}`).join(",")}}`);
+
 /** The same limits as the Seatbelt profile, as settings for Codex's own sandbox. */
 export async function codexPermissions(repo: { id: string; path: string }, o: { readOnly: boolean; network: boolean; readEnv?: boolean }) {
   const home = sandboxHome(repo.id);
@@ -232,7 +234,6 @@ export async function codexPermissions(repo: { id: string; path: string }, o: { 
   if (!o.readEnv) for (const f of hidden) fsRules[f] = "deny";
   const env = Object.fromEntries(["", ".local", ".*.local", ".production", ".development"].map((e) => [`**/.env${e}`, "deny"]));
   fsRules[":workspace_roots"] = { ".": o.readOnly ? "read" : "write", ...(o.readEnv ? {} : env) };
-  const toml = (v: unknown): string => (typeof v === "string" ? JSON.stringify(v) : `{${Object.entries(v as object).map(([k, x]) => `${JSON.stringify(k)}=${toml(x)}`).join(",")}}`);
   return [
     'default_permissions="launchpad"',
     `permissions.launchpad.extends="${o.readOnly ? ":read-only" : ":workspace"}"`,

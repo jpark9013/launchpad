@@ -1,16 +1,17 @@
 import { RefreshCw, Square } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { HostUsage, LimitWindow, RunEvent, SignIn, Usage } from "../server/types.ts";
-import { api, minutes, money, useAction, usePoll, type Run } from "./api.ts";
+import { api, minutes, money, useAction, usePoll, type LiveRepo, type Run } from "./api.ts";
 import { Err, Section } from "./bits.tsx";
 import { Waiting } from "./Settings.tsx";
 import { stageName, stepLine } from "./RunView.tsx";
+import { Reviewers } from "./Reviews.tsx";
 import { Steer } from "./Steer.tsx";
 
 interface Going { runs: (Run & { repoName: string | null; step: RunEvent | null })[]; usage: Usage[] }
 
 /** Everything working now, with how much of each account is left. */
-export function Running() {
+export function Running({ repos }: { repos: LiveRepo[] }) {
   const { data, error, reload } = usePoll<Going>("/api/running", 2500);
   return (
     <div className="mx-auto max-w-5xl p-5 md:p-8">
@@ -22,6 +23,7 @@ export function Running() {
         </ul>
       ) : <p className="text-soft">Nothing is running. Up to four requests can run at once, in different repos.</p>)}
       <div className="mt-10">
+        <Section title="Reviewers" note="Models that look over your apps by themselves, on the schedule you set."><Reviewers repos={repos} /></Section>
         <Section title="AI limits" note="Auto weighs these. It holds back an account that's running low and skips one that has run out.">
           {data && (data.usage.length ? <div className="grid gap-4 md:grid-cols-2">{data.usage.map((u) => <Ai key={u.provider} u={u} again={reload} />)}</div> : <p className="text-soft">No AI model is connected yet. <a href="#/settings" className="link">Open Settings</a></p>)}
         </Section>

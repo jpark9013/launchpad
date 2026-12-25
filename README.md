@@ -30,6 +30,8 @@ In **Settings**. Each sign-in opens the service's own page in your browser; if t
 | Neon | Apps with accounts or saved data | Sign in, or a key |
 | Fly.io | Programs that keep running, such as a bot or scraper | Sign in, or a token |
 
+**Google Chrome or Microsoft Edge**, if installed, is what Launchpad tries your live apps out with. Without either, it can still tell when an app goes down, but not when a button in it stops working.
+
 **Appearance**, at the top of Settings, has light and dark themes, text size and the button color.
 
 ## What happens on "Build and launch"
@@ -38,12 +40,32 @@ In **Settings**. Each sign-in opens the service's own page in your browser; if t
 2. **Set up.** Copies `templates/base` (Next.js), plus `templates/fullstack` (accounts, Postgres, rate limits) when there's a backend. A program that runs by itself, such as a chess bot or a scraper, gets `templates/service` instead.
 3. **Build.** The chosen model writes the app.
 4. **Check.** Production build, types, a real boot, and for apps with accounts a refused and an accepted sign-up. Failures go back to the model twice, then to a stronger one. Nothing ships until this passes.
-5. **Ship.** Secret scan, private GitHub repo, its own Neon database, Vercel. Always-on programs go to one small machine on Fly.io, about $2 a month. A failed deploy goes back to be fixed.
-6. **Live.** Opens the public address the way a stranger's phone would before calling it done.
+5. **Ship.** Secret scan, private GitHub repo, its own Neon database, Vercel. Always-on programs go to one small machine on Fly.io, about $2 a month. A failed deploy goes back to be fixed (see below).
+6. **Live.** Opens the public address the way a stranger's phone would before calling it done, then goes through it in a hidden browser to find what doesn't work.
 
 Imported repos behave differently: changes wait in the folder for you to review unless you turn on "Ship changes automatically".
 
-Once an app is online, its page shows it live on the right at phone size, unless the site refuses to be shown inside another page.
+**New app** at the top left starts one. **Import a repo** at the bottom left adds code you already have.
+
+An app's page has the conversation on the left: each request, what came of it, and **Go back to here** to return the whole folder to that point. On the right is the live app, at phone or full width, with tabs for its deploys, reviewer, secrets, services and options.
+
+## Working by itself
+
+This all happens while Launchpad is open, and shows up in the app's conversation like any other work.
+
+**Debug automatically** is one switch in Settings, on by default. Launchpad looks for trouble without using a model:
+
+- a deploy that fails, times out or doesn't answer
+- a live app that goes down, looked at every few minutes
+- something in a live app that doesn't work. After each deploy and every six hours, a hidden browser with none of your data opens the app as a new visitor, presses its links and buttons for up to a minute, and notes server errors, page errors and failure messages. It skips anything named like deleting, paying, sending or publishing, and doesn't fill in forms, so what's behind a sign-in isn't covered.
+
+Only when something is found does it act, cheapest first. A crashed program is restarted. An app that Launchpad would now set up differently is deployed again as it is. Then a low-cost model gets the few lines of the log that matter, and if its fix doesn't hold, a stronger one that hears what the first tried. It stops after two tries, doesn't work on the same fault twice, and doesn't touch your code while the folder has changes that aren't online yet. A missing secret is reported without asking a model at all. With the switch off you still see what was found, with a **Debug** button.
+
+**Reviewer**, per app or for all of them in Settings, has a model other than the one that built the app look it over every few hours, day or week: for bugs, then security, then how it is to use, then simplicity. It either suggests or makes the changes. It holds off when your AI limits are low and stops after a full round until the code changes. Pause it on the app's page, or all of them under **Running and limits**.
+
+**Instructions for every app**, in Settings, go to every model in every app, such as how the design should and shouldn't look.
+
+**Tools for every AI**, in Settings, adds MCP servers for Claude, OpenAI, Gemini and ChatGPT alike. Paste an address, a command or the `mcpServers` block from a server's instructions. Servers that need a browser sign-in aren't supported, only keys. They run outside the sandbox, so add only ones you trust.
 
 ## Writing a prompt
 
@@ -73,7 +95,7 @@ One page shows everything running at once, with the limit of the account each is
 
 ## Pausing and removing
 
-A repo's **Services** tab lists everything it uses outside this computer. **Pause** is immediate and keeps everything: Vercel shows visitors a paused page, Fly.io's machine stops, Neon refuses connections, and GitHub archives the repo. Nothing ships until you resume. **Remove** asks first, then deletes the project from that service for good. Your folder is never touched. Deleting a GitHub repo needs a permission the normal sign-in doesn't have, so Launchpad may point you to its settings page instead.
+Both are at the top of the page of any app that's online. The **Services** tab does the same for one service at a time. **Pause** is immediate and keeps everything: Vercel shows visitors a paused page, Fly.io's machine stops, Neon refuses connections, and GitHub archives the repo. Nothing ships until you resume. **Remove** has you pick the services and type the app's name, then deletes it from them for good. Your folder is never touched. Deleting a GitHub repo needs a permission the normal sign-in doesn't have, so Launchpad may point you to its settings page instead.
 
 ## AI inside your apps
 

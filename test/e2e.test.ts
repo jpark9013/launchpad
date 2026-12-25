@@ -47,7 +47,7 @@ test("one prompt becomes a checked, private, deployed app with its own database"
   expect(run.cost).toBeGreaterThan(0);
 
   const stages = events.flatMap((e) => (e.type === "stage" ? [e.data.stage] : []));
-  expect(stages).toEqual(["plan", "scaffold", "build", "check", "build", "check", "commit", "hosting", "deploy", "live"]);
+  expect(stages).toEqual(["plan", "scaffold", "build", "check", "build", "check", "commit", "hosting", "deploy", "live", "live"]);
   const tools = events.flatMap((e) => (e.type === "tool" ? [e.data] : []));
   expect(tools.find((t) => t.detail.includes("auth.json"))!.output).toMatch(/Operation not permitted|Permission denied|No such file/);
   expect(tools.find((t) => t.detail.includes("passwd"))!.ok).toBe(false);
@@ -85,13 +85,13 @@ test("a follow-up edit ships itself, survives a failed Vercel build, and can be 
   app.script = ({ body }) => {
     const sent = JSON.stringify(body.messages);
     step++;
-    if (sent.includes("deploying it to Vercel fails")) return step === 3 ? { calls: [{ name: "write_file", input: { path: "public/fix.txt", content: "fix" } }] } : { text: "Fixed the build." };
+    if (sent.includes("deployed to Vercel and doesn't work there")) return step === 3 ? { calls: [{ name: "write_file", input: { path: "public/fix.txt", content: "fix" } }] } : { text: "Fixed the build." };
     return step === 1 ? { calls: [{ name: "write_file", input: { path: "public/note.txt", content: "hello" } }] } : { text: "Added a note." };
   };
   app.services.failNextBuilds(1);
   const { run, events } = await runTo({ mode: "edit", repoId: repo.id, prompt: "add a note" });
   expect(run.error).toBeNull();
-  expect(events.some((e) => e.type === "notice" && /The Vercel deploy failed/.test(e.data.text))).toBe(true);
+  expect(events.some((e) => e.type === "notice" && /Working out what went wrong/.test(e.data.text))).toBe(true);
   expect(execFileSync("git", ["log", "--format=%s", "-3"], { cwd: dir, encoding: "utf8" })).toBe("Fix the Vercel deploy\nadd a note\nBuild Shared \"List\"\n");
   const diff = (await call("GET", `/api/runs/${run.id}/diff`)).json.diff;
   expect(diff).toContain("+hello");

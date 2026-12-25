@@ -34,7 +34,7 @@ if (process.platform === "linux") {
 const app = await _electron.launch({ executablePath: exe, args: process.platform === "linux" ? ["--no-sandbox"] : [], env, timeout: 90_000 });
 try {
   const page = await app.firstWindow();
-  await page.getByRole("heading", { name: "What should we launch?" }).waitFor({ timeout: 60_000 });
+  await page.getByRole("heading", { name: "Create a new app" }).waitFor({ timeout: 60_000 });
   assert.equal(await page.evaluate(() => typeof (/** @type {any} */ (globalThis).require) + typeof (/** @type {any} */ (globalThis).process)), "undefinedundefined", "the page can reach Node");
 
   const get = (/** @type {string} */ url) => page.evaluate(async (u) => (await fetch(u)).json(), url);

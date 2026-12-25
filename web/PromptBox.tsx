@@ -182,13 +182,15 @@ export function PromptBox({ draft, repoId, onSend, label, placeholder, rows = 3,
 
   return (
     <div
-      className={`relative rounded-lg border bg-panel focus-within:border-ink ${over ? "border-ink ring-2 ring-ink/20" : "border-line"}`}
+      className="relative"
       onDragOver={(e) => e.dataTransfer.types.includes("Files") && setOver(true)}
       onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setOver(false)}
       onDrop={(e) => (setOver(false), e.dataTransfer.files.length && (e.preventDefault(), take(e.dataTransfer)))}
     >
+      {/* Resizes as a whole, so the handle is in the corner of the box and not above its buttons. */}
+      <div className={`@container flex min-h-32 resize-y flex-col overflow-hidden rounded-lg border bg-panel focus-within:border-ink ${over ? "border-ink ring-2 ring-ink/20" : "border-line"}`}>
       {(files.length > 0 || uploading > 0) && (
-        <div className="flex flex-wrap items-center gap-2 px-3 pt-3">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 pt-3">
           <Files files={files} onRemove={draft.remove} />
           {uploading > 0 && <span role="status" className="text-sm text-soft">Attaching…</span>}
         </div>
@@ -210,10 +212,18 @@ export function PromptBox({ draft, repoId, onSend, label, placeholder, rows = 3,
         aria-activedescendant={options.length ? `${id}-${current}` : undefined}
         aria-label={label}
         placeholder={placeholder}
-        className="block w-full resize-y bg-transparent px-4 pt-3.5 pb-2 text-base outline-none placeholder:text-soft"
+        className="block max-h-[55vh] min-h-14 w-full flex-1 resize-none bg-transparent px-4 pt-3.5 pb-2 text-base outline-none [field-sizing:content] placeholder:text-soft"
+        style={{ minHeight: `${rows * 1.5 + 1.4}rem` }}
       />
+      <div className="toolbar">
+        <input ref={picker} type="file" multiple hidden onChange={(e) => (void add([...(e.target.files ?? [])]), (e.target.value = ""))} />
+        <button type="button" className="tool" aria-label="Attach pictures or files" title="Attach pictures or files. You can also paste or drop them here." onClick={() => picker.current?.click()}><Paperclip className="size-4.5" /></button>
+        {repoId && <button type="button" className="tool" aria-label="Point at a file in the repo" title="Point at a file in the repo" onClick={() => (setClosed(false), write(`${text.slice(0, caret)}${/\S$/.test(before) ? " " : ""}@${text.slice(caret)}`, caret + (/\S$/.test(before) ? 2 : 1)))}><AtSign className="size-4.5" /></button>}
+        {children}
+      </div>
+      </div>
       {options.length > 0 && (
-        <ul id={`${id}-list`} role="listbox" aria-label={mention !== undefined ? "Files" : "Commands"} className="absolute inset-x-2 z-20 -mt-1 max-h-72 overflow-y-auto rounded-md border border-line bg-panel py-1 shadow-lg">
+        <ul id={`${id}-list`} role="listbox" aria-label={mention !== undefined ? "Files" : "Commands"} className="absolute inset-x-2 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded-md border border-line bg-panel py-1 shadow-lg">
           {options.map((o, i) => (
             <li key={o.key} id={`${id}-${i}`} role="option" aria-selected={i === current} onMouseDown={(e) => (e.preventDefault(), choose(o))} onMouseMove={() => i !== current && setAt(i)} className="flex cursor-pointer items-baseline gap-3 px-3 py-1.5 aria-selected:bg-sunk">
               <span className={`font-mono text-[13px] ${o.about ? "shrink-0" : "truncate"}`}>{o.label}</span>
@@ -222,12 +232,6 @@ export function PromptBox({ draft, repoId, onSend, label, placeholder, rows = 3,
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
-        <input ref={picker} type="file" multiple hidden onChange={(e) => (void add([...(e.target.files ?? [])]), (e.target.value = ""))} />
-        <button type="button" className="flex min-h-9 items-center gap-1.5 rounded-md px-2 font-medium hover:bg-sunk" aria-label="Attach pictures or files" title="Attach pictures or files. You can also paste or drop them here." onClick={() => picker.current?.click()}><Paperclip className="size-4.5" /> Attach</button>
-        {repoId && <button type="button" className="grid size-9 place-items-center rounded-md hover:bg-sunk" aria-label="Point at a file in the repo" title="Point at a file in the repo" onClick={() => (setClosed(false), write(`${text.slice(0, caret)}${/\S$/.test(before) ? " " : ""}@${text.slice(caret)}`, caret + (/\S$/.test(before) ? 2 : 1)))}><AtSign className="size-4.5" /></button>}
-        {children}
-      </div>
     </div>
   );
 }

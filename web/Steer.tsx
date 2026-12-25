@@ -25,8 +25,8 @@ export function Steer({ run, onChange }: { run: Run; onChange: () => unknown }) 
         <Reword text={run.prompt} label="The request" onCancel={() => setRewording(false)} onSave={async (text) => (await api("PUT", `/api/runs/${run.id}/prompt`, { text }), setRewording(false), await onChange())} />
       ) : (
         <PromptBox draft={draft} repoId={run.repoId ?? undefined} onSend={add} rows={2} label="Add to this request" placeholder="Add something, or change its direction, while it works">
-          <button type="button" className="btn" onClick={() => setRewording(true)}><Pencil className="size-3.5" /> Edit the request</button>
-          <button className="btn-go ml-auto" disabled={!ready} onClick={add}>Add <ArrowUp className="size-4" /></button>
+          <button type="button" className="btn min-w-0" onClick={() => setRewording(true)}><Pencil className="size-3.5 shrink-0" /> <span className="truncate">Edit the request</span></button>
+          <button className="go" title="Add to this request" disabled={!ready} onClick={add}><span>Add</span> <ArrowUp className="size-4" /></button>
         </PromptBox>
       )}
       <p className="text-sm text-soft">{run.stage === "team" || run.stage === "split" ? "The lead agent reads it once the parts are back." : "It's read after the current step. Anything added too late becomes the next request."}</p>
