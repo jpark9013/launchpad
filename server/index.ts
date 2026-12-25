@@ -21,7 +21,7 @@ import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
 import { MODELS } from "./models.ts";
 import { readPlan, setBudget, usage } from "./limits.ts";
 import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, isWeb, recoverInterrupted, staff, start, stopAll, undo } from "./pipeline.ts";
-import { isInside, newer, openEditor, openWith, pickFolder, real } from "./platform.ts";
+import { isInside, newer, OS, openEditor, openWith, pickFolder, real } from "./platform.ts";
 import { isEnv, prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
 import { change } from "./services.ts";
@@ -95,8 +95,10 @@ let release: { version: string; url: string; at: number } | undefined;
 app.get("/api/version", async (c) => {
   const pkg = JSON.parse(readFileSync(path.join(APP_DIR, "package.json"), "utf8")) as { version: string; repository: { url: string } };
   if (DESKTOP && (!release || Date.now() - release.at > 6 * 3600_000)) {
-    // The repo is private, so this asks through the person's own GitHub sign-in.
-    const found = await gh(["api", `repos/${parseGithub(pkg.repository.url)}/releases/latest`, "-q", '.tag_name + " " + .html_url']).catch(() => "");
+    // The repo is private, so this asks through the person's own GitHub sign-in. Each system's file
+    // is added when it's ready, so only a release that has the one for this computer counts.
+    const file = { mac: ".dmg", windows: ".exe", linux: ".AppImage" }[OS];
+    const found = await gh(["api", `repos/${parseGithub(pkg.repository.url)}/releases?per_page=20`, "-q", `[.[] | select((.draft or .prerelease | not) and any(.assets[]; .name | endswith("${file}")))][0] | .tag_name + " " + .html_url`]).catch(() => "");
     const [tag = "", url = ""] = found.trim().split(" ");
     release = { version: tag.replace(/^v/, ""), url, at: Date.now() };
   }

@@ -61,7 +61,7 @@ await build({
     icon: "desktop/icon.png",
     electronLanguages: ["en", "en-US"],
     mac: {
-      target: ["dmg", "zip"],
+      target: ["dmg"],
       category: "public.app-category.developer-tools",
       // Ad-hoc signature: enough to run on this Mac, not enough for Apple's check on downloads.
       identity: "-",

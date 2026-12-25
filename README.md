@@ -6,7 +6,7 @@ Runs on macOS (Apple silicon), Windows and Linux, as a desktop app or from this 
 
 ## Install
 
-Download the file for your system from [Releases](https://github.com/jpark9013/launchpad/releases/latest). It needs [Git](https://git-scm.com) 2.40 or newer; Node comes with it. The app isn't signed with paid certificates, so the first time:
+Download the file for your system from [Releases](https://github.com/jpark9013/launchpad/releases/latest). If the newest one doesn't have your file yet, it's still being built. It needs [Git](https://git-scm.com) 2.40 or newer; Node comes with it. The app isn't signed with paid certificates, so the first time:
 
 - **Mac:** open it once, then choose Open Anyway in System Settings, Privacy & Security.
 - **Windows:** choose More info, then Run anyway.
@@ -121,6 +121,8 @@ npm run package     # installers for this system, in release/
 
 `npm install` turns on the git hooks: a commit is checked for keys, types and quick tests; a push runs everything. Commit messages start with a type (`feat: `, `fix: `, `docs: `…).
 
-GitHub Actions tests every change on Linux and Windows. When a `feat` or `fix` reaches `main`, it also builds and starts the app on all three systems and publishes a release, numbered from the commit messages. Label a pull request `package` to try the installers without releasing.
+GitHub Actions tests every pull request on Linux. When a `feat` or `fix` reaches `main`, it tests, builds and starts the Mac app and publishes a release, numbered from the commit messages. Linux and Windows then do the same separately and add their files to that release, so the slower ones (Windows takes the longest) never hold up the Mac. If one of them fails, that release simply lacks its file.
+
+To try things out without releasing, label a pull request `package` for the Mac app, or run `gh workflow run system.yml --ref my-branch -f system=windows`.
 
 `LAUNCHPAD_DATA`, `LAUNCHPAD_PORT` and `LAUNCHPAD_NO_OPEN=1` let a second copy run beside the first.
