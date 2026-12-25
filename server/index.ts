@@ -1,4 +1,3 @@
-import { execFile, spawn } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -10,20 +9,20 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
 import QRCode from "qrcode";
 import { z } from "zod";
-import { codexLogin } from "./agent/codex.ts";
 import { analyze } from "./analyze.ts";
-import { APP_DIR, DATA_DIR, HOST, PARENT_DIR, PORT } from "./config.ts";
-import { availableProviders, chatgptSignedIn, connect, connections, KEYS } from "./connections.ts";
-import { events, repos, runs, settings } from "./db.ts";
+import { APP_DIR, DATA_DIR, DESKTOP, HOST, PORT } from "./config.ts";
+import { availableProviders, connect, connections, disconnect, finishSignIn, KEYS } from "./connections.ts";
+import { events, parentDir, repos, runs, settings } from "./db.ts";
 import * as vercel from "./deploy/vercel.ts";
 import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, trackedAndNew } from "./git.ts";
 import { MODELS } from "./models.ts";
-import { bus, busy, cancel, estimateTokens, rate, recoverInterrupted, start, undo } from "./pipeline.ts";
-import { choose } from "./router.ts";
+import { bus, busy, cancel, estimateTokens, rate, recoverInterrupted, staff, start, stopAll, undo } from "./pipeline.ts";
+import { isInside, newer, openEditor, openWith, pickFolder } from "./platform.ts";
 import { redact, scanFiles } from "./scan.ts";
 import { refresh, refreshAll, web } from "./tracker.ts";
-import { sizeByRules, toTask } from "./triage.ts";
-import type { Repo } from "./types.ts";
+import { cancelSignIn, signIn, signInState } from "./signin.ts";
+import { sizeByRules } from "./triage.ts";
+import type { Choice, Repo } from "./types.ts";
 import { vault } from "./vault.ts";
 
 /* ---------- Who may talk to this server ---------- */
@@ -58,7 +57,7 @@ app.use(async (c, next) => {
     return c.redirect("/");
   }
   if (!valid(getCookie(c, "launchpad"))) {
-    return c.text("This window isn't signed in to Launchpad. Run `npm start` in the launchpad folder; it opens the right link.", 401);
+    return c.text("This window isn't signed in to Launchpad. Open the Launchpad app, or run `npm start` in its folder.", 401);
   }
   await next();
 });
@@ -74,46 +73,61 @@ const theRepo = (id: string) => {
 
 app.get("/api/state", (c) => {
   void refreshAll(5 * 60_000);
-  return c.json({ parent: PARENT_DIR.replace(homedir(), "~"), repos: repos.all().map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30) });
+  return c.json({ parent: parentDir().replace(homedir(), "~"), repos: repos.all().map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30) });
 });
 app.get("/api/connections", async (c) => c.json(await connections()));
 
-const Service = z.enum(Object.keys(KEYS) as [keyof typeof KEYS, ...(keyof typeof KEYS)[]]);
+/** Only the installed app has versions to compare; a source checkout updates with git. */
+let release: { version: string; url: string; at: number } | undefined;
+app.get("/api/version", async (c) => {
+  const pkg = JSON.parse(readFileSync(path.join(APP_DIR, "package.json"), "utf8")) as { version: string; repository: { url: string } };
+  if (DESKTOP && (!release || Date.now() - release.at > 6 * 3600_000)) {
+    // The repo is private, so this asks through the person's own GitHub sign-in.
+    const found = await gh(["api", `repos/${parseGithub(pkg.repository.url)}/releases/latest`, "-q", '.tag_name + " " + .html_url']).catch(() => "");
+    const [tag = "", url = ""] = found.trim().split(" ");
+    release = { version: tag.replace(/^v/, ""), url, at: Date.now() };
+  }
+  return c.json({ version: pkg.version, update: release && newer(release.version, pkg.version) ? { version: release.version, url: release.url } : null });
+});
+
+const KeyService = z.enum(Object.keys(KEYS) as [keyof typeof KEYS, ...(keyof typeof KEYS)[]]);
+const BrowserService = z.enum(["github", "vercel", "neon", "claude", "chatgpt"]);
 app.put("/api/connections/:service", async (c) => {
   const { key } = await body(c, z.object({ key: z.string().trim().min(10).max(500) }));
-  await connect(Service.parse(c.req.param("service")), key);
+  await connect(KeyService.parse(c.req.param("service")), key);
   return c.json(await connections());
 });
 app.delete("/api/connections/:service", async (c) => {
-  const s = c.req.param("service");
-  if (s === "chatgpt") settings.set("chatgpt", false);
-  else vault.delete("provider", KEYS[Service.parse(s)]);
+  disconnect(z.union([KeyService, BrowserService]).parse(c.req.param("service")));
   return c.json(await connections());
 });
-app.post("/api/connections/chatgpt", async (c) => {
-  settings.set("chatgpt", true);
-  const signedIn = await chatgptSignedIn(true);
-  if (!signedIn) codexLogin();
-  return c.json({ signedIn });
-});
-app.get("/api/connections/chatgpt", async (c) => c.json({ signedIn: await chatgptSignedIn(true) }));
+app.post("/api/signin/:service", async (c) => c.json(await signIn(BrowserService.parse(c.req.param("service")), finishSignIn)));
+app.get("/api/signin/:service", (c) => c.json(signInState(BrowserService.parse(c.req.param("service")))));
+app.delete("/api/signin/:service", (c) => (cancelSignIn(BrowserService.parse(c.req.param("service"))), c.json({ ok: true })));
 
 /* ---------- Preferences and model choice ---------- */
 
-const Priority = z.enum(["balanced", "quality", "cheap", "fast"]);
-const readPrefs = () => ({ priority: settings.get("priority", "balanced"), cap: settings.get<number | null>("cap", 5) });
+const PriorityChoice = z.enum(["auto", "balanced", "quality", "cheap", "fast"]);
+const readPrefs = () => ({ priority: settings.get<Choice>("priority", "auto"), cap: settings.get<number | null>("cap", 5), maxAgents: settings.get("maxAgents", 5), parent: parentDir() });
 app.get("/api/prefs", (c) => c.json(readPrefs()));
 app.put("/api/prefs", async (c) => {
-  const p = await body(c, z.object({ priority: Priority, cap: z.number().min(0.1).max(500).nullable() }));
-  settings.set("priority", p.priority);
-  settings.set("cap", p.cap);
+  const p = await body(c, z.object({ priority: PriorityChoice, cap: z.number().min(0.1).max(500).nullable(), maxAgents: z.int().min(1).max(6), parent: z.string().trim().min(1).max(1000) }).partial());
+  if (p.parent !== undefined) {
+    const dir = path.resolve(p.parent.replace(/^~(?=[\\/]|$)/, homedir()));
+    if (!path.isAbsolute(p.parent.replace(/^~/, homedir())) || !existsSync(dir) || !statSync(dir).isDirectory()) throw new Error("There's no folder at that path.");
+    settings.set("parent", dir);
+  }
+  if (p.maxAgents !== undefined) settings.set("maxAgents", p.maxAgents);
+  if (p.priority !== undefined) settings.set("priority", p.priority);
+  if (p.cap !== undefined) settings.set("cap", p.cap);
   return c.json(readPrefs());
 });
 
 const Manual = z.object({ model: z.string(), provider: z.enum(["claude", "openai", "chatgpt", "gemini"]), effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional() });
+const Agents = z.int().min(1).max(6);
 const sizes = new Map<string, { tokens: number; at: number }>();
 app.post("/api/route", async (c) => {
-  const b = await body(c, z.object({ prompt: z.string().max(100_000), repoId: z.string().optional(), mode: z.enum(["create", "edit", "ask"]), priority: Priority.optional() }));
+  const b = await body(c, z.object({ prompt: z.string().max(100_000), repoId: z.string().optional(), mode: z.enum(["create", "edit", "ask"]), priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional() }));
   const providers = await availableProviders();
   const models = MODELS.filter((m) => providers.includes(m.provider)).map((m) => ({ id: m.id, provider: m.provider, label: m.label, efforts: Object.keys(m.ability) }));
   if (!providers.length) return c.json({ route: null, models });
@@ -129,7 +143,7 @@ app.post("/api/route", async (c) => {
   }
   const size = sizeByRules(b.prompt, tokens, b.mode === "create");
   const { priority, cap } = readPrefs();
-  return c.json({ route: choose(toTask(b.mode === "ask" ? { ...size, size: 1 } : size, tokens), providers, b.priority ?? priority as never, { cap: cap ?? undefined }), models });
+  return c.json({ route: staff(b.prompt, b.mode, size, tokens, providers, { choice: b.priority ?? priority, agents: b.agents, manual: b.manual, cap: cap ?? undefined }).route, models });
 });
 
 /* ---------- Repos ---------- */
@@ -137,7 +151,7 @@ app.post("/api/route", async (c) => {
 async function track(dir: string): Promise<Repo> {
   const full = realpathSync(dir);
   if (!statSync(full).isDirectory()) throw new Error("That isn't a folder.");
-  if (full === homedir() || full === "/" || full === realpathSync(DATA_DIR) || full.startsWith(`${realpathSync(DATA_DIR)}/`)) throw new Error("Pick a single project folder.");
+  if (full === homedir() || full === path.parse(full).root || isInside(full, realpathSync(DATA_DIR))) throw new Error("Pick a single project folder.");
   const known = repos.byPath(full);
   if (known) return known;
   const analysis = await analyze(full);
@@ -180,9 +194,7 @@ app.post("/api/scan", async (c) => {
   return c.json({ root, found: isRepo(root) || !inner.length ? found : inner });
 });
 app.post("/api/pick-folder", (c) =>
-  new Promise<Response>((resolve) => {
-    execFile("/usr/bin/osascript", ["-e", 'tell application "System Events" to activate', "-e", 'POSIX path of (choose folder with prompt "Choose a project folder")'], { timeout: 300_000 }, (e, out) => resolve(c.json({ folder: e ? null : out.trim().replace(/\/$/, "") })));
-  }),
+  pickFolder().then((folder) => c.json({ folder })),
 );
 app.post("/api/repos", async (c) => {
   const { paths } = await body(c, z.object({ paths: z.array(z.string()).min(1).max(50) }));
@@ -194,7 +206,7 @@ app.post("/api/clone", async (c) => {
   const { url } = await body(c, z.object({ url: z.string().trim() }));
   const name = parseGithub(url) ?? (/^[\w.-]+\/[\w.-]+$/.test(url) ? url : null);
   if (!name || name.split("/").some((p) => /^\.*$/.test(p) || p.startsWith("-"))) throw new Error("Enter a GitHub address or owner/name.");
-  const dir = path.join(PARENT_DIR, name.split("/")[1]);
+  const dir = path.join(parentDir(), name.split("/")[1]);
   if (existsSync(dir)) throw new Error(`${path.basename(dir)} already exists in the parent folder. Import that folder instead.`);
   await gh(["repo", "clone", name, dir]);
   return c.json({ repos: [await track(dir)] });
@@ -267,7 +279,7 @@ app.get("/api/repos/:id/share", async (c) => {
 app.post("/api/repos/:id/open", async (c) => {
   const repo = theRepo(c.req.param("id"));
   const { where } = await body(c, z.object({ where: z.enum(["finder", "editor"]) }));
-  spawn("/usr/bin/open", where === "finder" ? [repo.path] : ["-a", "Visual Studio Code", repo.path], { stdio: "ignore" });
+  where === "finder" ? openWith(repo.path) : openEditor(repo.path);
   return c.json({ ok: true });
 });
 
@@ -276,7 +288,7 @@ app.post("/api/repos/:id/open", async (c) => {
 app.post("/api/runs", async (c) => {
   const req = await body(c, z.object({
     mode: z.enum(["create", "edit", "ask", "ship"]), repoId: z.string().optional(), prompt: z.string().trim().max(100_000),
-    priority: Priority.optional(), manual: Manual.optional(), access: z.enum(["open", "invite"]).optional(),
+    priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional(), access: z.enum(["open", "invite"]).optional(),
   }));
   if (!req.prompt && req.mode !== "ship") throw new Error("Write what you want first.");
   return c.json({ run: start(req) });
@@ -329,17 +341,29 @@ app.use("*", serveStatic({ root: path.relative(process.cwd(), dist) || "." }));
 app.get("*", (c) => c.html(readFileSync(path.join(dist, "index.html"), "utf8")));
 
 recoverInterrupted();
+// Remember where a source checkout keeps its apps, so the desktop app uses the same folder.
+if (!DESKTOP && !process.env.LAUNCHPAD_PARENT && !settings.get("parent", null)) settings.set("parent", parentDir());
 const server = serve({ fetch: app.fetch, hostname: HOST, port: PORT }, () => {
   const url = `${origin}/?k=${token}`;
   console.log(`\nLaunchpad is running at ${origin}`);
   console.log("If the page says it isn't signed in, open this link once (it works like a password, so don't share it):");
   console.log(`  ${url}\n`);
-  if (!process.env.LAUNCHPAD_NO_OPEN) spawn("/usr/bin/open", [url], { stdio: "ignore" });
+  if (!process.env.LAUNCHPAD_NO_OPEN) openWith(url);
 });
 server.on("error", (e: NodeJS.ErrnoException) => {
   console.error(e.code === "EADDRINUSE" ? `Port ${PORT} is in use. Launchpad may already be running at ${origin}; otherwise start it with LAUNCHPAD_PORT=4322 npm start.` : e);
   process.exit(1);
 });
 setInterval(() => void refreshAll(5 * 60_000), 60_000).unref();
+let leaving = false;
+const leave = () => {
+  if (leaving) return;
+  leaving = true;
+  void stopAll().finally(() => process.exit(0));
+};
+for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, leave);
+// The desktop app says "quit" when it closes; if it crashes, the channel just ends.
+process.on("message", (m) => m === "quit" && leave());
+process.on("disconnect", leave);
 process.on("unhandledRejection", (e) => console.error("Unhandled:", redact(String((e as Error)?.stack ?? e))));
 

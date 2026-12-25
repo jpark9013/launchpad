@@ -1,0 +1,172 @@
+// @ts-check
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { homedir } from "node:os";
+import path from "node:path";
+import { app, BrowserWindow, dialog, Menu, safeStorage, session, shell } from "electron";
+
+/**
+ * The desktop shell. It starts the same server that `npm start` runs, using the Node that ships
+ * inside the app, and shows it in a window. The page gets no Electron or Node access at all.
+ */
+const ROOT = path.resolve(import.meta.dirname, "..");
+const DATA = path.resolve(process.env.LAUNCHPAD_DATA ?? path.join(homedir(), ".launchpad"));
+const FIRST_PORT = Number(process.env.LAUNCHPAD_PORT ?? 4321);
+const WINDOWS = process.platform === "win32";
+
+/** @type {BrowserWindow | undefined} */ let window;
+/** @type {import("node:child_process").ChildProcess | undefined} */ let server;
+let origin = "";
+let quitting = false;
+let log = "";
+
+if (process.env.LAUNCHPAD_USER_DATA) app.setPath("userData", process.env.LAUNCHPAD_USER_DATA);
+if (!app.requestSingleInstanceLock()) app.quit();
+else void app.whenReady().then(start).catch(fail);
+
+app.on("second-instance", show);
+app.on("activate", show);
+app.on("window-all-closed", () => app.quit());
+app.on("before-quit", (e) => {
+  if (quitting) return;
+  e.preventDefault();
+  void leave();
+});
+
+function show() {
+  if (!origin) return;
+  if (!window) return open();
+  if (window.isMinimized()) window.restore();
+  window.focus();
+}
+
+async function start() {
+  menu();
+  // Launchpad may already be running from a terminal. Two servers on one database would clash, so share it.
+  const running = await tokenAt(FIRST_PORT);
+  const link = running ?? (await launch());
+  origin = new URL(link).origin;
+  // The page may use the clipboard for keys and codes, and nothing else.
+  const allowed = new Set(["clipboard-read", "clipboard-sanitized-write"]);
+  const ours = (/** @type {string | undefined} */ url) => Boolean(url) && URL.canParse(/** @type {string} */ (url)) && new URL(/** @type {string} */ (url)).origin === origin;
+  session.defaultSession.setPermissionRequestHandler((contents, permission, done) => done(allowed.has(permission) && ours(contents.getURL())));
+  session.defaultSession.setPermissionCheckHandler((_, permission, from) => allowed.has(permission) && ours(from));
+  open(link);
+}
+
+function open(link = origin) {
+  const w = new BrowserWindow({
+    width: 1280, height: 860, minWidth: 380, minHeight: 480, title: "Launchpad", autoHideMenuBar: true, show: false,
+    webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, webSecurity: true, spellcheck: true },
+  });
+  window = w;
+  const outside = (/** @type {string} */ url) => {
+    if (/^https?:\/\//.test(url) && new URL(url).origin !== origin) void shell.openExternal(url);
+  };
+  w.webContents.setWindowOpenHandler(({ url }) => (outside(url), { action: "deny" }));
+  w.webContents.on("will-navigate", (e, url) => {
+    if (new URL(url).origin === origin) return;
+    e.preventDefault();
+    outside(url);
+  });
+  w.once("ready-to-show", () => w.show());
+  w.on("closed", () => (window = undefined));
+  void w.loadURL(link);
+}
+
+/** The sign-in link of a Launchpad already running on this data, if there is one. */
+async function tokenAt(/** @type {number} */ port) {
+  const file = path.join(DATA, "session-token");
+  if (!existsSync(file)) return null;
+  const token = readFileSync(file, "utf8").trim();
+  const r = await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { cookie: `launchpad=${token}` }, signal: AbortSignal.timeout(3000) }).catch(() => null);
+  return r?.ok && r.headers.get("content-type")?.includes("json") ? `http://127.0.0.1:${port}/?k=${token}` : null;
+}
+
+const free = (/** @type {number} */ port) =>
+  new Promise((resolve) => {
+    const s = createServer().once("error", () => resolve(false)).listen(port, "127.0.0.1", () => s.close(() => resolve(true)));
+  });
+
+async function launch() {
+  let port = FIRST_PORT;
+  while (!(await free(port))) if (++port > FIRST_PORT + 20) throw new Error(`Ports ${FIRST_PORT} to ${port} are all in use.`);
+  const node = app.isPackaged ? path.join(process.resourcesPath, "node", WINDOWS ? "node.exe" : "bin/node") : (process.env.LAUNCHPAD_NODE ?? "node");
+  const key = process.env.LAUNCHPAD_MASTER_KEY || process.platform === "darwin" ? null : masterKey();
+  const child = spawn(node, ["--disable-warning=ExperimentalWarning", path.join(ROOT, "server/index.ts")], {
+    cwd: ROOT, windowsHide: true, stdio: ["pipe", "pipe", "pipe", "ipc"],
+    env: { ...process.env, LAUNCHPAD_DATA: DATA, LAUNCHPAD_PORT: String(port), LAUNCHPAD_NO_OPEN: "1", LAUNCHPAD_DESKTOP: "1", ...(key ? { LAUNCHPAD_KEY_STDIN: "1" } : {}) },
+  });
+  server = child;
+  child.stdin?.end(key ?? "");
+  return new Promise((/** @type {(link: string) => void} */ resolve, reject) => {
+    const read = (/** @type {Buffer} */ d) => {
+      log = (log + d).slice(-8000);
+      const link = /http:\/\/127\.0\.0\.1:\d+\/\?k=[0-9a-f]+/.exec(log)?.[0];
+      if (link) resolve(link);
+    };
+    child.stdout?.on("data", read);
+    child.stderr?.on("data", read);
+    child.on("error", reject);
+    child.on("exit", (code) => {
+      server = undefined;
+      const e = new Error(`Launchpad's server stopped (${code ?? "killed"}).\n\n${log.replace(/k=[0-9a-f]+/g, "k=…").trim().slice(-1200)}`);
+      reject(e);
+      if (origin && !quitting) fail(e);
+    });
+    setTimeout(() => reject(new Error("Launchpad's server took too long to start.")), 60_000).unref();
+  });
+}
+
+/** Windows and Linux: the vault's key, encrypted by the system's own credential store. macOS uses the Keychain directly. */
+function masterKey() {
+  if (!safeStorage.isEncryptionAvailable() || (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text")) {
+    throw new Error("Launchpad keeps your keys encrypted with this computer's password store, and none is running. On Linux, install and unlock GNOME Keyring or KWallet, then open Launchpad again.");
+  }
+  const file = path.join(DATA, "master-key");
+  if (existsSync(file)) return safeStorage.decryptString(readFileSync(file));
+  const key = randomBytes(32).toString("hex");
+  mkdirSync(DATA, { recursive: true, mode: 0o700 });
+  writeFileSync(file, safeStorage.encryptString(key), { mode: 0o600, flag: "wx" });
+  return key;
+}
+
+async function leave() {
+  const child = server;
+  if (child && origin) {
+    const token = readFileSync(path.join(DATA, "session-token"), "utf8").trim();
+    const state = await fetch(`${origin}/api/state`, { headers: { cookie: `launchpad=${token}` }, signal: AbortSignal.timeout(3000) }).then((r) => r.json(), () => null);
+    const working = /** @type {{state: string}[]} */ (state?.runs ?? []).filter((r) => r.state === "running").length;
+    if (working) {
+      const { response } = await dialog.showMessageBox({ type: "warning", message: working === 1 ? "A run is still going." : `${working} runs are still going.`, detail: "Quitting stops it. The files changed so far are kept.", buttons: ["Keep working", "Quit anyway"], defaultId: 0, cancelId: 0 });
+      if (response === 0) return show();
+    }
+  }
+  quitting = true;
+  if (child?.connected) {
+    // The server stops its runs first, then exits. It does the same if this app crashes.
+    child.send("quit");
+    await Promise.race([new Promise((r) => child.once("exit", r)), new Promise((r) => setTimeout(r, 8000))]);
+  }
+  child?.kill();
+  app.quit();
+}
+
+function fail(/** @type {unknown} */ e) {
+  if (quitting) return;
+  quitting = true;
+  dialog.showErrorBox("Launchpad couldn't keep running", e instanceof Error ? e.message : String(e));
+  server?.kill();
+  app.exit(1);
+}
+
+function menu() {
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(process.platform === "darwin" ? [{ role: /** @type {const} */ ("appMenu") }] : []),
+    { role: "fileMenu" }, { role: "editMenu" },
+    { label: "View", submenu: [{ role: "reload" }, { type: "separator" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
+    { role: "windowMenu" },
+  ]));
+}

@@ -1,0 +1,77 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { afterAll, beforeAll, expect } from "vitest";
+import type { Run, RunEvent } from "../server/types.ts";
+import { fakes, type Script } from "./fakes.ts";
+import { tmp } from "./helpers.ts";
+
+/** The real server in its own process, with every outside service faked. */
+export function launch() {
+  const parent = tmp();
+  const remotes = tmp();
+  const PORT = 20_000 + Math.floor(Math.random() * 20_000);
+  const base = `http://127.0.0.1:${PORT}`;
+  let server: ChildProcess;
+  let log = "";
+  const app = {
+    parent, remotes, base, token: "",
+    services: undefined as unknown as Awaited<ReturnType<typeof fakes>>,
+    script: (() => ({ text: "Done." })) as Script,
+    plan: {} as object,
+    async call(method: string, url: string, body?: unknown, headers: Record<string, string> = {}) {
+      const r = await fetch(base + url, { method, redirect: "manual", headers: { cookie: `launchpad=${app.token}`, "x-launchpad": "1", "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+      const text = await r.text();
+      return { status: r.status, json: text.startsWith("{") ? JSON.parse(text) : text };
+    },
+    async runTo(body: object): Promise<{ run: Run; events: RunEvent[] }> {
+      const started = await app.call("POST", "/api/runs", body);
+      expect(started.json.error).toBeUndefined();
+      const id = started.json.run.id;
+      // Reading the stream to its end is also the test that it ends.
+      const text = await (await fetch(`${base}/api/runs/${id}/events`, { headers: { cookie: `launchpad=${app.token}` } })).text();
+      const events = text.split("\n").filter((l) => l.startsWith("data: {")).map((l) => JSON.parse(l.slice(6)) as RunEvent);
+      const { run } = (await app.call("GET", `/api/runs/${id}`)).json;
+      if (process.env.SHOW && run.error) console.log(run.error, events.findLast((e) => e.type === "tool" && e.data.name === "check")?.data);
+      return { run, events };
+    },
+  };
+  beforeAll(async () => {
+    app.services = await fakes((t) => app.script(t), () => app.plan);
+    // A stand-in for `gh`: one account, repos that are plain folders, no network.
+    const gh = path.join(tmp(), "gh.mjs");
+    writeFileSync(gh, `import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync } from "node:fs";
+const a = process.argv.slice(2), root = ${JSON.stringify(remotes)};
+const what = a.slice(0, 2).join(" ");
+if (what === "api user") console.log("tester");
+else if (what.startsWith("api repos/")) process.exit(existsSync(root + "/" + a[1].slice(6) + ".git") ? 0 : 1);
+else if (what === "repo create") { appendFileSync(root + "/created", a.join(" ") + "\\n"); execFileSync("git", ["init", "-q", "--bare", root + "/" + a[2] + ".git"]); }
+else process.exit(1);
+`);
+    mkdirSync(path.join(remotes, "tester"));
+    const fake = (s: string) => `http://127.0.0.1:${app.services.port}/${s}`;
+    server = spawn(process.execPath, ["server/index.ts"], {
+      env: {
+        ...process.env,
+        LAUNCHPAD_MASTER_KEY: randomBytes(32).toString("hex"), LAUNCHPAD_PARENT: parent, LAUNCHPAD_PORT: String(PORT), LAUNCHPAD_NO_OPEN: "1", LAUNCHPAD_LIVE_SCHEME: "http",
+        // Never the real ChatGPT sign-in: its limits are the person's own.
+        LAUNCHPAD_NO_CHATGPT: "1", LAUNCHPAD_GH: gh, LAUNCHPAD_VERCEL_AUTH: path.join(parent, "none.json"), ANTHROPIC_CONFIG_DIR: path.join(parent, "none"),
+        LAUNCHPAD_ANTHROPIC_URL: fake("anthropic"), LAUNCHPAD_OPENAI_URL: fake("openai"), LAUNCHPAD_GEMINI_URL: fake("gemini"), LAUNCHPAD_VERCEL_URL: fake("vercel"), LAUNCHPAD_NEON_URL: fake("neon"),
+        GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: `url.${remotes.replaceAll("\\", "/")}/.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/", GIT_CONFIG_KEY_1: "user.name", GIT_CONFIG_VALUE_1: "t", GIT_CONFIG_KEY_2: "user.email", GIT_CONFIG_VALUE_2: "t@example.com",
+      },
+    });
+    server.stdout!.on("data", (d) => (log += d));
+    server.stderr!.on("data", (d) => (log += d));
+    for (let i = 0; i < 300 && !log.includes("?k="); i++) await new Promise((r) => setTimeout(r, 100));
+    const link = /\?k=([0-9a-f]+)/.exec(log);
+    if (!link) throw new Error(`The server didn't start:\n${log}`);
+    app.token = link[1];
+  }, 60_000);
+  afterAll(() => {
+    server?.kill();
+    app.services?.close();
+  });
+  return app;
+}

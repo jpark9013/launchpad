@@ -1,25 +1,27 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { AgentError, openSession, type Session } from "./agent/index.ts";
 import { analyze } from "./analyze.ts";
-import { endpoints, PARENT_DIR } from "./config.ts";
+import { DATA_DIR, endpoints } from "./config.ts";
 import { availableProviders } from "./connections.ts";
-import { events, repos, runs, settings } from "./db.ts";
+import { events, parentDir, repos, runs, settings } from "./db.ts";
 import { sleep } from "./deploy/http.ts";
 import { createDatabase } from "./deploy/neon.ts";
 import * as vercel from "./deploy/vercel.ts";
-import { changedSince, commitAll, createPrivateRemote, gh, git, githubAccount, initRepo, isRepo, push, remoteOf, restore, snapshot, trackedAndNew, assertNoLeaks } from "./git.ts";
-import { createPrompt, editPrompt, repairPrompt, systemFor, takeoverPrompt } from "./prompts.ts";
-import { choose, escalate, recordOutcome, type Task } from "./router.ts";
-import { runSandboxed } from "./sandbox.ts";
+import { addCopy, changedSince, commitAll, createPrivateRemote, gh, git, githubAccount, initRepo, isIgnored, isRepo, mergeCopies, push, removeCopy, remoteOf, restore, snapshot, trackedAndNew, assertNoLeaks } from "./git.ts";
+import { cloneDir } from "./platform.ts";
+import { createPrompt, editPrompt, joinPrompt, repairPrompt, splitPrompt, systemFor, takeoverPrompt, workerPrompt } from "./prompts.ts";
+import { choose, crews, escalate, recordOutcome, shares, type Manual, type Task } from "./router.ts";
+import { runSandboxed, sandboxProblem } from "./sandbox.ts";
 import { installTemplate, restoreGate, writeTemplate } from "./scaffold.ts";
 import { redact } from "./scan.ts";
 import { refresh } from "./tracker.ts";
-import { planApp, sizeEdit, toTask } from "./triage.ts";
-import type { Access, Candidate, Effort, Priority, Provider, Repo, Run, RunEvent, Stage } from "./types.ts";
+import { planApp, settle, sizeEdit, toTask, type Size } from "./triage.ts";
+import type { Access, Candidate, Choice, Mode, Priority, Provider, Repo, Route, Run, RunEvent, Stage, TeamMember } from "./types.ts";
 import { vault } from "./vault.ts";
+import { z } from "zod";
 
 export const bus = new EventEmitter().setMaxListeners(0);
 const active = new Map<string, { abort: AbortController; repoId: string | null }>();
@@ -28,14 +30,42 @@ export interface RunRequest {
   mode: Run["mode"];
   repoId?: string;
   prompt: string;
-  priority?: Priority;
+  priority?: Choice;
+  /** How many agents. Leave out to have it decided. */
+  agents?: number;
   cap?: number | null;
-  manual?: { model: string; provider: Provider; effort?: Effort };
+  manual?: Manual;
   access?: Access;
 }
 
+/** Every setting for a request, decided in one place: what to optimise for, which model, how hard it thinks, how many agents. */
+export function staff(prompt: string, mode: Mode, size: Size, repoTokens: number, providers: Provider[], o: { choice: Choice; agents?: number; manual?: Manual; cap?: number }): { route: Route; task: Task } {
+  const { priority, why } = settle(o.choice, prompt, mode, size);
+  const task = toTask(mode === "ask" ? { ...size, size: Math.max(1, size.size - 1) } : size, repoTokens);
+  const manual = o.manual && providers.includes(o.manual.provider) ? o.manual : undefined;
+  const base = choose(task, providers, priority, { cap: o.cap, manual });
+  const max = o.agents ?? settings.get("maxAgents", 5);
+  const options = crews(task, o.agents ?? size.parts, providers, priority, { cap: o.agents ? undefined : o.cap, max, manual });
+  const best = o.agents ? options.at(-1) : options.toSorted((a, b) => a.score - b.score)[0];
+  const agents = o.agents ?? best?.agents ?? 1;
+  const [solo, pair] = [options[0], options.find((c) => c.agents === (agents > 1 ? agents : 2))];
+  // With a team, the lead is the model that matters most, so that's the one shown.
+  const lead = agents > 1 ? choose(shares(task, agents).lead, providers, priority, { cap: o.cap, manual }) : base;
+  let reason: string;
+  if (agents > 1) {
+    const odds = `${Math.round((pair?.success ?? base.chosen.success) * 100)}% likely to finish in one go`;
+    reason = o.agents
+      ? `You asked for ${o.agents} agents. That's ${odds}, in about ${mins(pair?.minutes ?? solo.minutes)}.`
+      : `This splits into about ${size.parts} independent parts, so ${agents} agents working side by side are ${odds}, in about ${mins(pair!.minutes)}. One agent would need about ${mins(solo.minutes)} at ${Math.round(solo.success * 100)}%.`;
+    reason += ` ${lead.chosen.label} leads; each part gets the model that suits it.`;
+  } else reason = `${base.reason} ${o.agents ? "You asked for a single agent." : pair ? "One agent is enough: splitting it up would add more work than it saves." : "It's one piece of work, so one agent does it."}`;
+  return { task, route: { ...base, chosen: lead.chosen, ranked: base.ranked, reason, priority, priorityWhy: why, agents, crews: options } };
+}
+const mins = (m: number) => (m < 1 ? "a minute" : `${Math.round(m)} minutes`);
+
 /** Anything left "running" belongs to a process that no longer exists. */
 export function recoverInterrupted() {
+  rmSync(path.join(DATA_DIR, "teams"), { recursive: true, force: true });
   for (const r of runs.recent(500)) {
     if (r.state === "running") runs.update(r.id, { state: "failed", finishedAt: Date.now(), error: "Launchpad was closed during this run. The files it had changed are still there." });
   }
@@ -45,6 +75,12 @@ export const busy = (repoId: string) => [...active.values()].some((a) => a.repoI
 
 export function cancel(runId: string) {
   active.get(runId)?.abort.abort(new Error("Stopped."));
+}
+
+/** Before exiting: agents run in process groups of their own, which would otherwise outlive Launchpad. */
+export async function stopAll() {
+  for (const id of active.keys()) cancel(id);
+  for (let i = 0; i < 50 && active.size; i++) await sleep(100);
 }
 
 const PLAN: Record<Run["mode"], Stage[]> = {
@@ -79,8 +115,10 @@ class Job {
   private id: string;
   private req: RunRequest;
   private signal: AbortSignal;
-  private text = "";
+  /** Unsent text per agent; "" is the lead, or the only one. */
+  private text = new Map<string, string>();
   private timer: NodeJS.Timeout | undefined;
+  private chosen: Priority = "balanced";
 
   constructor(id: string, req: RunRequest, signal: AbortSignal) {
     this.id = id;
@@ -96,16 +134,15 @@ class Job {
     bus.emit(this.id, events.add(this.id, type, data));
   }
   /** Tokens arrive one by one; store and send them a few times a second. */
-  private say = (t: string) => {
-    this.text += t;
+  private say = (t: string, agent = "") => {
+    this.text.set(agent, (this.text.get(agent) ?? "") + t);
     this.timer ??= setTimeout(() => this.flush(), 200);
   };
   private flush() {
     clearTimeout(this.timer);
     this.timer = undefined;
-    const text = this.text;
-    this.text = "";
-    if (text) bus.emit(this.id, events.add(this.id, "text", { text }));
+    for (const [agent, text] of this.text) bus.emit(this.id, events.add(this.id, "text", agent ? { text, agent } : { text }));
+    this.text.clear();
   }
   private stage(stage: Stage, detail?: string) {
     this.signal.throwIfAborted();
@@ -123,6 +160,8 @@ class Job {
   async execute() {
     let state: Run["state"] = "succeeded";
     try {
+      const problem = this.req.mode === "ship" ? null : await sandboxProblem();
+      if (problem) throw new Error(problem);
       if (this.req.mode === "create") await this.create();
       else if (this.req.mode === "ship") await this.ship(this.run.repoId!);
       else await this.edit();
@@ -154,12 +193,12 @@ class Job {
     this.spend({ cost, input: 0, output: 0 });
     const owner = await githubAccount();
     let slug = plan.slug;
-    for (let i = 2; existsSync(path.join(PARENT_DIR, slug)) || (owner && (await gh(["api", `repos/${owner}/${slug}`]).then(() => true, () => false))); i++) slug = `${plan.slug}-${i}`;
+    for (let i = 2; existsSync(path.join(parentDir(), slug)) || (owner && (await gh(["api", `repos/${owner}/${slug}`]).then(() => true, () => false))); i++) slug = `${plan.slug}-${i}`;
     plan.slug = slug;
     const access = plan.backend ? (this.req.access ?? plan.access) : null;
 
     this.stage("scaffold", `${plan.name}, ${plan.backend ? "with accounts and a database" : "front end only"}`);
-    const dir = path.join(PARENT_DIR, slug);
+    const dir = path.join(parentDir(), slug);
     writeTemplate(dir, plan);
     const repo = repos.insert({
       id: randomUUID().slice(0, 8), name: plan.name, path: dir, origin: "created", description: plan.description, createdAt: Date.now(), github: null, autoShip: true,
@@ -172,8 +211,7 @@ class Job {
     await installTemplate(repo.id, dir, this.signal, this.log);
     await commitAll(repo, "Start from the Launchpad template");
 
-    const task = toTask(plan, 6000);
-    await this.build(repo, task, providers, createPrompt(this.req.prompt, plan));
+    await this.build(repo, plan, 6000, providers, createPrompt(this.req.prompt, plan));
     repos.update(repo.id, { analysis: await analyze(dir) });
     await this.ship(repo.id, `Build ${plan.name}`);
   }
@@ -188,17 +226,16 @@ class Job {
     const repoTokens = await estimateTokens(repo.path, files);
     const { size, cost } = await sizeEdit(this.req.prompt, files, repoTokens, providers, this.signal);
     this.spend({ cost, input: 0, output: 0 });
-    const task = toTask(this.req.mode === "ask" ? { level: Math.max(1, size.level - 0.5), size: 1 } : size, repoTokens);
     const prompt = editPrompt(this.req.prompt, history);
 
     if (this.req.mode === "ask") {
-      const route = this.route(task, providers);
-      this.stage("build", route.label);
-      runs.update(this.id, { summary: await this.session(repo, route).send(prompt) });
+      const first = await this.begin(repo, size, repoTokens, providers, prompt);
+      this.stage("build", first.candidate.label);
+      runs.update(this.id, { summary: redact(await first.session.send(first.message)) });
       return;
     }
     const wasDirty = (await git(repo.path, ["status", "--porcelain"])).trim() !== "";
-    const passed = await this.build(repo, task, providers, prompt);
+    const passed = await this.build(repo, size, repoTokens, providers, prompt);
     if (!this.run.changed.length) return this.notice("No files changed.");
     if (!repo.autoShip) return;
     if (!passed) return this.notice("The check is failing, so nothing was committed or shipped.", "warn");
@@ -207,12 +244,10 @@ class Job {
   }
 
   /** Model works, gate runs, failures go back; stubborn ones move to a stronger model. */
-  private async build(repo: Repo, task: Task, providers: Provider[], prompt: string): Promise<boolean> {
+  private async build(repo: Repo, size: Size, repoTokens: number, providers: Provider[], prompt: string): Promise<boolean> {
     const before = await snapshot(repo.path, this.id);
     runs.update(this.id, { snapshot: before });
-    let candidate = this.route(task, providers);
-    let session = this.session(repo, candidate);
-    let message = prompt;
+    let { task, candidate, session, message, team } = await this.begin(repo, size, repoTokens, providers, prompt);
     let repairs = 0;
     let handovers = 0;
     const tried = new Set<string>();
@@ -240,7 +275,10 @@ class Job {
       this.stage("check");
       const check = await this.check(repo);
       if (check.ok) {
-        if (!check.skipped && change.files.length) recordOutcome(candidate.model, candidate.effort, task.difficulty, repairs === 0, repairs === 0 ? 1 : 0.5);
+        if (!check.skipped && change.files.length) {
+          recordOutcome(candidate.model, candidate.effort, task.difficulty, repairs === 0, repairs === 0 ? 1 : 0.5);
+          if (team) recordOutcome("team", `x${team}`, task.difficulty, repairs === 0 && !handovers);
+        }
         return true;
       }
       if (repairs++ < 2) {
@@ -266,6 +304,111 @@ class Job {
       session = this.session(repo, candidate);
       message = takeoverPrompt(prompt, check.output);
       repairs = 0;
+    }
+  }
+
+  /** Staffs the task. For a team this also does the split, the parallel work and the merge. */
+  private async begin(repo: Repo, size: Size, repoTokens: number, providers: Provider[], prompt: string): Promise<{ task: Task; candidate: Candidate; session: Session; message: string; team: number }> {
+    const { task, route } = staff(this.req.prompt, this.req.mode, size, repoTokens, providers, { choice: this.req.priority ?? settings.get<Choice>("priority", "auto"), agents: this.req.agents, manual: this.req.manual, cap: this.cap() ?? undefined });
+    this.chosen = route.priority!;
+    runs.update(this.id, { route });
+    this.emit("route", route);
+    const candidate = route.chosen;
+    const session = this.session(repo, candidate);
+    if (route.agents! < 2) return { task, candidate, session, message: prompt, team: 0 };
+    try {
+      return { task, candidate, session, ...(await this.team(repo, task, route.agents!, candidate, session, providers, prompt)) };
+    } catch (e) {
+      this.signal.throwIfAborted();
+      // The lead ran out of quota or git refused: carry on with one agent on whatever is there.
+      if (this.overCap() || this.req.manual) throw e;
+      this.notice(`The team couldn't be used, so one agent is taking over: ${(e as Error).message.slice(0, 300)}`, "warn");
+      const others = providers.filter((p) => p !== candidate.provider);
+      const next = e instanceof GitError || !others.length ? candidate : this.route(task, others);
+      return { task, candidate: next, session: this.session(repo, next), message: `${prompt}\n\nSome of this may already be started. Look at what's in the files before you begin.`, team: 0 };
+    }
+  }
+
+  private async team(repo: Repo, task: Task, agents: number, lead: Candidate, session: Session, providers: Provider[], prompt: string): Promise<{ message: string; team: number }> {
+    const readOnly = this.req.mode === "ask";
+    const { stages } = this.run;
+    runs.update(this.id, { stages: stages.flatMap((s) => (s === "build" ? (["split", "team", "build"] as Stage[]) : [s])) });
+    this.stage("split", `${lead.label} is dividing the work`);
+    let parts = readParts(await session.send(splitPrompt(prompt, agents, readOnly)), agents);
+    if (typeof parts === "string") parts = readParts(await session.send(`I couldn't use that list of parts: ${parts} Reply with just the corrected json block.`), agents);
+    if (typeof parts === "string" || parts.length < 2) {
+      this.notice("This turned out to be one piece of work, so one agent is doing it.");
+      runs.update(this.id, { stages, route: { ...this.run.route!, agents: 1 } });
+      return { message: "Leave it as one piece of work, then, and do all of it yourself now, to the standard described earlier.", team: 0 };
+    }
+
+    const home = path.join(DATA_DIR, "teams", this.id);
+    const share = shares(task, parts.length).worker;
+    let base = "";
+    if (!readOnly) {
+      if (repo.template) {
+        // The lead may have added packages the parts rely on.
+        const r = await runSandboxed({ repoId: repo.id, repoPath: repo.path, command: "npm install --prefer-offline", signal: this.signal, timeoutMs: 300_000 });
+        if (r.code !== 0) this.log(r.output.slice(-3000));
+      }
+      base = await snapshot(repo.path, `${this.id}-base`);
+      mkdirSync(home, { recursive: true });
+    }
+    const members: TeamMember[] = parts.map((p, i) => ({ id: `a${i + 1}`, name: p.name, task: p.task, model: "", state: "working", summary: null, files: [] }));
+    const save = (m: TeamMember, patch: Partial<TeamMember>) => (Object.assign(m, patch), runs.update(this.id, { team: members }));
+    runs.update(this.id, { team: members });
+    this.stage("team", `${members.length} agents working side by side`);
+
+    const copies = members.map((m) => path.join(home, m.id));
+    try {
+      if (!readOnly) {
+        const modules = existsSync(path.join(repo.path, "node_modules")) && (await isIgnored(repo.path, "node_modules"));
+        // One at a time: git locks its list of copies.
+        for (const dir of copies) {
+          await addCopy(repo.path, dir, base).catch((e) => Promise.reject(new GitError(e.message)));
+          if (modules) cloneDir(path.join(repo.path, "node_modules"), path.join(dir, "node_modules"));
+        }
+      }
+      const results = await Promise.all(members.map(async (m, i) => {
+        const part = parts[i] as Part;
+        const mine: Repo = readOnly ? repo : { ...repo, path: copies[i] };
+        // The lead's sizing of this part, held near the plan so one odd number can't blow the budget.
+        const sized = toTask(part, task.context / 2);
+        const own: Task = { difficulty: Math.min(sized.difficulty, task.difficulty), output: Math.min(sized.output, share.output * 2), context: share.context };
+        let pool = providers;
+        for (let attempt = 0; ; attempt++) {
+          const manual = this.req.manual && pool.includes(this.req.manual.provider) ? this.req.manual : undefined;
+          const pick = choose(own, pool, this.chosen, { cap: this.cap() ?? undefined, manual }).chosen;
+          save(m, { model: `${pick.label}, ${pick.effort}` });
+          try {
+            const reply = await this.session(mine, pick, m.id).send(workerPrompt(this.req.prompt, part, readOnly));
+            const change = readOnly ? null : await changedSince(mine.path, base, `${this.id}-${m.id}`);
+            save(m, { state: "done", summary: redact(reply), files: change?.files ?? [] });
+            return change?.now ?? null;
+          } catch (e) {
+            this.signal.throwIfAborted();
+            const others = pool.filter((p) => p !== pick.provider);
+            const why = redact((e as Error).message).slice(0, 300);
+            if (attempt || this.overCap() || manual || !others.length) {
+              save(m, { state: "failed", summary: why });
+              return null;
+            }
+            this.emit("notice", { text: `${pick.label} couldn't continue: ${why}`, tone: "warn", agent: m.id });
+            pool = others;
+          }
+        }
+      }));
+      if (this.overCap()) throw new AgentError(this.capMessage());
+      const failed = members.filter((m) => m.state === "failed");
+      if (failed.length === members.length) throw new Error(failed[0].summary ?? "None of the agents could finish.");
+      const conflicts = readOnly ? [] : await mergeCopies(repo.path, base, results.filter((x) => x !== null)).catch((e) => Promise.reject(new GitError(e.message)));
+      if (conflicts.length) this.notice(`Two agents changed the same lines in ${conflicts.join(", ")}. The lead is sorting it out.`);
+      if (failed.length) this.notice(`${failed.map((m) => m.name).join(" and ")} didn't finish, so the lead is doing ${failed.length > 1 ? "them" : "it"}.`, "warn");
+      const reports = members.filter((m) => m.state === "done").map((m) => `<report from="${m.name.replace(/"/g, "")}">\n${m.summary}\n</report>`).join("\n");
+      return { message: joinPrompt({ reports, conflicts, missing: failed.map((m) => `${m.name}: ${m.task}`), readOnly }), team: members.length };
+    } finally {
+      if (!readOnly) for (const dir of copies) if (existsSync(dir)) await removeCopy(repo.path, dir);
+      rmSync(home, { recursive: true, force: true });
     }
   }
 
@@ -301,7 +444,7 @@ class Job {
         this.notice(`Created the private repo ${github}.`);
       } else {
         this.need("github");
-        this.notice("GitHub isn't connected, so the code is only on this Mac.", "warn");
+        this.notice("GitHub isn't connected, so the code is only on this computer.", "warn");
       }
     }
     if (github || foreignRemote) await push(repo);
@@ -415,7 +558,7 @@ class Job {
 
   /* ---------- Models ---------- */
 
-  private priority = (): Priority => this.req.priority ?? settings.get<Priority>("priority", "balanced");
+  private priority = (): Priority => this.chosen;
   private cap = (): number | null => (this.req.cap !== undefined ? this.req.cap : settings.get<number | null>("cap", 5));
   private overCap = () => Boolean(this.cap() && this.run.cost >= this.cap()!);
 
@@ -436,22 +579,22 @@ class Job {
   private spend = (s: { cost: number; input: number; output: number }) => {
     const r = this.run;
     runs.update(this.id, { cost: r.cost + s.cost, tokensIn: r.tokensIn + s.input, tokensOut: r.tokensOut + s.output });
+    // Checked here, not per agent, so a whole team shares one limit.
+    if (s.cost && this.overCap()) throw new AgentError(this.capMessage());
   };
+  private capMessage = () => `This run reached your $${this.cap()!.toFixed(2)} spending limit. The work so far is kept.`;
 
-  private session(repo: Repo, c: Candidate): Session {
-    const cap = this.cap();
-    const left = cap === null ? null : cap - this.run.cost;
-    if (left !== null && left <= 0) throw new AgentError(`This run reached your $${cap!.toFixed(2)} spending limit. The work so far is kept.`);
+  private session(repo: Repo, c: Candidate, agent?: string): Session {
+    if (this.overCap()) throw new AgentError(this.capMessage());
     return openSession(c, {
       repo,
       system: systemFor(repo, this.req.mode),
       readOnly: this.req.mode === "ask",
       signal: this.signal,
-      cap: left,
       onSpend: this.spend,
-      onText: this.say,
-      onThinking: (text) => this.emit("thinking", { text }),
-      onTool: (e) => this.emit("tool", e),
+      onText: (text) => this.say(text, agent),
+      onThinking: (text) => this.emit("thinking", agent ? { text, agent } : { text }),
+      onTool: (e) => this.emit("tool", agent ? { ...e, agent } : e),
     });
   }
 
@@ -461,6 +604,22 @@ class Job {
     if (/\b(still|again|didn'?t|doesn'?t|not) (work|fix|broken|there|show|right)|\bbroken\b|\bsame (bug|error|issue|problem)\b/i.test(this.req.prompt)) {
       recordOutcome(last.route.chosen.model, last.route.chosen.effort, last.route.difficulty, false, 0.5);
     }
+  }
+}
+
+class GitError extends Error {}
+
+const Part = z.object({ name: z.string().min(1).transform((s) => s.slice(0, 60)), task: z.string().min(1), files: z.array(z.string()).default([]), level: z.number().catch(3).transform((n) => Math.max(1, Math.min(5, n))), size: z.number().catch(3).transform((n) => Math.max(1, Math.min(5, n))) });
+type Part = z.infer<typeof Part>;
+/** The lead's list of parts, or what's wrong with it. */
+export function readParts(reply: string, max: number): Part[] | string {
+  const block = [...reply.matchAll(/```(?:json)?\s*\n([\s\S]*?)```/g)].at(-1)?.[1] ?? /\{\s*"parts"[\s\S]*\}/.exec(reply)?.[0];
+  if (!block) return "there was no json block.";
+  try {
+    const { parts } = z.object({ parts: z.array(Part).min(1) }).parse(JSON.parse(block));
+    return parts.length > max ? `there were ${parts.length} parts and the most is ${max}.` : parts;
+  } catch (e) {
+    return e instanceof z.ZodError ? z.prettifyError(e) : (e as Error).message;
   }
 }
 

@@ -1,6 +1,6 @@
 import { db } from "./db.ts";
 import { MODELS, priceOf, type Model } from "./models.ts";
-import type { Candidate, Effort, Priority, Provider, Route } from "./types.ts";
+import type { Candidate, Crew, Effort, Priority, Provider, Route } from "./types.ts";
 
 /**
  * Picks the model and effort that minimise the expected total cost of FINISHING the task:
@@ -30,6 +30,12 @@ export interface Task {
   output: number;
 }
 
+/**
+ * Long jobs drift: more code in one sitting means more chances to lose the thread. My estimate,
+ * not a published figure: each doubling past 9k tokens counts as 1.5 points harder.
+ */
+export const stretch = (output: number) => 1.5 * Math.max(0, Math.log2(output / 9000));
+
 /** 1..5 from triage, placed on the ability scale. */
 export const difficultyOf = (level: number) => [30, 36, 42, 48, 53, 58][Math.max(1, Math.min(5, Math.round(level)))];
 
@@ -39,12 +45,12 @@ const bucketOf = (difficulty: number) => Math.round(difficulty / 6);
 export const prior = (ability: number, difficulty: number) => 0.98 / (1 + Math.exp(-(ability - difficulty) / 3.5));
 
 /** Prior worth 8 observations, updated with what actually happened here. */
-function learned(m: Model, effort: Effort, difficulty: number, p0: number) {
-  const row = db.prepare("select wins, losses from outcomes where model = ? and effort = ? and bucket = ?").get(m.id, effort, bucketOf(difficulty)) as { wins: number; losses: number } | undefined;
+function learned(id: string, effort: string, difficulty: number, p0: number) {
+  const row = db.prepare("select wins, losses from outcomes where model = ? and effort = ? and bucket = ?").get(id, effort, bucketOf(difficulty)) as { wins: number; losses: number } | undefined;
   return row ? (p0 * 8 + row.wins) / (8 + row.wins + row.losses) : p0;
 }
 
-export function recordOutcome(model: string, effort: Effort, difficulty: number, won: boolean, weight = 1) {
+export function recordOutcome(model: string, effort: string, difficulty: number, won: boolean, weight = 1) {
   db.prepare(
     "insert into outcomes values (?, ?, ?, ?, ?) on conflict(model, effort, bucket) do update set wins = max(0, wins + excluded.wins), losses = max(0, losses + excluded.losses)",
   ).run(model, effort, bucketOf(difficulty), won ? weight : 0, won ? 0 : weight);
@@ -69,7 +75,7 @@ export function rank(task: Task, providers: Provider[], priority: Priority, o: {
     for (const [e, ability] of Object.entries(m.ability)) {
       const effort = e as Effort;
       if (o.exclude?.has(`${m.id}:${effort}`)) continue;
-      const success = learned(m, effort, task.difficulty, prior(ability, task.difficulty));
+      const success = learned(m.id, effort, task.difficulty, prior(ability, task.difficulty));
       const { cost: list, minutes } = estimate(m, effort, task);
       const cost = m.provider === "chatgpt" ? list * PLAN_WEIGHT : list;
       const extraPrompts = (1 - success) / success;
@@ -83,13 +89,55 @@ export function rank(task: Task, providers: Provider[], priority: Priority, o: {
   return reliable.length ? reliable.sort((a, b) => a.score - b.score) : pool.sort((a, b) => b.success - a.success);
 }
 
+/** What each member of a team of `agents` has to do. The lead splits the work, then joins it up. */
+export function shares(task: Task, agents: number) {
+  const base = task.difficulty - stretch(task.output);
+  const each = (task.output * 1.1) / agents;
+  return {
+    lead: { difficulty: base, output: 1200 + task.output * 0.15, context: task.context },
+    // A part with agreed interfaces and its own files is a little easier than the whole.
+    worker: { difficulty: base - 2 + stretch(each), output: each, context: 3000 + task.context / 2 },
+    join: { difficulty: base, output: task.output * 0.15, context: task.context },
+  };
+}
+
+/**
+ * One agent or several? Same objective as for models. A team saves waiting, because parts run
+ * side by side, and each part is shorter; it pays for that with the lead's extra work, repeated
+ * reading, and a chance per helper that the pieces don't fit. `parts` is how many pieces could
+ * really be done at the same time, so dependent work stays with one agent.
+ */
+export function crews(task: Task, parts: number, providers: Provider[], priority: Priority, o: { cap?: number; max?: number; manual?: Manual } = {}): Crew[] {
+  const w = PRESETS[priority];
+  const pick = (t: Task) => (o.manual ? manualOptions(t, o.manual) : rank(t, providers, priority, { cap: o.cap }))[0] as Candidate | undefined;
+  const solo = pick(task);
+  if (!solo) return [];
+  const out: Crew[] = [{ agents: 1, success: solo.success, cost: solo.cost, minutes: solo.minutes, score: solo.score }];
+  for (let n = 2; n <= Math.min(parts, o.max ?? 5); n++) {
+    const s = shares(task, n);
+    const [lead, worker, join] = [pick(s.lead), pick(s.worker), pick(s.join)];
+    if (!lead || !worker || !join) break;
+    // The lead gets a chance to repair any part that came back wrong.
+    const guess = lead.success * (1 - (1 - worker.success) * (1 - lead.success)) ** n * 0.985 ** (n - 1);
+    const success = learned("team", `x${n}`, task.difficulty, guess);
+    const cost = lead.cost + n * worker.cost + join.cost;
+    if (o.cap && cost > o.cap && lead.provider !== "chatgpt") break;
+    const minutes = lead.minutes + worker.minutes * 1.15 + join.minutes;
+    out.push({ agents: n, success, cost, minutes, score: (cost + minutes * w.minute) / success + ((1 - success) / success) * w.prompt });
+  }
+  return out;
+}
+
+export interface Manual { model: string; provider: Provider; effort?: Effort }
+const manualOptions = (task: Task, m: Manual) => rank(task, [m.provider], "balanced").filter((c) => c.model === m.model && (!m.effort || c.effort === m.effort));
+
 const money = (n: number) => (n < 0.01 ? "under 1¢" : n < 1 ? `${Math.round(n * 100)}¢` : `$${n.toFixed(2)}`);
 
-export function choose(task: Task, providers: Provider[], priority: Priority, o: { cap?: number; exclude?: Set<string>; manual?: { model: string; provider: Provider; effort?: Effort } } = {}): Route {
+export function choose(task: Task, providers: Provider[], priority: Priority, o: { cap?: number; exclude?: Set<string>; manual?: Manual } = {}): Route {
   const ranked = rank(task, providers, priority, o);
   if (!ranked.length) throw new Error("No AI provider is connected. Add a key or sign in with ChatGPT in Settings.");
   if (o.manual) {
-    const own = rank(task, [o.manual.provider], priority).filter((c) => c.model === o.manual!.model && (!o.manual!.effort || c.effort === o.manual!.effort));
+    const own = manualOptions(task, o.manual);
     if (!own.length) throw new Error("That model can't take this task.");
     return { chosen: own[0], ranked: ranked.slice(0, 6), difficulty: task.difficulty, manual: true, reason: "You picked this model." };
   }

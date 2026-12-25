@@ -25,6 +25,7 @@ export function App() {
   }, []);
   const state = usePoll<State>("/api/state", 5000);
   const links = usePoll<Connections>("/api/connections", 60_000);
+  const { data: about } = usePoll<{ version: string; update: { version: string; url: string } | null }>("/api/version", 6 * 3600_000);
   const [, page, id] = route.split("/");
 
   const reload = () => void state.reload();
@@ -54,7 +55,8 @@ export function App() {
             </li>
           ))}
         </ul>
-        <div className="p-3 max-md:hidden">
+        <div className="space-y-2 p-3 max-md:hidden">
+          {about?.update && <a href={about.update.url} target="_blank" rel="noreferrer" className="link block px-1 text-center font-medium">Version {about.update.version} is ready to download</a>}
           <a href="#/import" className="btn w-full"><Plus className="size-4" /> Import a repo</a>
         </div>
       </nav>

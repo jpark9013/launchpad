@@ -4,10 +4,11 @@ import path from "node:path";
 import { endpoints } from "../config.ts";
 import { settings } from "../db.ts";
 import type { Deployment } from "../types.ts";
-import { vault } from "../vault.ts";
+import { vercelToken } from "../signin.ts";
 import { api, ApiError, sleep } from "./http.ts";
 
-function call<T>(route: string, init?: Parameters<typeof api>[3], token = vault.get("provider", "Vercel token")) {
+async function call<T>(route: string, init?: Parameters<typeof api>[3], given?: string) {
+  const token = given ?? (await vercelToken());
   if (!token) throw new Error("Connect Vercel in Settings to put apps online.");
   const url = new URL(endpoints.vercel + route);
   const team = settings.get<string | null>("vercelTeam", null);
@@ -15,7 +16,7 @@ function call<T>(route: string, init?: Parameters<typeof api>[3], token = vault.
   return api<T>("Vercel", url.href, token, init);
 }
 
-export async function vercelAccount(token: string) {
+export async function vercelAccount(token?: string) {
   const r = await call<{ user: { username: string; email: string; defaultTeamId?: string | null } }>("/v2/user", {}, token);
   settings.set("vercelTeam", r.user.defaultTeamId ?? null);
   return r.user.username ?? r.user.email;

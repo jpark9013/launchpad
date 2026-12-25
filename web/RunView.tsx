@@ -1,14 +1,14 @@
 import { Check, ChevronRight, Square, ThumbsDown, ThumbsUp, Undo2, X } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
-import type { Stage } from "../server/types.ts";
+import type { Stage, TeamMember } from "../server/types.ts";
 import { api, host, minutes, money, useAction, usePoll, useRunEvents, type LiveRepo, type Run, type RunEvent } from "./api.ts";
 import { go } from "./App.tsx";
-import { Err } from "./bits.tsx";
+import { Dot, Err } from "./bits.tsx";
 import { RouteTable } from "./Composer.tsx";
 import { Share } from "./Share.tsx";
 
-const NAMES: Record<Stage, string> = { plan: "Plan", scaffold: "Set up", build: "Build", check: "Check", commit: "Save to GitHub", database: "Database", hosting: "Hosting", deploy: "Deploy", live: "Live" };
+const NAMES: Record<Stage, string> = { plan: "Plan", scaffold: "Set up", split: "Divide", team: "Team", build: "Build", check: "Check", commit: "Save to GitHub", database: "Database", hosting: "Hosting", deploy: "Deploy", live: "Live" };
 const VERBS: Record<string, string> = { list_files: "Listed files", read_file: "Read", search: "Searched", write_file: "Wrote", edit_file: "Edited", delete_file: "Deleted", run_command: "Ran", check: "Checked with" };
 
 type Block =
@@ -16,19 +16,29 @@ type Block =
   | { kind: "tools"; key: number; items: Extract<RunEvent, { type: "tool" }>[] }
   | { kind: "log"; key: number; text: string }
   | { kind: "thinking"; key: number; text: string }
-  | { kind: "event"; key: number; event: RunEvent };
+  | { kind: "event"; key: number; event: RunEvent }
+  | { kind: "team"; key: number };
 
-function group(events: RunEvent[]): Block[] {
-  const out: Block[] = [];
+/** Turns events into blocks. Each teammate's events go to a list of its own, since they arrive interleaved. */
+function group(events: RunEvent[]) {
+  const lead: Block[] = [];
+  const members = new Map<string, Block[]>();
   for (const e of events) {
+    const agent = "agent" in e.data ? e.data.agent : undefined;
+    let out = lead;
+    if (agent) {
+      if (!members.has(agent)) members.set(agent, []);
+      out = members.get(agent)!;
+    }
     const last = out.at(-1);
     if (e.type === "text") last?.kind === "text" ? (last.text += e.data.text) : out.push({ kind: "text", key: e.seq, text: e.data.text });
     else if (e.type === "log") last?.kind === "log" ? (last.text += `\n${e.data.text}`) : out.push({ kind: "log", key: e.seq, text: e.data.text });
     else if (e.type === "thinking") last?.kind === "thinking" ? (last.text += `\n\n${e.data.text}`) : out.push({ kind: "thinking", key: e.seq, text: e.data.text });
     else if (e.type === "tool") last?.kind === "tools" ? last.items.push(e) : out.push({ kind: "tools", key: e.seq, items: [e] });
+    else if (e.type === "stage" && e.data.stage === "team") out.push({ kind: "event", key: e.seq, event: e }, { kind: "team", key: e.seq + 0.5 });
     else if (e.type === "notice" || e.type === "route" || (e.type === "stage" && e.data.detail)) out.push({ kind: "event", key: e.seq, event: e });
   }
-  return out;
+  return { lead, members };
 }
 
 const Text = memo(({ text }: { text: string }) => <div className="prose-run max-w-prose"><Markdown>{text}</Markdown></div>);
@@ -46,7 +56,7 @@ const Pre = ({ children }: { children: string }) => <pre className="max-h-80 ove
 export function RunView({ id, repo, onChange }: { id: string; repo?: LiveRepo; onChange: () => void }) {
   const { data, reload } = usePoll<{ run: Run | null }>(`/api/runs/${id}`, 2500);
   const events = useRunEvents(id, () => (void reload(), onChange()));
-  const blocks = useMemo(() => group(events), [events]);
+  const { lead, members } = useMemo(() => group(events), [events]);
   const [tab, setTab] = useState<"work" | "changes">("work");
   const { busy, error, act } = useAction();
   const end = useRef<HTMLDivElement>(null);
@@ -56,7 +66,7 @@ export function RunView({ id, repo, onChange }: { id: string; repo?: LiveRepo; o
   // Follow the output only while the reader is already at the bottom.
   useEffect(() => {
     if (running && window.innerHeight + window.scrollY > document.body.scrollHeight - 260) end.current?.scrollIntoView({ block: "end" });
-  }, [blocks, running]);
+  }, [lead, running]);
 
   if (!run) return <p className="text-soft">{data ? "That run no longer exists." : "Loading…"}</p>;
   const passed = new Set(events.flatMap((e) => (e.type === "stage" ? [e.data.stage] : [])));
@@ -86,7 +96,7 @@ export function RunView({ id, repo, onChange }: { id: string; repo?: LiveRepo; o
       </ol>
 
       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-soft">
-        {run.route && <span>{run.route.chosen.label}, {run.route.chosen.effort} effort</span>}
+        {run.route && <span>{run.team ? `${run.team.length} agents led by ` : ""}{run.route.chosen.label}, {run.route.chosen.effort} effort</span>}
         <span>{minutes(elapsed)}</span>
         <span>{run.route?.chosen.provider === "chatgpt" && run.cost === 0 ? "On your ChatGPT plan" : money(run.cost)}</span>
         {run.changed.length > 0 && <span>{run.changed.length} {run.changed.length === 1 ? "file" : "files"} changed</span>}
@@ -127,20 +137,8 @@ export function RunView({ id, repo, onChange }: { id: string; repo?: LiveRepo; o
       )}
       {tab === "changes" ? <Diff id={id} version={run.after} /> : (
         <div className="mt-5 space-y-4" aria-live="off">
-          {blocks.map((b) =>
-            b.kind === "text" ? <Text key={b.key} text={b.text} /> :
-            b.kind === "thinking" ? <Fold key={b.key} label="Reasoning"><Text text={b.text} /></Fold> :
-            b.kind === "log" ? <Fold key={b.key} label={b.text.trim().split("\n").at(-1)!.slice(0, 140) || "Output"}><Pre>{b.text}</Pre></Fold> :
-            b.kind === "tools" ? (
-              <ul key={b.key} className="space-y-1">
-                {b.items.map((t) => {
-                  const label = `${VERBS[t.data.name] ?? t.data.name} ${t.data.detail}`;
-                  return <li key={t.seq} className="font-mono text-[13px]">{t.data.output ? <Fold label={label} tone={t.data.ok ? undefined : "text-bad"}><Pre>{t.data.output}</Pre></Fold> : <span className={`ml-5.5 block break-words ${t.data.ok ? "text-soft" : "text-bad"}`}>{label}</span>}</li>;
-                })}
-              </ul>
-            ) : <EventLine key={b.key} e={b.event} />,
-          )}
-          {running && <p className="flex items-center gap-2 text-soft"><span className="pulsing size-2 rounded-full bg-ink" />{NAMES[run.stage ?? "plan"]}…</p>}
+          <Blocks blocks={lead} team={<Team members={run.team ?? []} blocks={members} live={running} />} />
+          {running && run.stage !== "team" && <p className="flex items-center gap-2 text-soft"><span className="pulsing size-2 rounded-full bg-ink" />{NAMES[run.stage ?? "plan"]}…</p>}
           <div ref={end} />
         </div>
       )}
@@ -148,8 +146,62 @@ export function RunView({ id, repo, onChange }: { id: string; repo?: LiveRepo; o
   );
 }
 
+function Blocks({ blocks, team }: { blocks: Block[]; team?: React.ReactNode }) {
+  return blocks.map((b) =>
+    b.kind === "text" ? <Text key={b.key} text={b.text} /> :
+    b.kind === "thinking" ? <Fold key={b.key} label="Reasoning"><Text text={b.text} /></Fold> :
+    b.kind === "log" ? <Fold key={b.key} label={b.text.trim().split("\n").at(-1)!.slice(0, 140) || "Output"}><Pre>{b.text}</Pre></Fold> :
+    b.kind === "tools" ? (
+      <ul key={b.key} className="space-y-1">
+        {b.items.map((t) => {
+          const label = `${VERBS[t.data.name] ?? t.data.name} ${t.data.detail}`;
+          return <li key={t.seq} className="font-mono text-[13px]">{t.data.output ? <Fold label={label} tone={t.data.ok ? undefined : "text-bad"}><Pre>{t.data.output}</Pre></Fold> : <span className={`ml-5.5 block break-words ${t.data.ok ? "text-soft" : "text-bad"}`}>{label}</span>}</li>;
+        })}
+      </ul>
+    ) :
+    b.kind === "team" ? <div key={b.key}>{team}</div> : <EventLine key={b.key} e={b.event} />,
+  );
+}
+
+/** What an agent is doing right now, in a few words. */
+function latest(blocks: Block[] = []) {
+  const b = blocks.at(-1);
+  if (b?.kind === "tools") return `${VERBS[b.items.at(-1)!.data.name] ?? b.items.at(-1)!.data.name} ${b.items.at(-1)!.data.detail}`;
+  return b?.kind === "text" ? (b.text.trim().split("\n").at(-1) ?? "") : b ? "Thinking" : "Starting";
+}
+
+function Team({ members, blocks, live }: { members: TeamMember[]; blocks: Map<string, Block[]>; live: boolean }) {
+  return (
+    <ul className="divide-y divide-line rounded-lg border border-line bg-panel">
+      {members.map((m) => {
+        const working = m.state === "working" && live;
+        return (
+          <li key={m.id}>
+            <details className="group">
+              <summary className="flex list-none items-center gap-3 px-4 py-3">
+                <Dot state={m.state === "done" ? "ok" : m.state === "failed" ? "bad" : working ? "busy" : "idle"} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-baseline gap-x-3"><span className="font-semibold">{m.name}</span><span className="text-sm text-soft">{m.model}</span></span>
+                  <span className={`block truncate ${m.state === "failed" ? "text-bad" : "text-soft"}`}>
+                    {working ? latest(blocks.get(m.id)) : m.state === "failed" ? `Didn't finish: ${m.summary}` : m.state === "done" ? (m.files.length ? `Done. ${m.files.length} ${m.files.length === 1 ? "file" : "files"} changed` : "Done") : "Stopped"}
+                  </span>
+                </span>
+                <ChevronRight className="size-4 shrink-0 text-soft group-open:rotate-90" />
+              </summary>
+              <div className="space-y-4 border-t border-line px-4 py-4">
+                <p className="max-w-prose whitespace-pre-wrap text-soft">{m.task}</p>
+                <Blocks blocks={blocks.get(m.id) ?? []} />
+              </div>
+            </details>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 function EventLine({ e }: { e: RunEvent }) {
-  if (e.type === "route") return <Fold label={`Chose ${e.data.chosen.label}, ${e.data.chosen.effort} effort. ${e.data.manual ? "" : "Why?"}`} tone="font-medium"><RouteTable route={e.data} /></Fold>;
+  if (e.type === "route") return <Fold label={`Chose ${(e.data.agents ?? 1) > 1 ? `${e.data.agents} agents led by ` : ""}${e.data.chosen.label}, ${e.data.chosen.effort} effort. ${e.data.manual ? "" : "Why?"}`} tone="font-medium"><RouteTable route={e.data} /></Fold>;
   if (e.type === "stage") return <h3 className="pt-2 font-semibold">{NAMES[e.data.stage]}: {e.data.stage === "live" ? host(e.data.detail!) : e.data.detail}</h3>;
   if (e.type === "notice") return <p className={`max-w-prose rounded-md border border-line bg-panel px-4 py-2.5 break-words whitespace-pre-wrap ${e.data.tone === "error" ? "font-medium text-bad" : ""}`}>{e.data.text}</p>;
   return null;

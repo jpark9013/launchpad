@@ -45,3 +45,51 @@ export const repairPrompt = (what: string, output: string) => `${what} failed. F
 
 export const takeoverPrompt = (original: string, output: string) =>
   `${original}\n\nAnother model has already worked on this; its changes are in the files. The check still fails, so review what's there, keep what is sound and finish the job.\n\n<output>\n${output.slice(-12_000)}\n</output>`;
+
+/* ---------- Teams ---------- */
+
+export const splitPrompt = (prompt: string, agents: number, readOnly: boolean) => `${prompt}
+
+You are leading a team on this. ${agents} engineers can work at the same time, each in a private copy of the repo as you leave it now. They can't see each other's work or talk to each other.
+
+${readOnly
+  ? "Look around enough to divide the question into separate lines of investigation."
+  : `First lay the groundwork yourself, and only that: the shared types, data model, dependencies, design tokens and empty module boundaries every part relies on. Don't build the parts.`}
+
+Then divide the rest into 2 to ${agents} parts that can be done independently${readOnly ? "" : ", with no file belonging to two parts"}. Put the largest first. If it doesn't divide cleanly, return a single part.
+
+End your reply with one \`\`\`json block and nothing after it:
+{"parts":[{"name":"2 to 4 words","task":"Everything this engineer needs: what to do, the interfaces to use or provide, how it should look and behave","files":["paths or folders it may create or change"],"level":1,"size":1}]}
+level is difficulty from 1 to 5. size is the amount of ${readOnly ? "reading" : "code: 1 is under 50 lines, 3 up to 700, 5 over 2000"}.`;
+
+export const workerPrompt = (request: string, part: { name: string; task: string; files: string[] }, readOnly: boolean) => `You are one engineer on a team. Your part is "${part.name}". Others are doing the rest right now, in copies you can't see.
+
+<your_part>
+${part.task}
+</your_part>
+${readOnly ? "" : `
+Change only these files: ${part.files.join(", ") || "the ones your part needs"}. If something outside them has to change, say so at the end instead of changing it. Other parts will look missing or stubbed; that's expected, so check yours with the type checker instead of the full check.
+`}
+For context, the whole request is below. Do only your part of it.
+<request>
+${request}
+</request>
+
+End with a short report for the lead: ${readOnly ? "what you found, naming files" : "what you built, how to connect it, and anything left open"}.`;
+
+export const joinPrompt = (o: { reports: string; conflicts: string[]; missing: string[]; readOnly: boolean }) => o.readOnly
+  ? `Your team has reported back. Check anything that conflicts, then answer the original question yourself, directly and in full. Don't mention the team.
+
+${o.reports}${o.missing.length ? `
+
+These parts didn't come back, so cover them yourself: ${o.missing.join("; ")}` : ""}`
+  : `Your team's work is now merged into the files.
+
+${o.reports}
+${o.conflicts.length ? `
+Two parts changed the same lines in ${o.conflicts.join(", ")}. The files contain conflict markers; resolve every one.
+` : ""}${o.missing.length ? `
+These parts didn't get finished, so do them yourself:
+${o.missing.join("\n")}
+` : ""}
+Now finish the job: connect the parts, read through what they wrote, fix mismatches in behaviour and look, and make it one coherent result that meets the original request. Then check it as instructed. Your closing summary is for the person who asked, so describe the result, not the team.`;

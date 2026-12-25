@@ -12,7 +12,9 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
+    "allowJs": true,
+    "checkJs": false,
     "noUncheckedIndexedAccess": false
   },
-  "include": ["server", "web", "test", "vite.config.ts"]
+  "include": ["server", "web", "test", "desktop", "scripts", "vite.config.ts"]
 }

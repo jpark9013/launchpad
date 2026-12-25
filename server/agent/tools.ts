@@ -50,7 +50,7 @@ export const TOOLS: Tool[] = [
     writes: false,
     detail: (i) => i.folder ?? "",
     async run(i, { repo }) {
-      const prefix = i.folder ? path.relative(realpathSync(repo.path), confine(repo.path, i.folder)) : "";
+      const prefix = i.folder ? path.relative(realpathSync(repo.path), confine(repo.path, i.folder)).replaceAll("\\", "/") : "";
       const files = (await trackedAndNew(repo.path)).filter((f) => !prefix || f.startsWith(`${prefix}/`));
       return files.slice(0, 1500).join("\n") + (files.length > 1500 ? `\n[${files.length - 1500} more; narrow it with folder]` : "") || "No files.";
     },

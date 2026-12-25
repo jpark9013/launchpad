@@ -1,75 +1,26 @@
 import { execFile, spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { APP_DIR, DATA_DIR } from "../config.ts";
-import { repos } from "../db.ts";
+import { killTree, OS } from "../platform.ts";
 import { redact } from "../scan.ts";
-import { cleanEnv, sandboxHome } from "../sandbox.ts";
+import { cleanEnv, CODEX, codexPermissions, sandboxHome } from "../sandbox.ts";
 import { AgentError, type Session, type SessionOptions } from "./index.ts";
 
-const CODEX = process.env.LAUNCHPAD_CODEX ?? path.join(APP_DIR, "node_modules/.bin/codex");
-
+const [codex, ...codexArgs] = CODEX;
 export const codexStatus = () =>
-  new Promise<boolean>((resolve) => execFile(CODEX, ["login", "status"], { timeout: 15_000 }, (e, out, err) => resolve(!e && /logged in using chatgpt/i.test(out + err))));
+  // The tests turn this off so they can never use up the person's own plan.
+  process.env.LAUNCHPAD_NO_CHATGPT ? Promise.resolve(false) : new Promise<boolean>((resolve) => execFile(codex, [...codexArgs, "login", "status"], { timeout: 15_000 }, (e, out, err) => resolve(!e && /logged in using chatgpt/i.test(out + err))));
 
 let login: ReturnType<typeof spawn> | undefined;
 /** Opens OpenAI's own sign-in page in the browser. Launchpad never sees the password or tokens. */
 export function codexLogin() {
   login?.kill();
-  login = spawn(CODEX, ["login"], { stdio: "ignore" });
+  login = spawn(codex, [...codexArgs, "login"], { stdio: "ignore" });
   const child = login;
   child.on("error", () => {});
   setTimeout(() => child.kill(), 10 * 60_000).unref();
-}
-
-/**
- * Codex's "deny" on a folder also blocks lstat on it, and Node calls lstat on every parent of
- * a script, so denying the home folder would stop Node running in any repo inside it. Deny
- * everything beside the kept paths instead. That leaves the names in a parent folder visible.
- */
-function denyAround(dir: string, keep: string[], rules: Record<string, unknown>) {
-  if (keep.includes(dir)) return;
-  if (keep.some((k) => k.startsWith(`${dir}/`))) {
-    let names: string[] | undefined;
-    try {
-      names = readdirSync(dir);
-    } catch {
-      // can't list it: deny all of it below
-    }
-    if (names) return names.forEach((n) => denyAround(path.join(dir, n), keep, rules));
-  }
-  if (!/[*?[\]{}]/.test(dir)) return void (rules[dir] = "deny");
-  // Codex would read these characters as a pattern, so match each with a wildcard.
-  const glob = dir.replace(/[*?[\]{}]/g, "?");
-  rules[glob] = rules[`${glob}/**`] = "deny";
-}
-
-/**
- * Codex's own sandbox lets commands read the whole disk by default. This profile matches ours:
- * the home folder and other repos are unreadable, and the network is off, because with it on
- * commands could reach the Docker socket and escape.
- */
-export function codexPermissions(repo: { id: string; path: string }, readOnly: boolean) {
-  const home = sandboxHome(repo.id);
-  const root = realpathSync(repo.path);
-  const fsRules: Record<string, unknown> = { "/usr/bin/security": "deny", "/usr/bin/osascript": "deny" };
-  const others = repos.all().map((r) => r.path).filter((p) => p !== repo.path && !repo.path.startsWith(`${p}/`));
-  for (const dir of [homedir(), realpathSync(DATA_DIR), "/Volumes", "/private/tmp", ...others]) denyAround(dir, [root, home], fsRules);
-  fsRules[home] = "write";
-  fsRules[":workspace_roots"] = { ".": readOnly ? "read" : "write", "**/.env": "deny", "**/.env.local": "deny", "**/.env.*.local": "deny", "**/.env.production": "deny", "**/.env.development": "deny" };
-  const toml = (v: unknown): string => (typeof v === "string" ? JSON.stringify(v) : `{${Object.entries(v as object).map(([k, x]) => `${JSON.stringify(k)}=${toml(x)}`).join(",")}}`);
-  const shell = cleanEnv(home);
-  return [
-    'default_permissions="launchpad"',
-    `permissions.launchpad.extends="${readOnly ? ":read-only" : ":workspace"}"`,
-    `permissions.launchpad.filesystem=${toml(fsRules)}`,
-    "permissions.launchpad.network.enabled=false",
-    'approval_policy="never"',
-    'shell_environment_policy.inherit="none"',
-    `shell_environment_policy.set=${toml(shell)}`,
-  ].flatMap((c) => ["-c", c]);
 }
 
 /** Codex lets commands write to its temp folder, so it must not be the one every app shares. */
@@ -85,12 +36,16 @@ interface CodexEvent {
 }
 
 export async function runCodex(args: string[], prompt: string, o: { repoId: string; cwd: string; signal?: AbortSignal; onEvent: (e: CodexEvent) => void }) {
-  const child = spawn(CODEX, args, {
+  const child = spawn(codex, [...codexArgs, ...args], {
     cwd: o.cwd,
-    env: { PATH: cleanEnv("/")["PATH"], HOME: homedir(), TMPDIR: codexTmp(o.repoId), ...(process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}) },
-    signal: o.signal,
+    env: { ...cleanEnv(homedir()), TMPDIR: codexTmp(o.repoId), TEMP: codexTmp(o.repoId), TMP: codexTmp(o.repoId), ...(process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}) },
+    detached: OS !== "windows",
     stdio: ["pipe", "pipe", "pipe"],
   });
+  // Codex is a wrapper around a native binary, so stopping it means stopping the whole group.
+  const stop = () => killTree(child);
+  if (o.signal?.aborted) stop();
+  o.signal?.addEventListener("abort", stop, { once: true });
   let stderr = "";
   child.stderr.on("data", (d) => (stderr = (stderr + d).slice(-4000)));
   const exit = new Promise<number | null>((resolve, reject) => (child.on("error", reject), child.on("close", resolve)));
@@ -110,7 +65,7 @@ export async function runCodex(args: string[], prompt: string, o: { repoId: stri
     else if (e.type === "turn.completed") failure = "";
     o.onEvent(e);
   }
-  const code = await exit;
+  const code = await exit.finally(() => o.signal?.removeEventListener("abort", stop));
   o.signal?.throwIfAborted();
   if (failure || code !== 0) throw new AgentError(redact(failure || stderr.trim() || `Codex exited with code ${code}.`));
 }
@@ -130,7 +85,7 @@ export class CodexSession implements Session {
 
   async send(prompt: string) {
     const { o } = this;
-    const flags = ["--json", "--ignore-user-config", "--ignore-rules", "-m", o.model.id, "--effort", o.effort, "--reasoning-summary", "auto", ...codexPermissions(o.repo, o.readOnly)];
+    const flags = ["--json", "--ignore-user-config", "--ignore-rules", "-m", o.model.id, "--effort", o.effort, "--reasoning-summary", "auto", ...codexPermissions(o.repo, { readOnly: o.readOnly, network: false })];
     const args = this.thread ? ["exec", "-C", o.repo.path, ...flags, "resume", this.thread, "-"] : ["exec", "-C", o.repo.path, ...flags, "-"];
     const note = "Your shell has no network access and can't open a port, so installs, production builds and `npm run check` fail in it. Don't run them, whatever is said above; use the type checker and any unit tests. Edit package.json when you need a dependency. After your turn Launchpad installs, runs the full check and sends you any failure.";
     let last = "";
@@ -160,7 +115,7 @@ export function codexJson(model: string, prompt: string, schema: object, signal?
   const file = path.join(dir, "schema.json");
   writeFileSync(file, JSON.stringify(schema));
   let text = "";
-  const args = ["exec", "-C", dir, "--skip-git-repo-check", "--ephemeral", "--json", "--ignore-user-config", "--ignore-rules", ...codexPermissions({ id: "plan", path: dir }, true), "-m", model, "--effort", "medium", "--output-schema", file, "-"];
+  const args = ["exec", "-C", dir, "--skip-git-repo-check", "--ephemeral", "--json", "--ignore-user-config", "--ignore-rules", ...codexPermissions({ id: "plan", path: dir }, { readOnly: true, network: false }), "-m", model, "--effort", "medium", "--output-schema", file, "-"];
   return runCodex(args, prompt, { repoId: "plan", cwd: dir, signal, onEvent: (e) => void (e.item?.type === "agent_message" && e.item.text && (text = e.item.text)) })
     .then(() => text)
     .finally(() => rmSync(dir, { recursive: true, force: true }));

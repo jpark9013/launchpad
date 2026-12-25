@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Candidate, Connections, Priority, Provider, Repo, Route, Run, RunEvent } from "../server/types.ts";
+import type { Candidate, Choice, Connections, Priority, Provider, Repo, Route, Run, RunEvent } from "../server/types.ts";
 
 export type LiveRepo = Repo & { busy: boolean };
 export type ModelInfo = { id: string; provider: Provider; label: string; efforts: string[] };
-export type { Candidate, Connections, Priority, Repo, Route, Run, RunEvent };
+export type { Candidate, Choice, Connections, Priority, Repo, Route, Run, RunEvent };
 
 export async function api<T>(method: string, url: string, body?: unknown): Promise<T> {
   let r: Response;
   try {
     r = await fetch(url, { method, headers: { "x-launchpad": "1", ...(body !== undefined ? { "content-type": "application/json" } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
   } catch {
-    throw new Error("Launchpad isn't running. Start it again with npm start.");
+    throw new Error("Launchpad isn't running. Open it again to continue.");
   }
   const json = await r.json().catch(() => ({ error: `Request failed (${r.status}).` }));
   if (!r.ok) throw new Error(json.error ?? `Request failed (${r.status}).`);

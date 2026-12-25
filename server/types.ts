@@ -4,6 +4,8 @@ export type Provider = "claude" | "openai" | "chatgpt" | "gemini";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type Mode = "create" | "edit" | "ask" | "ship";
 export type Priority = "balanced" | "quality" | "cheap" | "fast";
+/** What the composer sends: "auto" lets Launchpad read the priority from the request. */
+export type Choice = Priority | "auto";
 export type Access = "open" | "invite";
 
 export interface Analysis {
@@ -85,10 +87,35 @@ export interface Route {
   difficulty: number;
   reason: string;
   manual: boolean;
+  /** What was optimised for, and why, when Launchpad chose that itself. */
+  priority?: Priority;
+  priorityWhy?: string | null;
+  /** Agents to use, and how each team size compared. */
+  agents?: number;
+  crews?: Crew[];
+}
+
+/** One way to staff a task: a single agent, or a lead with helpers working in parallel. */
+export interface Crew {
+  agents: number;
+  success: number;
+  cost: number;
+  minutes: number;
+  score: number;
+}
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  task: string;
+  model: string;
+  state: "working" | "done" | "failed";
+  summary: string | null;
+  files: string[];
 }
 
 export type RunState = "running" | "succeeded" | "failed" | "cancelled";
-export type Stage = "plan" | "scaffold" | "build" | "check" | "commit" | "database" | "hosting" | "deploy" | "live";
+export type Stage = "plan" | "scaffold" | "split" | "team" | "build" | "check" | "commit" | "database" | "hosting" | "deploy" | "live";
 
 export interface Run {
   id: string;
@@ -111,6 +138,7 @@ export interface Run {
   /** Commit holding the working tree as the run left it. */
   after: string | null;
   changed: string[];
+  team?: TeamMember[];
   undone: boolean;
   needs: string[];
   feedback: "good" | "bad" | null;
@@ -120,20 +148,30 @@ export interface Run {
 export type RunEvent = { seq: number; at: number } & (
   | { type: "stage"; data: { stage: Stage; detail?: string } }
   | { type: "route"; data: Route }
-  | { type: "text"; data: { text: string } }
-  | { type: "thinking"; data: { text: string } }
-  | { type: "tool"; data: { name: string; detail: string; ok: boolean; output?: string } }
+  | { type: "text"; data: { text: string; agent?: string } }
+  | { type: "thinking"; data: { text: string; agent?: string } }
+  | { type: "tool"; data: { name: string; detail: string; ok: boolean; output?: string; agent?: string } }
   | { type: "log"; data: { text: string } }
-  | { type: "notice"; data: { text: string; tone: "info" | "warn" | "error" } }
+  | { type: "notice"; data: { text: string; tone: "info" | "warn" | "error"; agent?: string } }
   | { type: "done"; data: { state: RunState } }
 );
 
-export interface Connections {
-  github: { ok: boolean; account: string | null };
-  claude: boolean;
-  openai: boolean;
-  gemini: boolean;
-  chatgpt: { installed: boolean; signedIn: boolean; enabled: boolean };
-  vercel: { ok: boolean; account: string | null };
-  neon: { ok: boolean; account: string | null };
+export interface Connection {
+  ok: boolean;
+  account: string | null;
+  /** How it's connected, when both ways exist. */
+  via: "browser" | "key" | null;
+  /** An account this computer is already signed in to, usable with one click. */
+  ready: string | null;
+}
+export type Service = "github" | "claude" | "chatgpt" | "openai" | "gemini" | "vercel" | "neon";
+export type Connections = Record<Service, Connection> & {
+  /** Why model-written commands can't run on this computer, if they can't. */
+  sandbox: string | null;
+};
+export interface SignIn {
+  state: "idle" | "preparing" | "waiting" | "done" | "failed";
+  url?: string;
+  code?: string;
+  error?: string;
 }

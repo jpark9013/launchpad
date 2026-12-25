@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
-import { DATA_DIR } from "./config.ts";
+import { DATA_DIR, DEFAULT_PARENT } from "./config.ts";
 import type { Repo, Run, RunEvent } from "./types.ts";
 
 const db = new DatabaseSync(path.join(DATA_DIR, "launchpad.db"));
@@ -36,6 +36,7 @@ export const settings = {
   },
 };
 
+
 const parse = <T>(row: unknown) => (row ? (JSON.parse((row as { data: string }).data) as T) : undefined);
 
 export const repos = {
@@ -58,6 +59,12 @@ export const repos = {
     db.prepare("delete from repos where id = ?").run(id);
     db.prepare("delete from secrets where scope = ?").run(`repo:${id}`);
   },
+};
+
+/** Where new apps are created: the chosen folder, or beside the last app made, or the default. */
+export const parentDir = () => {
+  const last = repos.all().find((r) => r.origin === "created");
+  return process.env.LAUNCHPAD_PARENT ?? settings.get<string | null>("parent", null) ?? (last ? path.dirname(last.path) : DEFAULT_PARENT);
 };
 
 export const runs = {

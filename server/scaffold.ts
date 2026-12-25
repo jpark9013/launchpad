@@ -1,8 +1,8 @@
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { APP_DIR, DATA_DIR } from "./config.ts";
+import { cloneDir } from "./platform.ts";
 import { runSandboxed } from "./sandbox.ts";
 import type { Plan } from "./triage.ts";
 
@@ -11,12 +11,13 @@ const TEMPLATES = path.join(APP_DIR, "templates");
 const plain = (s: string, max: number) => s.replace(/["`\\{}<>\n\r]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 
 export function writeTemplate(dir: string, plan: Pick<Plan, "name" | "slug" | "description" | "backend">) {
+  mkdirSync(path.dirname(dir), { recursive: true });
   mkdirSync(dir, { recursive: false });
-  cpSync(path.join(TEMPLATES, "base"), dir, { recursive: true, filter: (p) => !/\/(node_modules|\.next|\.data)(\/|$)/.test(p) });
+  cpSync(path.join(TEMPLATES, "base"), dir, { recursive: true, filter: (p) => !/[\\/](node_modules|\.next|\.data)([\\/]|$)/.test(path.relative(TEMPLATES, p)) });
   renameSync(path.join(dir, "gitignore"), path.join(dir, ".gitignore"));
   if (plan.backend) {
     const over = path.join(TEMPLATES, "fullstack");
-    cpSync(over, dir, { recursive: true, filter: (p) => !/(package\.patch\.json|AGENTS\.append\.md|\/node_modules)$/.test(p) });
+    cpSync(over, dir, { recursive: true, filter: (p) => !/(package\.patch\.json|AGENTS\.append\.md|[\\/]node_modules)$/.test(p) });
     const pkg = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"));
     const patch = JSON.parse(readFileSync(path.join(over, "package.patch.json"), "utf8"));
     for (const k of Object.keys(patch)) pkg[k] = { ...pkg[k], ...patch[k] };
@@ -38,7 +39,7 @@ export async function installTemplate(repoId: string, dir: string, signal: Abort
   const key = createHash("sha256").update(readFileSync(path.join(dir, "package-lock.json"))).digest("hex").slice(0, 16);
   const cached = path.join(DATA_DIR, "installs", key);
   if (existsSync(cached)) {
-    execFileSync("/bin/cp", ["-Rc", cached, path.join(dir, "node_modules")]);
+    cloneDir(cached, path.join(dir, "node_modules"));
     return;
   }
   const r = await runSandboxed({ repoId, repoPath: dir, command: "npm ci --prefer-offline", signal, onOutput, timeoutMs: 300_000 });
@@ -47,7 +48,7 @@ export async function installTemplate(repoId: string, dir: string, signal: Abort
   // Saved before any model has touched the folder.
   const partial = `${cached}.${process.pid}`;
   mkdirSync(path.dirname(cached), { recursive: true });
-  execFileSync("/bin/cp", ["-Rc", path.join(dir, "node_modules"), partial]);
+  cloneDir(path.join(dir, "node_modules"), partial);
   if (existsSync(cached)) rmSync(partial, { recursive: true, force: true });
   else renameSync(partial, cached);
 }

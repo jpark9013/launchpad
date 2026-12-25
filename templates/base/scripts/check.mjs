@@ -27,9 +27,9 @@ const env = {
   INVITE_CODE: invite,
 };
 
-function step(name, command, args) {
+function step(name, args) {
   console.log(`\n> ${name}`);
-  const r = spawnSync(command, args, { stdio: "inherit", env });
+  const r = spawnSync(process.execPath, args, { stdio: "inherit", env });
   if (r.status !== 0) {
     console.error(`\nCHECK FAILED at: ${name}`);
     process.exit(1);
@@ -45,14 +45,15 @@ if (readFileSync("app/page.tsx", "utf8").includes("LAUNCHPAD_PLACEHOLDER")) {
   fail("app/page.tsx is still the template placeholder");
   process.exit(1);
 }
-const bin = (name) => `node_modules/.bin/${name}`;
-if (fullstack) step("migrations match db/schema.ts", bin("drizzle-kit"), ["generate"]);
-step("production build", bin("next"), ["build"]);
-step("types", bin("tsc"), ["--noEmit"]);
+// Through Node, because Windows can't start the shims in node_modules/.bin directly.
+const next = "node_modules/next/dist/bin/next";
+if (fullstack) step("migrations match db/schema.ts", ["node_modules/drizzle-kit/bin.cjs", "generate"]);
+step("production build", [next, "build"]);
+step("types", ["node_modules/typescript/bin/tsc", "--noEmit"]);
 
 console.log("\n> boot and request");
 rmSync(".data/check", { recursive: true, force: true });
-const server = spawn(bin("next"), ["start", "-p", String(port), "-H", "127.0.0.1"], { env });
+const server = spawn(process.execPath, [next, "start", "-p", String(port), "-H", "127.0.0.1"], { env });
 let log = "";
 server.stdout.on("data", (d) => (log += d));
 server.stderr.on("data", (d) => (log += d));

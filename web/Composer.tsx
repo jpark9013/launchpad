@@ -1,18 +1,18 @@
 import { ArrowUp, ChevronDown } from "lucide-react";
 import { useEffect, useState } from "react";
-import type { Effort, Mode, Provider } from "../server/types.ts";
-import { api, minutes, money, useAction, type Candidate, type ModelInfo, type Priority, type Route, type Run } from "./api.ts";
+import type { Choice, Effort, Mode, Provider } from "../server/types.ts";
+import { api, minutes, money, useAction, type ModelInfo, type Priority, type Route, type Run } from "./api.ts";
 import { Err } from "./bits.tsx";
 
-const PRIORITIES: [Priority, string][] = [["balanced", "Balanced"], ["quality", "Best result"], ["cheap", "Lowest cost"], ["fast", "Fastest"]];
-
-export const spend = (c: Candidate) => (c.provider === "chatgpt" ? "on your plan" : `about ${money(c.cost)}`);
+const PRIORITIES: [Choice, string][] = [["auto", "Auto"], ["balanced", "Balanced"], ["quality", "Best result"], ["cheap", "Lowest cost"], ["fast", "Fastest"]];
+const AIM: Record<Priority, string> = { balanced: "a balance of quality, cost and speed", quality: "the best result", cheap: "the lowest cost", fast: "speed" };
 
 export function Composer({ mode, repoId, disabled, onRun }: { mode: "create" | "edit"; repoId?: string; disabled?: string; onRun: (r: Run) => void }) {
   const [prompt, setPrompt] = useState("");
   const [ask, setAsk] = useState(false);
-  const [priority, setPriority] = useState<Priority>("balanced");
+  const [priority, setPriority] = useState<Choice>("auto");
   const [manual, setManual] = useState("");
+  const [agents, setAgents] = useState("");
   const [access, setAccess] = useState("");
   const [pick, setPick] = useState<{ route: Route | null; models: ModelInfo[] }>({ route: null, models: [] });
   const [open, setOpen] = useState(false);
@@ -20,29 +20,33 @@ export function Composer({ mode, repoId, disabled, onRun }: { mode: "create" | "
   const actual: Mode = mode === "create" ? "create" : ask ? "ask" : "edit";
 
   useEffect(() => {
-    api<{ priority: Priority }>("GET", "/api/prefs").then((p) => setPriority(p.priority), () => {});
+    api<{ priority: Choice }>("GET", "/api/prefs").then((p) => setPriority(p.priority), () => {});
   }, []);
+  const chosen = () => {
+    const [provider, model, effort] = manual.split("|");
+    return { priority, ...(agents ? { agents: Number(agents) } : {}), ...(manual ? { manual: { provider: provider as Provider, model, effort: effort as Effort } } : {}) };
+  };
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
-      api<typeof pick>("POST", "/api/route", { prompt, repoId, mode: actual, priority }).then((r) => live && setPick(r), () => {});
+      api<typeof pick>("POST", "/api/route", { prompt, repoId, mode: actual, ...chosen() }).then((r) => live && setPick(r), () => {});
     }, 250);
     return () => ((live = false), clearTimeout(t));
-  }, [prompt, repoId, actual, priority]);
+  }, [prompt, repoId, actual, priority, agents, manual]);
 
   const send = () =>
     act(async () => {
-      const [provider, model, effort] = manual.split("|");
       const { run } = await api<{ run: Run }>("POST", "/api/runs", {
-        mode: actual, repoId, prompt, priority,
-        ...(manual ? { manual: { provider: provider as Provider, model, ...(effort ? { effort: effort as Effort } : {}) } } : {}),
-        ...(access ? { access } : {}),
+        mode: actual, repoId, prompt, ...chosen(), ...(mode === "create" && access ? { access } : {}),
       });
       setPrompt("");
       onRun(run);
     });
 
-  const best = pick.route?.chosen;
+  const route = pick.route;
+  const best = route?.chosen;
+  const crew = route?.crews?.find((c) => c.agents === route.agents);
+  const custom = Boolean(manual || agents);
   const ready = prompt.trim() && !busy && !disabled;
   return (
     <div>
@@ -64,7 +68,7 @@ export function Composer({ mode, repoId, disabled, onRun }: { mode: "create" | "
               ))}
             </div>
           )}
-          <select aria-label="Choose models for" value={priority} onChange={(e) => (setPriority(e.target.value as Priority), setManual(""))} className="min-h-9 rounded-md bg-sunk px-2 font-medium">
+          <select aria-label="How to choose the model and agents" title="Auto decides the model, thinking level and number of agents from what you write" value={priority} onChange={(e) => (setPriority(e.target.value as Choice), setManual(""), setAgents(""))} className="min-h-9 rounded-md bg-sunk px-2 font-medium">
             {PRIORITIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
           {mode === "create" && (
@@ -86,9 +90,9 @@ export function Composer({ mode, repoId, disabled, onRun }: { mode: "create" | "
         ) : best && (
           <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-1.5 text-left text-soft hover:text-ink">
             <span>
-              {manual ? "Your pick: " : "Will likely use "}
-              <strong className="font-semibold text-ink">{manual ? pick.models.find((m) => `${m.provider}|${m.id}` === manual.split("|").slice(0, 2).join("|"))?.label : best.label}</strong>
-              {!manual && `, ${best.effort} effort, ${spend(best)}, ${minutes(best.minutes)}`}
+              {custom ? "Your settings: " : "Will likely use "}
+              <strong className="font-semibold text-ink">{route.agents! > 1 ? `${route.agents} agents led by ${best.label}` : best.label}</strong>
+              {`, ${best.effort} effort, ${best.provider === "chatgpt" ? "on your plan" : `about ${money(crew?.cost ?? best.cost)}`}, ${minutes(crew?.minutes ?? best.minutes)}`}
             </span>
             <ChevronDown className={`size-4 ${open ? "rotate-180" : ""}`} />
           </button>
@@ -97,8 +101,17 @@ export function Composer({ mode, repoId, disabled, onRun }: { mode: "create" | "
       {open && pick.route && !disabled && (
         <div className="mt-3 rounded-lg border border-line bg-panel p-4">
           <RouteTable route={pick.route} />
-          <label className="mt-4 flex flex-wrap items-center gap-2">
-            Use a specific model
+          <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3">
+          <label className="flex flex-wrap items-center gap-2">
+            Agents
+            <select value={agents} onChange={(e) => setAgents(e.target.value)} className="min-h-9 rounded-md bg-sunk px-2 font-medium">
+              <option value="">Automatic</option>
+              <option value="1">One</option>
+              {[2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>Team of {n}</option>)}
+            </select>
+          </label>
+          <label className="flex flex-wrap items-center gap-2">
+            Model
             <select value={manual} onChange={(e) => setManual(e.target.value)} className="min-h-9 rounded-md bg-sunk px-2 font-medium">
               <option value="">Automatic</option>
               {pick.models.map((m) => (
@@ -108,21 +121,60 @@ export function Composer({ mode, repoId, disabled, onRun }: { mode: "create" | "
               ))}
             </select>
           </label>
+          </div>
         </div>
       )}
     </div>
   );
 }
 
+function CrewTable({ route }: { route: Route }) {
+  const top = Math.max(...route.crews!.map((c) => c.score));
+  const plan = route.chosen.provider === "chatgpt";
+  return (
+    <table className="mt-5 w-full min-w-[34rem] text-left">
+      <thead className="text-sm text-soft">
+        <tr>
+          <th className="pb-1 font-normal">Agents</th>
+          <th className="pb-1 text-right font-normal">First-try odds</th>
+          <th className="pb-1 text-right font-normal">Cost</th>
+          <th className="pb-1 text-right font-normal">Time</th>
+          <th className="w-2/5 pb-1 pl-5 font-normal">Full cost to finish</th>
+        </tr>
+      </thead>
+      <tbody>
+        {route.crews!.map((c) => (
+          <tr key={c.agents} className="border-t border-line">
+            <td className="py-1.5 pr-3">{c.agents === 1 ? "One" : `Team of ${c.agents}`}</td>
+            <td className="py-1.5 text-right">{Math.round(c.success * 100)}%</td>
+            <td className="py-1.5 pl-3 text-right">{plan ? "plan" : money(c.cost)}</td>
+            <td className="py-1.5 pl-3 text-right whitespace-nowrap">{minutes(c.minutes)}</td>
+            <td className="py-1.5 pl-5"><Bar on={c.agents === route.agents} width={c.score / top} score={c.score} /></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+const Bar = ({ on, width, score }: { on: boolean; width: number; score: number }) => (
+  <span className="flex items-center gap-2">
+    <span className={`h-2.5 rounded-sm ${on ? "bg-go ring-1 ring-ink/30" : "bg-soft/40"}`} style={{ width: `${Math.max(3, width * 75)}%` }} />
+    {money(score)}
+  </span>
+);
+
 export function RouteTable({ route }: { route: Route }) {
   const top = Math.max(...route.ranked.map((c) => c.score));
+  const team = (route.agents ?? 1) > 1;
   return (
     <div className="overflow-x-auto">
+      {route.priorityWhy && <p className="max-w-prose">Aiming for {AIM[route.priority!]}, because {route.priorityWhy}.</p>}
       <p className="mb-3 max-w-prose">{route.reason}</p>
       <table className="w-full min-w-[34rem] text-left">
         <thead className="text-sm text-soft">
           <tr>
-            <th className="pb-1 font-normal">Model</th>
+            <th className="pb-1 font-normal">{team ? "One agent alone" : "Model"}</th>
             <th className="pb-1 text-right font-normal">First-try odds</th>
             <th className="pb-1 text-right font-normal">Cost</th>
             <th className="pb-1 text-right font-normal">Time</th>
@@ -137,15 +189,13 @@ export function RouteTable({ route }: { route: Route }) {
               <td className="py-1.5 pl-3 text-right">{c.provider === "chatgpt" ? "plan" : money(c.cost)}</td>
               <td className="py-1.5 pl-3 text-right whitespace-nowrap">{minutes(c.minutes)}</td>
               <td className="py-1.5 pl-5">
-                <span className="flex items-center gap-2">
-                  <span className={`h-2.5 rounded-sm ${c.model === route.chosen.model && c.effort === route.chosen.effort && c.provider === route.chosen.provider ? "bg-go ring-1 ring-ink/30" : "bg-soft/40"}`} style={{ width: `${Math.max(3, (c.score / top) * 75)}%` }} />
-                  {money(c.score)}
-                </span>
+                <Bar on={!team && c.model === route.chosen.model && c.effort === route.chosen.effort && c.provider === route.chosen.provider} width={c.score / top} score={c.score} />
               </td>
             </tr>
           ))}
         </tbody>
       </table>
+      {(route.crews?.length ?? 0) > 1 && <CrewTable route={route} />}
     </div>
   );
 }

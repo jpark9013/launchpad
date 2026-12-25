@@ -37,9 +37,8 @@ export interface Session {
 export class AgentError extends Error {}
 export const MAX_TURNS = 150;
 
-export function openSession(route: Candidate, o: Omit<SessionOptions, "model" | "effort" | "onUsage"> & { cap: number | null; onSpend: (s: { cost: number; input: number; output: number }) => void }): Session {
+export function openSession(route: Candidate, o: Omit<SessionOptions, "model" | "effort" | "onUsage"> & { onSpend: (s: { cost: number; input: number; output: number }) => void }): Session {
   const model = findModel(route.provider, route.model);
-  let spent = 0;
   const options: SessionOptions = {
     ...o,
     model,
@@ -48,9 +47,7 @@ export function openSession(route: Candidate, o: Omit<SessionOptions, "model" | 
     onThinking: (t) => o.onThinking(redact(t)),
     onUsage(u) {
       const cost = route.provider === "chatgpt" ? 0 : priceOf(model, u) + (u.extraCost ?? 0);
-      spent += cost;
       o.onSpend({ cost, input: u.input, output: u.output });
-      if (o.cap && spent > o.cap) throw new AgentError(`This run reached your $${o.cap.toFixed(2)} spending limit. The work so far is kept.`);
     },
   };
   switch (route.provider) {

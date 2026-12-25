@@ -4,12 +4,12 @@ import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 
 import { homedir } from "node:os";
 import path from "node:path";
 import { beforeAll, expect, test } from "vitest";
-import { codexPermissions, codexTmp, unwrap } from "../server/agent/codex.ts";
+import { codexTmp, unwrap } from "../server/agent/codex.ts";
 import { callTool, confine } from "../server/agent/tools.ts";
 import { PORT } from "../server/config.ts";
 import { db, repos } from "../server/db.ts";
 import { assertNoLeaks, commitAll, push } from "../server/git.ts";
-import { runSandboxed } from "../server/sandbox.ts";
+import { CODEX, codexPermissions, runSandboxed, sandboxProblem, SEATBELT } from "../server/sandbox.ts";
 import { redact, scanFiles } from "../server/scan.ts";
 import { vault } from "../server/vault.ts";
 import { gitRepo, put, repo, sh } from "./helpers.ts";
@@ -23,6 +23,7 @@ beforeAll(() => {
 });
 const run = (command: string, o: { readEnv?: boolean } = {}) => runSandboxed({ repoId: "r1", repoPath: root, command, timeoutMs: 15_000, ...o });
 
+test("sandbox: the startup self-check passes", async () => expect(await sandboxProblem()).toBeNull());
 test("sandbox: normal work succeeds", async () => {
   const r = await run("echo hi > made.txt && cat made.txt && node -e 'console.log(1+1)' && npm --version");
   expect(r.code).toBe(0);
@@ -38,11 +39,11 @@ test.each([
   [".git writes, other case", "echo x > .GIT/config"],
   ["writes outside the repo", "echo x > ../escaped.txt"],
   ["writes through a symlink", `ln -s ${other} link && echo x > link/private.txt`],
-  ["Keychain tool", "/usr/bin/security list-keychains"],
-  ["AppleScript", "osascript -e 'return 1'"],
+  ...(SEATBELT ? [["Keychain tool", "/usr/bin/security list-keychains"], ["AppleScript", "osascript -e 'return 1'"]] : []),
   ["Docker socket", "curl -s -m 2 --unix-socket /var/run/docker.sock http://x/version"],
 ])("sandbox blocks %s", async (_, command) => {
-  const r = await run(command);
+  const r = await run(`echo started; ${command}`);
+  expect(r.output).toMatch(/^started/); // or a sandbox that never starts would pass
   expect(r.code).not.toBe(0);
   expect(r.output).not.toMatch(/other repo's data|local-env-value|access_token/);
   expect(readFileSync(path.join(other, "private.txt"), "utf8")).toBe("other repo's data");
@@ -61,7 +62,7 @@ test("Codex's sandbox: Node runs in a repo inside a blocked folder, and everythi
   const app = path.join(parent, "app");
   put(parent, { "app/ok.js": "console.log('node ran')", "app/.env": "closed-env", "beside/x": "closed-beside", "odd [1]*/x": "closed-odd", 'q"uote/x': "closed-quote", loose: "closed-loose" });
   const script = `node ok.js; echo w > made && cat made; cat .env ../beside/x "../odd [1]*/x" '../q"uote/x' ../loose ../../launchpad.db ${other}/private.txt ${homedir()}/.codex/auth.json; echo x > ../out; echo x > ../beside/x; curl -s -m 2 --unix-socket /var/run/docker.sock http://x/version; true`;
-  const out = execFileSync(path.resolve("node_modules/.bin/codex"), ["sandbox", ...codexPermissions({ id: "r8", path: app }, false), "--", "/bin/bash", "-c", script], { cwd: app, env: { ...process.env, TMPDIR: codexTmp("r8") }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  const out = execFileSync(CODEX[0], [...CODEX.slice(1), "sandbox", ...codexPermissions({ id: "r8", path: app }, { readOnly: false, network: false }), "--", "/bin/bash", "-c", script], { cwd: app, env: { ...process.env, TMPDIR: codexTmp("r8") }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   expect(out).toBe("node ran\nw\n");
   expect(existsSync(path.join(parent, "out"))).toBe(false);
   expect(readFileSync(path.join(parent, "beside/x"), "utf8")).toBe("closed-beside");
@@ -76,7 +77,8 @@ test("sandbox: Launchpad's own port is unreachable, others work", async () => {
   const listen = (port: number) => new Promise<ReturnType<typeof createServer>>((r) => { const s = createServer((_, res) => res.end("reached")).listen(port, "127.0.0.1", () => r(s)); });
   const [own, free] = await Promise.all([listen(PORT), listen(0)]);
   const freePort = (free.address() as { port: number }).port;
-  expect((await run(`curl -s -m 3 http://127.0.0.1:${PORT}`)).output).not.toContain("reached");
+  // Codex's sandbox can't close one port; there, the session cookie is what keeps commands out.
+  if (SEATBELT) expect((await run(`curl -s -m 3 http://127.0.0.1:${PORT}`)).output).not.toContain("reached");
   expect((await run(`curl -s -m 3 http://127.0.0.1:${freePort}`)).output).toContain("reached");
   own.close(), free.close();
 });

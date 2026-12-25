@@ -42,7 +42,7 @@ export function RepoPage({ id, connections, onChange }: { id: string; connection
           </div>
         </div>
         <div className="flex gap-2">
-          <button className="btn px-2.5" aria-label="Show in Finder" title="Show in Finder" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "finder" }))}><FolderOpen className="size-4" /></button>
+          <button className="btn px-2.5" aria-label="Show the folder" title="Show the folder" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "finder" }))}><FolderOpen className="size-4" /></button>
           <button className="btn px-2.5" aria-label="Open in VS Code" title="Open in VS Code" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "editor" }))}><Code2 className="size-4" /></button>
           <button className="btn px-2.5" aria-label="Refresh status" title="Refresh status" disabled={busy} onClick={() => void act(async () => (await api("POST", `/api/repos/${id}/refresh`), await again()))}><RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} /></button>
           <button className="btn" disabled={busy || repo.busy || !s?.isGit} onClick={() => void ship()}><Rocket className="size-4" /> Ship</button>
@@ -161,7 +161,7 @@ function Secrets({ repo, names, again }: { repo: LiveRepo; names: string[]; agai
   const wanted = [...repo.neededSecrets, ...(repo.analysis?.envNames ?? []).filter((n) => !MANAGED.has(n) && !repo.neededSecrets.some((s) => s.name === n)).map((n) => ({ name: n, why: "listed in .env.example" }))].filter((s) => !names.includes(s.name));
   return (
     <>
-      <p className="max-w-prose text-soft">Encrypted on this Mac and sent only to this app's own hosting, production only. Models never see them, and no other repo can use them.</p>
+      <p className="max-w-prose text-soft">Encrypted on this computer and sent only to this app's own hosting, production only. Models never see them, and no other repo can use them.</p>
       {wanted.length > 0 && (
         <ul className="mt-4 space-y-1">{wanted.map((w) => <li key={w.name}>Missing <button className="link font-mono text-sm" onClick={() => setName(w.name)}>{w.name}</button> <span className="text-soft">{w.why}</span></li>)}</ul>
       )}

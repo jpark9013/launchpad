@@ -17,13 +17,15 @@ function exec(file: string, args: string[], o: { cwd?: string; env?: Record<stri
 export const git = (cwd: string, args: string[], env?: Record<string, string>) =>
   exec("git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "commit.gpgsign=false", "-c", "core.quotePath=false", ...args], { cwd, env });
 
-export const gh = (args: string[]) => exec("gh", args, { env: { GH_HOST: "github.com" } });
+/** LAUNCHPAD_GH lets the tests stand in for GitHub's tool. */
+const [GH, ...ghFirst]: [string, ...string[]] = process.env.LAUNCHPAD_GH ? [process.execPath, process.env.LAUNCHPAD_GH] : ["gh"];
+export const gh = (args: string[]) => exec(GH, [...ghFirst, ...args], { env: { GH_HOST: "github.com" } });
 
 export const isRepo = (dir: string) => existsSync(path.join(dir, ".git"));
 
 let account: { login: string; at: number } | undefined;
-export async function githubAccount() {
-  if (account && Date.now() - account.at < 600_000) return account.login;
+export async function githubAccount(fresh = false) {
+  if (!fresh && account && Date.now() - account.at < 600_000) return account.login;
   try {
     account = { login: (await gh(["api", "user", "-q", ".login"])).trim(), at: Date.now() };
     return account.login;
@@ -41,6 +43,14 @@ export const remoteOf = (dir: string) => git(dir, ["config", "--get", "remote.or
 
 export async function initRepo(dir: string) {
   await git(dir, ["init", "-q", "-b", "main"]);
+  // A computer that has never used git has no author to put on commits. Use GitHub's private address.
+  const known = await git(dir, ["config", "user.email"]).then((s) => s.trim() !== "", () => false);
+  const login = known ? null : await githubAccount();
+  if (!known) {
+    const id = login ? (await gh(["api", "user", "-q", ".id"]).catch(() => "")).trim() : "";
+    await git(dir, ["config", "user.name", login ?? "Launchpad"]);
+    await git(dir, ["config", "user.email", login && id ? `${id}+${login}@users.noreply.github.com` : "launchpad@localhost"]);
+  }
   const ignore = path.join(dir, ".gitignore");
   if (!existsSync(ignore)) {
     writeFileSync(ignore, "node_modules\n.DS_Store\n.env\n.env.*\n!.env.example\n.venv\nvenv\n__pycache__\nbuild\ndist\n.next\n*.log\n");
@@ -84,11 +94,46 @@ export async function restore(dir: string, before: string, after: string, ref: s
   const { files: later } = await changedSince(dir, after, ref);
   const clash = files.filter((f) => later.includes(f));
   if (clash.length) throw new Error(`These files changed after that run, so undoing it would lose work: ${clash.slice(0, 5).join(", ")}`);
-  const had = new Set((await git(dir, ["ls-tree", "-r", "-z", "--name-only", before])).split("\0"));
-  const back = files.filter((f) => had.has(f));
-  for (let i = 0; i < back.length; i += 200) await git(dir, ["restore", `--source=${before}`, "--worktree", "--", ...back.slice(i, i + 200)]);
-  for (const f of files) if (!had.has(f)) rmSync(path.join(dir, f), { force: true });
+  await take(dir, before, files);
   return files;
+}
+
+/** Makes these files in the working tree match a commit, deleting the ones it doesn't have. */
+async function take(dir: string, commit: string, files: string[]) {
+  const has = new Set((await git(dir, ["ls-tree", "-r", "-z", "--name-only", commit])).split("\0"));
+  const back = files.filter((f) => has.has(f));
+  for (let i = 0; i < back.length; i += 200) await git(dir, ["restore", `--source=${commit}`, "--worktree", "--", ...back.slice(i, i + 200)]);
+  for (const f of files) if (!has.has(f)) rmSync(path.join(dir, f), { force: true });
+}
+
+/* ---------- Private copies for a team ---------- */
+
+export async function addCopy(repo: string, dir: string, commit: string) {
+  await git(repo, ["worktree", "prune"]);
+  await git(repo, ["worktree", "add", "-q", "--detach", dir, commit]);
+}
+export const removeCopy = (repo: string, dir: string) => git(repo, ["worktree", "remove", "--force", dir]).catch(() => rmSync(dir, { recursive: true, force: true }));
+export const isIgnored = (dir: string, file: string) => git(dir, ["check-ignore", "-q", file]).then(() => true, () => false);
+
+/** Merges every copy's work into the working tree. Returns files left with conflict markers. */
+export async function mergeCopies(dir: string, base: string, results: string[]): Promise<string[]> {
+  let merged = base;
+  const conflicts = new Set<string>();
+  for (const theirs of results) {
+    const { code, out } = await new Promise<{ code: number; out: string }>((resolve) =>
+      execFile("git", ["-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", `--merge-base=${base}`, merged, theirs], { cwd: dir, maxBuffer: 64e6 }, (e, out) => resolve({ code: e ? Number(e.code) || 2 : 0, out })),
+    );
+    // 0 is clean and 1 is conflicts; anything else is git failing.
+    if (code > 1) throw new Error("Couldn't merge the team's work. Launchpad needs git 2.40 or newer.");
+    const [tree, ...files] = out.split("\0").filter(Boolean);
+    for (const f of files) conflicts.add(f);
+    merged = (await git(dir, ["commit-tree", tree, "-p", merged, "-m", "Launchpad team merge"])).trim();
+  }
+  await take(dir, merged, (await git(dir, ["diff", "--name-only", "-z", "--no-renames", base, merged])).split("\0").filter(Boolean));
+  // npm rebuilds lock files, and half-merged JSON would only stop it.
+  const locks = [...conflicts].filter((f) => f.endsWith("package-lock.json"));
+  if (locks.length) await take(dir, base, locks);
+  return [...conflicts].filter((f) => !locks.includes(f));
 }
 
 export class LeakError extends Error {
@@ -145,7 +190,7 @@ export async function push(repo: Repo) {
 
 export async function createPrivateRemote(repo: Repo): Promise<string> {
   const owner = await githubAccount();
-  if (!owner) throw new Error("GitHub isn't connected. Run `gh auth login` in a terminal.");
+  if (!owner) throw new Error("GitHub isn't connected. Sign in to it in Settings.");
   let name = path.basename(repo.path).replace(/[^A-Za-z0-9._-]/g, "-");
   for (let i = 2; await gh(["api", `repos/${owner}/${name}`]).then(() => true, () => false); i++) name = `${path.basename(repo.path)}-${i}`;
   await gh(["repo", "create", `${owner}/${name}`, "--private", "--description", repo.description.slice(0, 300)]);

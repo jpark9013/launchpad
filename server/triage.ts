@@ -6,8 +6,8 @@ import { codexJson } from "./agent/codex.ts";
 import { geminiClient } from "./agent/gemini.ts";
 import { openaiClient } from "./agent/openai.ts";
 import { findModel, priceOf, TRIAGE } from "./models.ts";
-import { difficultyOf, type Task } from "./router.ts";
-import type { Provider } from "./types.ts";
+import { difficultyOf, stretch, type Task } from "./router.ts";
+import type { Choice, Mode, Priority, Provider } from "./types.ts";
 
 export async function askJson<T>(schema: z.ZodType<T>, prompt: string, providers: Provider[], signal?: AbortSignal): Promise<{ value: T; cost: number } | null> {
   const { $schema: _, ...json } = z.toJSONSchema(schema) as Record<string, unknown>;
@@ -54,27 +54,64 @@ const WIDE = /\b(all|every|entire|whole|across|throughout|everywhere)\b/gi;
 const count = (re: RegExp, s: string) => s.match(re)?.length ?? 0;
 
 /** Instant estimate, used while you type and whenever no small model is available. */
-export function sizeByRules(prompt: string, repoTokens: number, creating = false): { level: number; size: number } {
+export function sizeByRules(prompt: string, repoTokens: number, creating = false): Size {
   const words = prompt.trim().split(/\s+/).length;
   let level = creating ? 2.6 : 2;
   level += Math.min(1.8, count(HARD, prompt) * 0.7) - Math.min(1.2, count(EASY, prompt) * 0.6) + Math.min(0.6, count(WIDE, prompt) * 0.3);
   level += Math.min(1, words / 180) + Math.min(0.8, repoTokens / 400_000);
   if (/\b(still|again|didn'?t work|not working|broken|same (bug|error|issue))\b/i.test(prompt)) level += 0.6;
-  const size = creating ? 3 + Math.min(2, words / 120) : 1 + Math.min(3, words / 60 + count(WIDE, prompt) * 0.5);
-  return { level: Math.max(1, Math.min(5, level)), size: Math.max(1, Math.min(5, size)) };
+  const parts = countParts(prompt, creating);
+  // Several separate features are more code than the same number of words about one.
+  const size = creating ? 3 + Math.min(2, words / 120 + (parts - 1) * 0.35) : 1 + Math.min(3.5, words / 60 + count(WIDE, prompt) * 0.5 + (parts - 1) * 0.6);
+  const s = { level: Math.max(1, Math.min(5, level)), size: Math.max(1, Math.min(5, size)) };
+  return { ...s, parts: s.size < 2.5 ? 1 : parts };
 }
 
+/** Pieces that look separable: list items, or features joined by commas and "and". */
+function countParts(prompt: string, creating: boolean) {
+  if (/\b(then|after that|once that|step by step|refactor|bug|race condition)\b/i.test(prompt)) return 1;
+  if (!creating && !/\b(add|build|create|make|implement|new|write)\b/i.test(prompt)) return 1;
+  const bullets = prompt.match(/^\s*(?:[-*•]|\d+[.)])\s+\S/gm)?.length ?? 0;
+  const features = prompt.split(/[,;:\n]|\.\s|\band\b|\bplus\b/i).filter((p) => p.trim().split(/\s+/).length >= 3).length;
+  return Math.max(1, Math.min(6, bullets >= 2 ? bullets : features >= 3 ? features : 1));
+}
+
+export interface Size {
+  level: number;
+  size: number;
+  /** Pieces that could be built at the same time. */
+  parts: number;
+}
+
+/* ---------- Auto: what does this request call for? ---------- */
+
+const STAKES = /\b(payments?|stripe|billing|checkout|auth(entication|orization)?|passwords?|security|encrypt\w*|migrat\w+|delete|production|data loss|medical|tax(es)?|legal)\b/i;
+/** Reads the priority from the request itself. Plain words from the person win over my guesses. */
+export function readPriority(prompt: string, mode: Mode, size: Size): { priority: Priority; why: string } {
+  if (/\b(cheap(ly|est)?|low(est)? cost|save money|budget)\b/i.test(prompt) && !/\b(app|track\w*|plan\w*|manage\w*)\b/i.test(prompt)) return { priority: "cheap", why: "you asked to keep the cost down" };
+  if (/\b(quick(ly)?|asap|fast as (you|possible)|right now|in a hurry|urgent)\b/i.test(prompt)) return { priority: "fast", why: "you sound in a hurry" };
+  if (/\b(best (possible|quality)|production[- ]ready|carefully|thorough(ly)?|perfect|polished|robust)\b/i.test(prompt)) return { priority: "quality", why: "you asked for extra care" };
+  if (mode !== "ask" && STAKES.test(prompt)) return { priority: "quality", why: "mistakes here would be costly" };
+  if (size.level < 1.75 && size.size < 2.5) return { priority: "fast", why: "it's a small request" };
+  if (mode === "ask") return { priority: size.level < 3 ? "fast" : "balanced", why: size.level < 3 ? "it's a question" : "it's a hard question" };
+  return { priority: "balanced", why: "nothing in it favours speed, cost or extra care" };
+}
+export const settle = (choice: Choice, prompt: string, mode: Mode, size: Size): { priority: Priority; why: string | null } =>
+  choice === "auto" ? readPriority(prompt, mode, size) : { priority: choice, why: null };
+
+const OUTPUT = [0, 800, 3000, 9000, 22_000, 45_000];
 export const toTask = (s: { level: number; size: number }, repoTokens: number): Task => ({
-  difficulty: difficultyOf(s.level),
-  output: [0, 800, 3000, 9000, 22_000, 45_000][Math.round(s.size)],
+  difficulty: difficultyOf(s.level) + stretch(OUTPUT[Math.round(s.size)]),
+  output: OUTPUT[Math.round(s.size)],
   context: Math.min(repoTokens, [0, 8000, 20_000, 45_000, 90_000, 150_000][Math.round(s.size)]),
 });
 
-const Sizing = z.object({ level: z.int().min(1).max(5), size: z.int().min(1).max(5) });
+const Sizing = z.object({ level: z.int().min(1).max(5), size: z.int().min(1).max(5), parts: z.int().min(1).max(6) });
 
 const SCALE = `level: how hard it is to get right the first time.
 1 = a wording, colour or config change. 2 = a small, well-understood feature or fix. 3 = several connected files, or a bug whose cause isn't given. 4 = tricky state, concurrency, auth, data migration or an unfamiliar algorithm. 5 = research-grade or a deep redesign.
-size: how much code will be written. 1 = under 50 lines. 2 = up to 200. 3 = up to 700. 4 = up to 2000. 5 = more.`;
+size: how much code will be written. 1 = under 50 lines. 2 = up to 200. 3 = up to 700. 4 = up to 2000. 5 = more.
+parts: how many pieces different engineers could build at the same time, each in its own files, once they agree on the interfaces. 1 when each step depends on the one before, when it all happens in one or two files, or when the cause of a bug isn't known yet.`;
 
 export async function sizeEdit(prompt: string, files: string[], repoTokens: number, providers: Provider[], signal?: AbortSignal) {
   // Sizing through the ChatGPT plan takes longer than it saves on an edit.
@@ -95,6 +132,7 @@ const Plan = z.object({
   brief: z.array(z.string()).describe("5 to 10 concrete requirements that fill in what the request leaves open, without adding features it doesn't imply"),
   level: z.int().min(1).max(5),
   size: z.int().min(1).max(5),
+  parts: z.int().min(1).max(6),
 });
 export type Plan = z.infer<typeof Plan>;
 
@@ -119,7 +157,7 @@ ${prompt}`,
   const name = words.slice(0, 3).map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(" ") || "New App";
   const s = sizeByRules(prompt, 0, true);
   return {
-    plan: { name, slug: slugify(name), description: prompt.split("\n")[0].slice(0, 160), backend: /\b(account|log ?in|sign ?(in|up)|user|save|database|share|friends?|team|sync|history|store|post)s?\b/i.test(prompt), access: "invite", secrets: [], brief: [], level: Math.round(s.level), size: Math.round(s.size) },
+    plan: { name, slug: slugify(name), description: prompt.split("\n")[0].slice(0, 160), backend: /\b(account|log ?in|sign ?(in|up)|user|save|database|share|friends?|team|sync|history|store|post)s?\b/i.test(prompt), access: "invite", secrets: [], brief: [], level: Math.round(s.level), size: Math.round(s.size), parts: s.parts },
     cost: 0,
   };
 }

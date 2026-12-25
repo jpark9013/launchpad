@@ -1,5 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { endpoints } from "../config.ts";
+import { settings } from "../db.ts";
+import { claudeProfile } from "../profile.ts";
 import { vault } from "../vault.ts";
 import { AgentError, MAX_TURNS, type Session, type SessionOptions } from "./index.ts";
 import { callTool, toolsFor } from "./tools.ts";
@@ -7,8 +9,13 @@ import { callTool, toolsFor } from "./tools.ts";
 type Beta = Anthropic.Beta.Messages.BetaMessageParam;
 
 export function claudeClient() {
+  if (settings.get<string>("claudeVia", "key") === "browser") {
+    const profile = claudeProfile();
+    if (!profile) throw new AgentError("Your Claude sign-in has ended. Sign in again in Settings.");
+    return new Anthropic({ profile, ...(endpoints.anthropic ? { baseURL: endpoints.anthropic } : {}), maxRetries: 4 });
+  }
   const apiKey = vault.get("provider", "Claude API key");
-  if (!apiKey) throw new AgentError("Add a Claude API key in Settings.");
+  if (!apiKey) throw new AgentError("Connect Claude in Settings.");
   return new Anthropic({ apiKey, authToken: null, baseURL: endpoints.anthropic ?? "https://api.anthropic.com", maxRetries: 4 });
 }
 
