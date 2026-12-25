@@ -16,7 +16,7 @@ export function launch() {
   let server: ChildProcess;
   let log = "";
   const app = {
-    parent, remotes, base, token: "",
+    parent, remotes, base, port: PORT, token: "",
     services: undefined as unknown as Awaited<ReturnType<typeof fakes>>,
     script: (() => ({ text: "Done." })) as Script,
     plan: {} as object,

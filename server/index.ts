@@ -17,10 +17,10 @@ import * as fly from "./deploy/fly.ts";
 import * as vercel from "./deploy/vercel.ts";
 import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, trackedAndNew } from "./git.ts";
 import { commands, dataOf, findFile, MAX_FILE, saveFile, saveView, sweepFiles } from "./files.ts";
-import { isAiKey, WHY } from "./guardrail.ts";
+import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
 import { MODELS } from "./models.ts";
 import { readPlan, setBudget, usage } from "./limits.ts";
-import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, recoverInterrupted, staff, start, stopAll, undo } from "./pipeline.ts";
+import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, isWeb, recoverInterrupted, staff, start, stopAll, undo } from "./pipeline.ts";
 import { isInside, newer, openEditor, openWith, pickFolder, real } from "./platform.ts";
 import { isEnv, prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
@@ -83,6 +83,12 @@ app.get("/api/state", (c) => {
   return c.json({ parent: parentDir().replace(homedir(), "~"), repos: repos.all().map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30) });
 });
 app.get("/api/connections", async (c) => c.json(await connections()));
+
+/** For the desktop app, when it finds a different version running. */
+app.post("/api/quit", (c) => {
+  setTimeout(() => leave(), 100);
+  return c.json({ ok: true });
+});
 
 /** Only the installed app has versions to compare; a source checkout updates with git. */
 let release: { version: string; url: string; at: number } | undefined;
@@ -257,7 +263,8 @@ app.post("/api/repos/:id/git-init", async (c) => {
 });
 app.get("/api/repos/:id/findings", async (c) => {
   const repo = theRepo(c.req.param("id"));
-  return c.json({ findings: isRepo(repo.path) ? scanFiles(repo.path, await trackedAndNew(repo.path)).filter((f) => !repo.acceptedFindings.includes(f.fingerprint)) : [] });
+  const files = isRepo(repo.path) ? await trackedAndNew(repo.path) : [];
+  return c.json({ checked: files.length, findings: scanFiles(repo.path, files).filter((f) => !repo.acceptedFindings.includes(f.fingerprint)), ai: ownerAi(repo.path, files, isWeb(repo)) });
 });
 app.post("/api/repos/:id/findings/accept", async (c) => {
   const repo = theRepo(c.req.param("id"));

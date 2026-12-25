@@ -1,5 +1,6 @@
 import { Code2, ExternalLink, FolderOpen, RefreshCw, Rocket } from "lucide-react";
 import { useEffect, useState } from "react";
+import type { AiUse } from "../server/guardrail.ts";
 import type { Finding } from "../server/scan.ts";
 import { ago, api, host, minutes, money, useAction, usePoll, type Connections, type LiveRepo, type Repo, type Run } from "./api.ts";
 import { go } from "./App.tsx";
@@ -129,28 +130,51 @@ function FlyControls({ repo }: { repo: LiveRepo }) {
   );
 }
 
+interface Safe { checked: number; findings: Finding[]; ai: AiUse[] }
+
+/** What Launchpad checks before anything goes online, and how this repo does right now. */
+function Safeguards({ repo, safe, accept }: { repo: LiveRepo; safe: Safe; accept: (fingerprint: string) => void }) {
+  if (!safe.checked) return null;
+  const { findings, ai } = safe;
+  const made = repo.template && repo.template !== "service";
+  return (
+    <Section title="Safeguards" note="Checked every time this goes online. Launchpad won't push or deploy while one of these fails.">
+      <ul className="divide-y divide-line rounded-lg border border-line bg-panel">
+        <li className="px-4 py-3">
+          <span className="flex items-center gap-2.5 font-medium"><Dot state={ai.length ? "bad" : "ok"} />{ai.length ? "Uses AI in a way that isn't allowed" : "Nothing here runs AI on your account"}</span>
+          <p className="ml-5 max-w-prose text-soft">{ai.length ? "Visitors have to sign in with their own AI account. Ask for that in the box above." : `If it offers AI, visitors sign in with their own account${made ? ", and the app can use that only to answer what they ask" : ""}.`}</p>
+          {ai.length > 0 && <ul className="mt-2 ml-5">{ai.slice(0, 10).map((u) => <li key={u.file + u.line + u.what}><span className="font-mono text-xs">{u.file}:{u.line}</span> <span className="text-soft">{u.what}</span></li>)}</ul>}
+        </li>
+        <li className="px-4 py-3">
+          <span className="flex items-center gap-2.5 font-medium"><Dot state={findings.length ? "bad" : "ok"} />{findings.length ? "Secrets in your files" : "No secrets in its files"}</span>
+          <p className="ml-5 max-w-prose text-soft">{findings.length ? "Take these out. If a key was ever committed, replace it with a new one too." : "No passwords or keys were found, including any that belong to your other repos."}</p>
+          {findings.length > 0 && (
+            <ul className="mt-2 ml-5 space-y-2">
+              {findings.slice(0, 30).map((f) => (
+                <li key={f.fingerprint + f.line} className="flex flex-wrap items-center gap-3">
+                  <span className="min-w-0 flex-1 basis-60">{f.what} <span className="block truncate font-mono text-xs text-soft">{f.file}{f.line ? `:${f.line}` : ""}</span></span>
+                  {f.kind === "pattern" && <button className="btn" onClick={() => accept(f.fingerprint)}>Not a secret</button>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </li>
+      </ul>
+    </Section>
+  );
+}
+
 function Deploy({ repo, again }: { repo: LiveRepo; again: () => Promise<void> }) {
   const { busy, error, act } = useAction();
   const a = repo.analysis;
   const list = repo.status?.deployments ?? [];
-  const [findings, setFindings] = useState<Finding[]>([]);
-  const loadFindings = () => api<{ findings: Finding[] }>("GET", `/api/repos/${repo.id}/findings`).then((f) => setFindings(f.findings), () => {});
-  useEffect(() => void loadFindings(), [repo.id]);
+  const [safe, setSafe] = useState<Safe | null>(null);
+  const check = () => api<Safe>("GET", `/api/repos/${repo.id}/findings`).then(setSafe, () => {});
+  useEffect(() => void check(), [repo.id]);
   return (
     <>
       {repo.liveUrl && <div className="mb-6"><Share repoId={repo.id} url={repo.liveUrl} /></div>}
-      {findings.length > 0 && (
-        <Section title="Secrets in your files" note="Launchpad won't push or deploy until these are gone. If a key was ever committed, replace it with a new one too.">
-          <ul className="divide-y divide-line rounded-lg border border-line bg-panel">
-            {findings.slice(0, 30).map((f) => (
-              <li key={f.fingerprint + f.line} className="flex flex-wrap items-center gap-3 px-4 py-2.5">
-                <span className="min-w-0 flex-1 basis-60"><span className="font-medium">{f.what}</span> <span className="block truncate font-mono text-xs text-soft">{f.file}{f.line ? `:${f.line}` : ""}</span></span>
-                {f.kind === "pattern" && <button className="btn" onClick={() => void act(async () => (await api("POST", `/api/repos/${repo.id}/findings/accept`, { fingerprint: f.fingerprint }), await loadFindings()))}>Not a secret</button>}
-              </li>
-            ))}
-          </ul>
-        </Section>
-      )}
+      {safe && <Safeguards repo={repo} safe={safe} accept={(f) => void act(async () => (await api("POST", `/api/repos/${repo.id}/findings/accept`, { fingerprint: f }), await check()))} />}
       <Section title={a ? `Where it should run: ${a.title}` : "Where it should run"}>
         {a ? (
           <>

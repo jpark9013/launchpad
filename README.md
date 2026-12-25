@@ -14,7 +14,7 @@ Download the file for your system from [Releases](https://github.com/jpark9013/l
 
 When a newer version exists, a link to it appears at the bottom left.
 
-Or run it from source on a Mac, with Node 24 or newer: `npm install`, then `npm start`. The app and the source version share the same data, and opening one while the other is running just shows the same Launchpad.
+Or run it from source on a Mac, with Node 24 or newer: `npm install`, then `npm start`. The app and the source version share the same data, so only one runs at a time. If a different version is already running when you open the app, it offers to close that one.
 
 ## Connect
 
@@ -29,6 +29,8 @@ In **Settings**. Each sign-in opens the service's own page in your browser; if t
 | Vercel | Going online | Sign in, or a token |
 | Neon | Apps with accounts or saved data | Sign in, or a key |
 | Fly.io | Programs that keep running, such as a bot or scraper | Sign in, or a token |
+
+**Appearance**, at the top of Settings, has light and dark themes, text size and the button color.
 
 ## What happens on "Build and launch"
 

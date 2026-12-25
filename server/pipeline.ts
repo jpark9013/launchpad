@@ -136,7 +136,7 @@ const PLAN: Record<Run["mode"], Stage[]> = {
 };
 
 /** A web app made here, whose AI all goes through lib/ai.ts. */
-const isWeb = (repo: Repo) => Boolean(repo.template && repo.template !== "service");
+export const isWeb = (repo: Repo) => Boolean(repo.template && repo.template !== "service");
 
 export function start(req: RunRequest): Run {
   const repo = req.repoId ? repos.get(req.repoId) : undefined;

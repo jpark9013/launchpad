@@ -66,6 +66,7 @@ export function App() {
         <div className="space-y-2 p-3 max-md:hidden">
           {about?.update && <a href={about.update.url} target="_blank" rel="noreferrer" className="link block px-1 text-center font-medium">Version {about.update.version} is ready to download</a>}
           <a href="#/import" className="btn w-full"><Plus className="size-4" /> Import a repo</a>
+          {about && <p className="text-center text-sm text-soft">Version {about.version}</p>}
         </div>
       </nav>
       <main className="min-w-0">
