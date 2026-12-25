@@ -1,0 +1,68 @@
+@import "tailwindcss";
+@import "@fontsource-variable/schibsted-grotesk";
+@import "@fontsource-variable/jetbrains-mono";
+
+:root {
+  --bg: #eff2f0;
+  --panel: #ffffff;
+  --sunk: #e6ebe8;
+  --ink: #17211d;
+  --soft: #55635d;
+  --line: #d3dbd7;
+  --go: #ffd21f;
+  --go-ink: #17211d;
+  --ok: #14744a;
+  --bad: #b3271e;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111513;
+    --panel: #1a201d;
+    --sunk: #0c0f0e;
+    --ink: #e9efec;
+    --soft: #9aaaa3;
+    --line: #2f3934;
+    --ok: #4fc48c;
+    --bad: #ff8a7e;
+    color-scheme: dark;
+  }
+}
+@theme inline {
+  --color-bg: var(--bg);
+  --color-panel: var(--panel);
+  --color-sunk: var(--sunk);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-go: var(--go);
+  --color-go-ink: var(--go-ink);
+  --color-ok: var(--ok);
+  --color-bad: var(--bad);
+  --font-sans: "Schibsted Grotesk Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+@layer base {
+  body { background: var(--bg); color: var(--ink); font-size: 15px; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  button:not(:disabled), select, summary { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  h1, h2, h3 { text-wrap: balance; }
+  li::marker { font-variant-numeric: normal; }
+}
+@layer components {
+  .btn { @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-line bg-panel px-3.5 font-medium whitespace-nowrap hover:border-soft disabled:opacity-50; }
+  .btn-go { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-go px-4 font-semibold whitespace-nowrap text-go-ink hover:brightness-95 disabled:opacity-50; }
+  .field { @apply min-h-10 w-full rounded-md border border-line bg-panel px-3 py-2 placeholder:text-soft; }
+  .link { @apply underline decoration-line decoration-2 underline-offset-4 hover:decoration-ink; }
+  .prose-run p, .prose-run ul, .prose-run ol, .prose-run pre { @apply my-2; }
+  .prose-run ul { @apply list-disc pl-5; }
+  .prose-run ol { @apply list-decimal pl-5; }
+  .prose-run code { @apply rounded bg-sunk px-1 font-mono text-[0.88em]; }
+  .prose-run pre { @apply overflow-x-auto rounded-md bg-sunk p-3; }
+  .prose-run pre code { @apply bg-transparent p-0; }
+  .prose-run h1, .prose-run h2, .prose-run h3 { @apply mt-4 mb-1 font-semibold; }
+  .prose-run a { @apply underline underline-offset-4; }
+}
+@keyframes pulse-go { 50% { opacity: 0.35; } }
+.pulsing { animation: pulse-go 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .pulsing { animation: none; } }

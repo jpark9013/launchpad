@@ -1,0 +1,26 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { Repo } from "../server/types.ts";
+
+export const tmp = () => realpathSync(mkdtempSync(path.join(tmpdir(), "launchpad-repo-")));
+export const put = (root: string, files: Record<string, string>) => {
+  for (const [f, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+    writeFileSync(path.join(root, f), text);
+  }
+};
+export const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd, encoding: "utf8" });
+export function gitRepo(files: Record<string, string>) {
+  const root = tmp();
+  sh(root, "init", "-q", "-b", "main");
+  put(root, files);
+  sh(root, "add", "-A");
+  sh(root, "commit", "-qm", "first");
+  return root;
+}
+export const repo = (p: string, over: Partial<Repo> = {}): Repo => ({
+  id: "r1", name: "r", path: p, origin: "imported", description: "", createdAt: 0, github: null, autoShip: false, template: null, access: null, vercelProjectId: null, neonProjectId: null,
+  liveUrl: null, checkCommand: null, neededSecrets: [], analysis: null, status: null, acceptedFindings: [], ...over,
+});

@@ -1,0 +1,77 @@
+import { Plus, Settings2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { usePoll, type Connections, type LiveRepo, type Run } from "./api.ts";
+import { Home } from "./Home.tsx";
+import { Import } from "./Import.tsx";
+import { RepoPage } from "./RepoPage.tsx";
+import { RunView } from "./RunView.tsx";
+import { SettingsPage } from "./Settings.tsx";
+import { Dot, repoState } from "./bits.tsx";
+
+export const go = (to: string) => (window.location.hash = to);
+
+export interface State {
+  parent: string;
+  repos: LiveRepo[];
+  runs: Run[];
+}
+
+export function App() {
+  const [route, setRoute] = useState(window.location.hash.slice(1) || "/");
+  useEffect(() => {
+    const f = () => (setRoute(window.location.hash.slice(1) || "/"), window.scrollTo(0, 0));
+    window.addEventListener("hashchange", f);
+    return () => window.removeEventListener("hashchange", f);
+  }, []);
+  const state = usePoll<State>("/api/state", 5000);
+  const links = usePoll<Connections>("/api/connections", 60_000);
+  const [, page, id] = route.split("/");
+
+  const reload = () => void state.reload();
+  if (!state.data || !links.data) {
+    return <p className="p-8 text-soft">{state.error || links.error || "Loading…"}</p>;
+  }
+  const s = state.data;
+  const c = links.data;
+
+  return (
+    <div className="min-h-dvh md:grid md:grid-cols-[15.5rem_1fr]">
+      <nav className="flex flex-col border-line max-md:border-b md:sticky md:top-0 md:h-dvh md:border-r" aria-label="Repos">
+        <div className="flex items-center gap-2.5 px-4 pt-4 pb-3">
+          <img src="/icon.svg" alt="" className="size-7" />
+          <a href="#/" className="text-lg font-semibold tracking-tight">Launchpad</a>
+          <a href="#/settings" className="ml-auto grid size-9 place-items-center rounded-md hover:bg-sunk" aria-label="Settings">
+            <Settings2 className="size-4.5" />
+          </a>
+        </div>
+        <ul className="min-h-0 flex-1 overflow-y-auto px-2 max-md:flex max-md:gap-1 max-md:pb-3">
+          {s.repos.map((r) => (
+            <li key={r.id} className="shrink-0">
+              <a href={`#/repo/${r.id}`} aria-current={page === "repo" && id === r.id ? "page" : undefined} className="flex min-h-9 items-center gap-2.5 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
+                <Dot state={repoState(r).tone} />
+                <span className="truncate">{r.name}</span>
+              </a>
+            </li>
+          ))}
+        </ul>
+        <div className="p-3 max-md:hidden">
+          <a href="#/import" className="btn w-full"><Plus className="size-4" /> Import a repo</a>
+        </div>
+      </nav>
+      <main className="min-w-0">
+        {state.error && <p role="alert" className="border-b border-line bg-panel px-6 py-2 text-bad">{state.error}</p>}
+        {page === "repo" ? (
+          <RepoPage key={id} id={id} connections={c} onChange={reload} />
+        ) : page === "run" ? (
+          <div className="mx-auto max-w-4xl p-5 md:p-8"><RunView key={id} id={id} repo={s.repos.find((r) => r.id === s.runs.find((x) => x.id === id)?.repoId)} onChange={reload} /></div>
+        ) : page === "settings" ? (
+          <SettingsPage connections={c} reload={() => void links.reload()} />
+        ) : page === "import" ? (
+          <Import parent={s.parent} onDone={reload} />
+        ) : (
+          <Home state={s} connections={c} onChange={reload} />
+        )}
+      </main>
+    </div>
+  );
+}

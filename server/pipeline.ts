@@ -1,0 +1,503 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { existsSync, statSync } from "node:fs";
+import path from "node:path";
+import { AgentError, openSession, type Session } from "./agent/index.ts";
+import { analyze } from "./analyze.ts";
+import { endpoints, PARENT_DIR } from "./config.ts";
+import { availableProviders } from "./connections.ts";
+import { events, repos, runs, settings } from "./db.ts";
+import { sleep } from "./deploy/http.ts";
+import { createDatabase } from "./deploy/neon.ts";
+import * as vercel from "./deploy/vercel.ts";
+import { changedSince, commitAll, createPrivateRemote, gh, git, githubAccount, initRepo, isRepo, push, remoteOf, restore, snapshot, trackedAndNew, assertNoLeaks } from "./git.ts";
+import { createPrompt, editPrompt, repairPrompt, systemFor, takeoverPrompt } from "./prompts.ts";
+import { choose, escalate, recordOutcome, type Task } from "./router.ts";
+import { runSandboxed } from "./sandbox.ts";
+import { installTemplate, restoreGate, writeTemplate } from "./scaffold.ts";
+import { redact } from "./scan.ts";
+import { refresh } from "./tracker.ts";
+import { planApp, sizeEdit, toTask } from "./triage.ts";
+import type { Access, Candidate, Effort, Priority, Provider, Repo, Run, RunEvent, Stage } from "./types.ts";
+import { vault } from "./vault.ts";
+
+export const bus = new EventEmitter().setMaxListeners(0);
+const active = new Map<string, { abort: AbortController; repoId: string | null }>();
+
+export interface RunRequest {
+  mode: Run["mode"];
+  repoId?: string;
+  prompt: string;
+  priority?: Priority;
+  cap?: number | null;
+  manual?: { model: string; provider: Provider; effort?: Effort };
+  access?: Access;
+}
+
+/** Anything left "running" belongs to a process that no longer exists. */
+export function recoverInterrupted() {
+  for (const r of runs.recent(500)) {
+    if (r.state === "running") runs.update(r.id, { state: "failed", finishedAt: Date.now(), error: "Launchpad was closed during this run. The files it had changed are still there." });
+  }
+}
+
+export const busy = (repoId: string) => [...active.values()].some((a) => a.repoId === repoId);
+
+export function cancel(runId: string) {
+  active.get(runId)?.abort.abort(new Error("Stopped."));
+}
+
+const PLAN: Record<Run["mode"], Stage[]> = {
+  create: ["plan", "scaffold", "build", "check", "commit", "hosting", "deploy", "live"],
+  edit: ["plan", "build", "check"],
+  ask: ["plan", "build"],
+  ship: ["commit", "hosting", "deploy", "live"],
+};
+
+export function start(req: RunRequest): Run {
+  const repo = req.repoId ? repos.get(req.repoId) : undefined;
+  if (req.mode !== "create") {
+    if (!repo) throw new Error("Pick a repo first.");
+    if (busy(repo.id)) throw new Error(`${repo.name} already has a run in progress. Wait for it, or stop it.`);
+    if (!existsSync(repo.path)) throw new Error("The folder has moved or been deleted.");
+    if (req.mode !== "ask" && !isRepo(repo.path)) throw new Error("This folder isn't a git repo yet. Set up git first, so changes can be undone.");
+  }
+  if (active.size >= 4) throw new Error("Four runs are already going. Wait for one to finish.");
+  const run = runs.insert({
+    id: randomUUID().slice(0, 12), repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim(), state: "running", stage: null,
+    stages: req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : PLAN[req.mode],
+    route: null, startedAt: Date.now(), finishedAt: null, cost: 0, tokensIn: 0, tokensOut: 0, summary: null, error: null,
+    snapshot: null, after: null, changed: [], undone: false, needs: [], feedback: null, url: null,
+  });
+  const abort = new AbortController();
+  active.set(run.id, { abort, repoId: run.repoId });
+  void new Job(run.id, req, abort.signal).execute();
+  return run;
+}
+
+class Job {
+  private id: string;
+  private req: RunRequest;
+  private signal: AbortSignal;
+  private text = "";
+  private timer: NodeJS.Timeout | undefined;
+
+  constructor(id: string, req: RunRequest, signal: AbortSignal) {
+    this.id = id;
+    this.req = req;
+    this.signal = signal;
+  }
+
+  private get run() {
+    return runs.get(this.id)!;
+  }
+  private emit<T extends RunEvent["type"]>(type: T, data: Extract<RunEvent, { type: T }>["data"]) {
+    if (type !== "text") this.flush();
+    bus.emit(this.id, events.add(this.id, type, data));
+  }
+  /** Tokens arrive one by one; store and send them a few times a second. */
+  private say = (t: string) => {
+    this.text += t;
+    this.timer ??= setTimeout(() => this.flush(), 200);
+  };
+  private flush() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    const text = this.text;
+    this.text = "";
+    if (text) bus.emit(this.id, events.add(this.id, "text", { text }));
+  }
+  private stage(stage: Stage, detail?: string) {
+    this.signal.throwIfAborted();
+    runs.update(this.id, { stage });
+    this.emit("stage", { stage, detail });
+  }
+  private notice(text: string, tone: "info" | "warn" | "error" = "info") {
+    this.emit("notice", { text: redact(text), tone });
+  }
+  private log = (text: string) => this.emit("log", { text: redact(text).slice(0, 8000) });
+  private need(what: string) {
+    runs.update(this.id, { needs: [...new Set([...this.run.needs, what])] });
+  }
+
+  async execute() {
+    let state: Run["state"] = "succeeded";
+    try {
+      if (this.req.mode === "create") await this.create();
+      else if (this.req.mode === "ship") await this.ship(this.run.repoId!);
+      else await this.edit();
+    } catch (e) {
+      state = this.signal.aborted ? "cancelled" : "failed";
+      const message = this.signal.aborted ? "Stopped. The files changed so far are still there." : redact((e as Error).message || String(e));
+      runs.update(this.id, { error: message });
+      if (!this.signal.aborted) console.error(`Run ${this.id} failed:`, redact(String((e as Error).stack ?? e)));
+      this.notice(message, this.signal.aborted ? "warn" : "error");
+    } finally {
+      const { repoId, snapshot: before } = this.run;
+      const repo = repoId ? repos.get(repoId) : undefined;
+      if (repo && before && !this.run.after) {
+        await changedSince(repo.path, before, `${this.id}-after`).then((c) => runs.update(this.id, { after: c.now, changed: c.files }), () => {});
+      }
+      runs.update(this.id, { state, finishedAt: Date.now() });
+      active.delete(this.id);
+      this.emit("done", { state });
+      if (repo) refresh(repo.id).catch(() => {});
+    }
+  }
+
+  /* ---------- Stages ---------- */
+
+  private async create() {
+    const providers = await this.providers();
+    this.stage("plan", "Working out what to build");
+    const { plan, cost } = await planApp(this.req.prompt, providers, this.signal);
+    this.spend({ cost, input: 0, output: 0 });
+    const owner = await githubAccount();
+    let slug = plan.slug;
+    for (let i = 2; existsSync(path.join(PARENT_DIR, slug)) || (owner && (await gh(["api", `repos/${owner}/${slug}`]).then(() => true, () => false))); i++) slug = `${plan.slug}-${i}`;
+    plan.slug = slug;
+    const access = plan.backend ? (this.req.access ?? plan.access) : null;
+
+    this.stage("scaffold", `${plan.name}, ${plan.backend ? "with accounts and a database" : "front end only"}`);
+    const dir = path.join(PARENT_DIR, slug);
+    writeTemplate(dir, plan);
+    const repo = repos.insert({
+      id: randomUUID().slice(0, 8), name: plan.name, path: dir, origin: "created", description: plan.description, createdAt: Date.now(), github: null, autoShip: true,
+      template: plan.backend ? "fullstack" : "base", access, vercelProjectId: null, neonProjectId: null, liveUrl: null, checkCommand: "npm run check",
+      neededSecrets: plan.secrets, analysis: null, status: null, acceptedFindings: [],
+    });
+    active.get(this.id)!.repoId = repo.id;
+    runs.update(this.id, { repoId: repo.id });
+    await initRepo(dir);
+    await installTemplate(repo.id, dir, this.signal, this.log);
+    await commitAll(repo, "Start from the Launchpad template");
+
+    const task = toTask(plan, 6000);
+    await this.build(repo, task, providers, createPrompt(this.req.prompt, plan));
+    repos.update(repo.id, { analysis: await analyze(dir) });
+    await this.ship(repo.id, `Build ${plan.name}`);
+  }
+
+  private async edit() {
+    const repo = repos.get(this.run.repoId!)!;
+    const providers = await this.providers();
+    this.stage("plan", "Sizing the request");
+    const history = runs.forRepo(repo.id, 8).filter((r) => r.id !== this.id);
+    this.learnFromComplaint(history[0]);
+    const files = isRepo(repo.path) ? await trackedAndNew(repo.path) : [];
+    const repoTokens = await estimateTokens(repo.path, files);
+    const { size, cost } = await sizeEdit(this.req.prompt, files, repoTokens, providers, this.signal);
+    this.spend({ cost, input: 0, output: 0 });
+    const task = toTask(this.req.mode === "ask" ? { level: Math.max(1, size.level - 0.5), size: 1 } : size, repoTokens);
+    const prompt = editPrompt(this.req.prompt, history);
+
+    if (this.req.mode === "ask") {
+      const route = this.route(task, providers);
+      this.stage("build", route.label);
+      runs.update(this.id, { summary: await this.session(repo, route).send(prompt) });
+      return;
+    }
+    const wasDirty = (await git(repo.path, ["status", "--porcelain"])).trim() !== "";
+    const passed = await this.build(repo, task, providers, prompt);
+    if (!this.run.changed.length) return this.notice("No files changed.");
+    if (!repo.autoShip) return;
+    if (!passed) return this.notice("The check is failing, so nothing was committed or shipped.", "warn");
+    if (wasDirty && repo.origin === "imported") return this.notice("This repo had uncommitted changes before the run, so I didn't commit. Review the changes, then press Ship.", "warn");
+    await this.ship(repo.id, subject(this.req.prompt));
+  }
+
+  /** Model works, gate runs, failures go back; stubborn ones move to a stronger model. */
+  private async build(repo: Repo, task: Task, providers: Provider[], prompt: string): Promise<boolean> {
+    const before = await snapshot(repo.path, this.id);
+    runs.update(this.id, { snapshot: before });
+    let candidate = this.route(task, providers);
+    let session = this.session(repo, candidate);
+    let message = prompt;
+    let repairs = 0;
+    let handovers = 0;
+    const tried = new Set<string>();
+    for (;;) {
+      this.stage("build", candidate.label);
+      let reply: string;
+      try {
+        reply = await session.send(message);
+      } catch (e) {
+        this.signal.throwIfAborted();
+        // Out of quota, overloaded or declined: hand over to another provider if there is one.
+        const others = providers.filter((p) => p !== candidate.provider);
+        if (this.overCap() || this.req.manual || !others.length || handovers++ >= 2) throw e;
+        this.notice(`${candidate.label} couldn't continue: ${(e as Error).message.slice(0, 300)}`, "warn");
+        providers = others;
+        candidate = this.route(task, providers);
+        session = this.session(repo, candidate);
+        message = `${prompt}\n\nAnother model may have started on this. Look at what's already in the files before you begin.`;
+        continue;
+      }
+      runs.update(this.id, { summary: redact(reply) });
+      const change = await changedSince(repo.path, before, `${this.id}-after`);
+      runs.update(this.id, { after: change.now, changed: change.files });
+
+      this.stage("check");
+      const check = await this.check(repo);
+      if (check.ok) {
+        if (!check.skipped && change.files.length) recordOutcome(candidate.model, candidate.effort, task.difficulty, repairs === 0, repairs === 0 ? 1 : 0.5);
+        return true;
+      }
+      if (repairs++ < 2) {
+        this.notice("The check failed. Sending the output back to be fixed.", "warn");
+        message = repairPrompt("The check", check.output);
+        continue;
+      }
+      recordOutcome(candidate.model, candidate.effort, task.difficulty, false);
+      tried.add(`${candidate.model}:${candidate.effort}`);
+      const up = this.req.manual || repo.origin === "imported" || handovers++ >= 2 ? null : escalate(task, candidate, tried, providers, this.priority(), this.cap() ?? undefined);
+      if (!up) {
+        if (repo.origin === "imported") {
+          this.notice("The repo's own check still fails. It may have been failing before this change.", "warn");
+          return false;
+        }
+        throw new Error("The app still doesn't pass its check, so I didn't publish it. Send a follow-up prompt to keep going, or pick a stronger model.");
+      }
+      ({ task } = up);
+      candidate = up.route.chosen;
+      runs.update(this.id, { route: up.route });
+      this.emit("route", up.route);
+      this.notice(`Moving to ${candidate.label}, a stronger model.`);
+      session = this.session(repo, candidate);
+      message = takeoverPrompt(prompt, check.output);
+      repairs = 0;
+    }
+  }
+
+  private async check(repo: Repo): Promise<{ ok: boolean; skipped?: boolean; output: string }> {
+    if (repo.template) {
+      restoreGate(repo.path);
+      const install = await runSandboxed({ repoId: repo.id, repoPath: repo.path, command: "npm install --prefer-offline", signal: this.signal, timeoutMs: 300_000 });
+      if (install.code !== 0) return { ok: false, output: install.output };
+    }
+    const command = repo.checkCommand;
+    if (!command) return { ok: true, skipped: true, output: "" };
+    if (!repo.template && /\bnpm run\b/.test(command) && !existsSync(path.join(repo.path, "node_modules")) && !existsSync(path.join(repo.path, repo.analysis?.rootDirectory ?? ".", "node_modules"))) {
+      this.notice(`Skipped \`${command}\` because the repo's packages aren't installed.`, "warn");
+      return { ok: true, skipped: true, output: "" };
+    }
+    const r = await runSandboxed({ repoId: repo.id, repoPath: repo.path, command, signal: this.signal, readEnv: true, timeoutMs: 480_000 });
+    this.signal.throwIfAborted();
+    const output = redact(r.output);
+    this.emit("tool", { name: "check", detail: command, ok: r.code === 0, output: output.slice(-4000) });
+    return { ok: r.code === 0, output: r.timedOut ? `${output}\nTimed out after 8 minutes.` : output };
+  }
+
+  private async ship(repoId: string, message = subject(this.req.prompt) || "Update") {
+    let repo = repos.get(repoId)!;
+    this.stage("commit");
+    if (await commitAll(repo, message)) this.log(`Committed: ${message}`);
+    let github = await remoteOf(repo.path);
+    const foreignRemote = !github && (await git(repo.path, ["remote"])).trim() !== "";
+    if (!github && !foreignRemote) {
+      if (await githubAccount()) {
+        assertNoLeaks(repo, await trackedAndNew(repo.path));
+        github = await createPrivateRemote(repo);
+        this.notice(`Created the private repo ${github}.`);
+      } else {
+        this.need("github");
+        this.notice("GitHub isn't connected, so the code is only on this Mac.", "warn");
+      }
+    }
+    if (github || foreignRemote) await push(repo);
+    repo = repos.update(repo.id, { github });
+
+    const plan = repo.analysis ?? (await analyze(repo.path));
+    if (!repo.template && !plan.automatic) {
+      this.need("manual-host");
+      if (github) this.notice(plan.target === "none" ? "Pushed to GitHub. There's nothing in this repo to put online." : `Pushed to GitHub. ${plan.title} is the right host for this one, and that part is by hand: see the Deploy tab.`);
+      return;
+    }
+    if (!vault.has("provider", "Vercel token")) {
+      this.need("vercel");
+      return this.notice("The code is ready. Connect Vercel in Settings, then press Ship to put it online.", "warn");
+    }
+    if (repo.template === "fullstack" && !vault.has(`repo:${repo.id}`, "DATABASE_URL") && !vault.has("provider", "Neon API key")) {
+      this.need("neon");
+      return this.notice("This app needs a database. Connect Neon in Settings, then press Ship to put it online.", "warn");
+    }
+    await this.deploy(repo, plan.framework ?? (repo.template ? "nextjs" : null), plan.rootDirectory, github);
+  }
+
+  private async deploy(repo: Repo, framework: string | null, rootDirectory: string | null, github: string | null) {
+    const scope = `repo:${repo.id}` as const;
+    this.stage("hosting");
+    let project: vercel.Project;
+    if (repo.vercelProjectId) project = await vercel.getProject(repo.vercelProjectId);
+    else {
+      project = (repo.origin === "imported" && github && (await vercel.findProjectFor(github))) || (await vercel.createProject(slugOf(repo), { framework, rootDirectory }));
+      repo = repos.update(repo.id, { vercelProjectId: project.id });
+    }
+
+    if (repo.template === "fullstack") {
+      if (!vault.has(scope, "DATABASE_URL")) {
+        this.log("Creating a Postgres database just for this app…");
+        const d = await createDatabase(slugOf(repo), this.signal);
+        vault.set(scope, "DATABASE_URL", d.pooled);
+        vault.set(scope, "DATABASE_URL_UNPOOLED", d.direct);
+        repo = repos.update(repo.id, { neonProjectId: d.projectId });
+      }
+      if (!vault.has(scope, "BETTER_AUTH_SECRET")) vault.set(scope, "BETTER_AUTH_SECRET", randomBytes(32).toString("hex"));
+      if (!vault.has(scope, "INVITE_CODE")) vault.set(scope, "INVITE_CODE", randomBytes(9).toString("base64url"));
+      vault.set(scope, "ACCESS_MODE", repo.access ?? "invite");
+      const domain = await vercel.productionDomain(project.id);
+      if (domain) vault.set(scope, "BETTER_AUTH_URL", `${endpoints.liveScheme}://${domain}`);
+    }
+    // Only this repo's scope is read here; provider keys and other repos' secrets have no path to Vercel.
+    const names = vault.names(scope);
+    await vercel.setEnv(project.id, Object.fromEntries(names.map((n) => [n, vault.get(scope, n)!])));
+    const missing = repo.neededSecrets.filter((s) => !names.includes(s.name));
+    if (missing.length) {
+      this.need("secrets");
+      this.notice(`The app is missing ${missing.map((s) => s.name).join(", ")}. Add ${missing.length > 1 ? "them" : "it"} under Secrets, then press Ship.`, "warn");
+    }
+
+    for (let attempt = 1; ; attempt++) {
+      this.stage("deploy");
+      const files = (await git(repo.path, ["ls-files", "-z"])).split("\0").filter(Boolean);
+      assertNoLeaks(repo, files);
+      const commit = (await git(repo.path, ["rev-parse", "HEAD"])).trim();
+      const d = await vercel.upload(project.id, project.name, repo.path, files, framework, commit, this.signal);
+      const result = await vercel.waitUntilLive((d.id ?? d.uid)!, this.log, this.signal);
+      if (result.ok) {
+        const domain = (await vercel.productionDomain(project.id)) ?? result.aliases.sort((a, b) => a.length - b.length)[0] ?? d.url;
+        return this.confirmLive(repo, `${endpoints.liveScheme}://${domain}`, github);
+      }
+      if (attempt >= 3 || !repo.template) throw new Error(`Vercel couldn't build it:\n${redact(result.log).slice(-1500)}`);
+      this.notice("Vercel's build failed. Sending its log back to be fixed.", "warn");
+      const providers = await this.providers();
+      const task = toTask({ level: 3, size: 1 }, 20_000);
+      const route = this.route(task, providers);
+      this.stage("build", route.label);
+      await this.session(repo, route).send(`This app passes its local check, but the build on Vercel fails.\n\n${repairPrompt("The Vercel build", redact(result.log))}`);
+      this.stage("check");
+      const check = await this.check(repo);
+      if (!check.ok) throw new Error("The fix for the Vercel build broke the local check. Send a follow-up prompt to keep going.");
+      this.stage("commit");
+      if (!(await commitAll(repo, "Fix the Vercel build"))) throw new Error(`Vercel couldn't build it:\n${redact(result.log).slice(-1500)}`);
+      if (github) await push(repo);
+    }
+  }
+
+  /** "Deployed" means a stranger's phone can open it, so test exactly that. */
+  private async confirmLive(repo: Repo, url: string, github: string | null) {
+    this.stage("live", url);
+    let last = "";
+    for (let i = 0; i < 20; i++) {
+      this.signal.throwIfAborted();
+      try {
+        const get = (p: string, init?: RequestInit) => fetch(url + p, { redirect: "manual", signal: AbortSignal.timeout(20_000), ...init });
+        const home = await get("/");
+        if (home.status >= 400) throw new Error(`the home page returned ${home.status}`);
+        if (/vercel\.com\/(sso|login)/.test(home.headers.get("location") ?? "")) throw new Error("Vercel is asking visitors to log in");
+        if (repo.template === "fullstack") {
+          const r = await get("/api/auth/sign-in/email", { method: "POST", headers: { "content-type": "application/json", origin: url }, body: JSON.stringify({ email: "nobody@example.com", password: randomBytes(8).toString("hex") }) });
+          if (r.status !== 401) throw new Error(`the sign-in service returned ${r.status} (expected 401 for a wrong password)`);
+        }
+        repos.update(repo.id, { liveUrl: url });
+        runs.update(this.id, { url });
+        if (github && repo.origin === "created") await gh(["repo", "edit", github, "--homepage", url]).catch(() => {});
+        this.notice(`Live at ${url}`);
+        return;
+      } catch (e) {
+        last = (e as Error).message;
+        await sleep(3000, this.signal);
+      }
+    }
+    repos.update(repo.id, { liveUrl: url });
+    throw new Error(`It deployed to ${url}, but ${last}.`);
+  }
+
+  /* ---------- Models ---------- */
+
+  private priority = (): Priority => this.req.priority ?? settings.get<Priority>("priority", "balanced");
+  private cap = (): number | null => (this.req.cap !== undefined ? this.req.cap : settings.get<number | null>("cap", 5));
+  private overCap = () => Boolean(this.cap() && this.run.cost >= this.cap()!);
+
+  private async providers() {
+    const p = await availableProviders();
+    if (!p.length) throw new Error("No AI provider is connected. Add a key or sign in with ChatGPT in Settings.");
+    return p;
+  }
+
+  private route(task: Task, providers: Provider[]): Candidate {
+    const manual = this.req.manual && providers.includes(this.req.manual.provider) ? this.req.manual : undefined;
+    const route = choose(task, providers, this.priority(), { cap: this.cap() ?? undefined, manual });
+    runs.update(this.id, { route });
+    this.emit("route", route);
+    return route.chosen;
+  }
+
+  private spend = (s: { cost: number; input: number; output: number }) => {
+    const r = this.run;
+    runs.update(this.id, { cost: r.cost + s.cost, tokensIn: r.tokensIn + s.input, tokensOut: r.tokensOut + s.output });
+  };
+
+  private session(repo: Repo, c: Candidate): Session {
+    const cap = this.cap();
+    const left = cap === null ? null : cap - this.run.cost;
+    if (left !== null && left <= 0) throw new AgentError(`This run reached your $${cap!.toFixed(2)} spending limit. The work so far is kept.`);
+    return openSession(c, {
+      repo,
+      system: systemFor(repo, this.req.mode),
+      readOnly: this.req.mode === "ask",
+      signal: this.signal,
+      cap: left,
+      onSpend: this.spend,
+      onText: this.say,
+      onThinking: (text) => this.emit("thinking", { text }),
+      onTool: (e) => this.emit("tool", e),
+    });
+  }
+
+  /** "It's still broken" right after a run is a verdict on that run's model. */
+  private learnFromComplaint(last?: Run) {
+    if (!last?.route || last.mode === "ask" || last.state !== "succeeded" || last.feedback || Date.now() - last.startedAt > 3 * 3600_000) return;
+    if (/\b(still|again|didn'?t|doesn'?t|not) (work|fix|broken|there|show|right)|\bbroken\b|\bsame (bug|error|issue|problem)\b/i.test(this.req.prompt)) {
+      recordOutcome(last.route.chosen.model, last.route.chosen.effort, last.route.difficulty, false, 0.5);
+    }
+  }
+}
+
+const subject = (prompt: string) => {
+  const line = prompt.trim().split("\n")[0].replace(/\s+/g, " ");
+  return line.length > 72 ? `${line.slice(0, 69).replace(/\s\S*$/, "")}…` : line;
+};
+const slugOf = (repo: Repo) => path.basename(repo.path).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-{2,}/g, "-").replace(/^-|-$/g, "") || "app";
+
+export async function estimateTokens(root: string, files: string[]) {
+  let bytes = 0;
+  for (const f of files) {
+    if (!/\.(tsx?|jsx?|mjs|cjs|py|css|html|md|json|sql|go|rs|java|cpp|cc|c|h|hpp|swift|rb|vue|svelte)$/.test(f) || /lock\.json$/.test(f)) continue;
+    const s = statSync(path.join(root, f), { throwIfNoEntry: false });
+    if (s && s.size < 400_000) bytes += s.size;
+  }
+  return Math.round(bytes / 3.6);
+}
+
+export async function undo(runId: string) {
+  const run = runs.get(runId);
+  if (!run?.repoId || !run.snapshot || !run.after || run.mode !== "edit") throw new Error("That run can't be undone.");
+  if (run.undone) throw new Error("That run is already undone.");
+  if (busy(run.repoId)) throw new Error("Wait for the current run to finish first.");
+  const repo = repos.get(run.repoId)!;
+  const files = await restore(repo.path, run.snapshot, run.after, `${runId}-undo`);
+  runs.update(runId, { undone: true });
+  if (run.route) recordOutcome(run.route.chosen.model, run.route.chosen.effort, run.route.difficulty, false);
+  // If the change was already shipped, ship its reversal too.
+  const shipped = repo.autoShip && run.state === "succeeded" && files.length > 0;
+  return { files, run: shipped ? start({ mode: "ship", repoId: repo.id, prompt: `Undo: ${subject(run.prompt)}` }) : null };
+}
+
+export function rate(runId: string, feedback: "good" | "bad") {
+  const run = runs.get(runId);
+  if (!run?.route || run.feedback) return;
+  recordOutcome(run.route.chosen.model, run.route.chosen.effort, run.route.difficulty, feedback === "good");
+  runs.update(runId, { feedback });
+}
+

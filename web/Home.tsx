@@ -1,0 +1,68 @@
+import { ExternalLink } from "lucide-react";
+import { ago, host, type Connections } from "./api.ts";
+import { go, type State } from "./App.tsx";
+import { Dot, gitLine, repoState } from "./bits.tsx";
+import { Composer } from "./Composer.tsx";
+
+export const hasModel = (c: Connections) => c.claude || c.openai || c.gemini || (c.chatgpt.enabled && c.chatgpt.signedIn);
+
+export function Home({ state, connections: c, onChange }: { state: State; connections: Connections; onChange: () => void }) {
+  const missing = [
+    !hasModel(c) && "an AI model",
+    !c.github.ok && "GitHub",
+    !c.vercel.ok && "Vercel (hosting)",
+    !c.neon.ok && "Neon (databases)",
+  ].filter(Boolean) as string[];
+  return (
+    <div className="mx-auto max-w-5xl space-y-10 p-5 md:p-8">
+      <section>
+        <h1 className="mb-4 text-3xl font-semibold tracking-tight">What should we launch?</h1>
+        <Composer mode="create" disabled={hasModel(c) ? undefined : "Connect an AI model in Settings to start building."} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
+        {missing.length > 0 && (
+          <p className="mt-3 rounded-md border border-line bg-panel px-4 py-3">
+            Not connected yet: {missing.join(", ")}.{" "}
+            {hasModel(c) && "You can build now; going online waits until these are connected. "}
+            <a href="#/settings" className="link font-medium">Open Settings</a>
+          </p>
+        )}
+      </section>
+
+      <section>
+        <div className="mb-3 flex items-baseline justify-between gap-4">
+          <h2 className="text-lg font-semibold">Repos</h2>
+          <a href="#/import" className="link">Import a repo</a>
+        </div>
+        {state.repos.length === 0 ? (
+          <p className="max-w-prose text-soft">Nothing tracked yet. Describe an app above, or import a folder you already have. New apps are created in {state.parent}.</p>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border border-line bg-panel">
+            <table className="w-full min-w-[46rem] text-left">
+              <thead className="text-sm text-soft">
+                <tr className="[&>th]:px-4 [&>th]:py-2 [&>th]:font-normal"><th>Name</th><th>Status</th><th>Address</th><th>Last deploy</th><th>Git</th><th>GitHub</th></tr>
+              </thead>
+              <tbody>
+                {state.repos.map((r) => {
+                  const s = repoState(r);
+                  const d = r.status?.deployments[0];
+                  return (
+                    <tr key={r.id} className="border-t border-line align-top [&>td]:px-4 [&>td]:py-3">
+                      <td>
+                        <a href={`#/repo/${r.id}`} className="font-semibold hover:underline">{r.name}</a>
+                        <div className="text-sm text-soft">{r.analysis?.stack.slice(0, 3).join(", ")}</div>
+                      </td>
+                      <td><span className="flex items-center gap-2 whitespace-nowrap"><Dot state={s.tone} />{s.label}</span></td>
+                      <td>{r.liveUrl ? <a href={r.liveUrl} target="_blank" rel="noreferrer" className="link inline-block max-w-52 truncate align-bottom">{host(r.liveUrl)}</a> : <span className="text-soft">None</span>}</td>
+                      <td className="whitespace-nowrap">{d ? ago(d.createdAt) : <span className="text-soft">Never</span>}</td>
+                      <td>{gitLine(r)}</td>
+                      <td>{r.github ? <a href={`https://github.com/${r.github}`} target="_blank" rel="noreferrer" className="link inline-flex items-center gap-1 whitespace-nowrap">{r.github.split("/")[1]} <ExternalLink className="size-3.5" /></a> : <span className="text-soft">None</span>}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

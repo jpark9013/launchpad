@@ -1,0 +1,127 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
+import { z } from "zod";
+import { claudeClient } from "./agent/claude.ts";
+import { codexJson } from "./agent/codex.ts";
+import { geminiClient } from "./agent/gemini.ts";
+import { openaiClient } from "./agent/openai.ts";
+import { findModel, priceOf, TRIAGE } from "./models.ts";
+import { difficultyOf, type Task } from "./router.ts";
+import type { Provider } from "./types.ts";
+
+export async function askJson<T>(schema: z.ZodType<T>, prompt: string, providers: Provider[], signal?: AbortSignal): Promise<{ value: T; cost: number } | null> {
+  const { $schema: _, ...json } = z.toJSONSchema(schema) as Record<string, unknown>;
+  for (const { provider, id } of TRIAGE) {
+    if (!providers.includes(provider)) continue;
+    const limit = AbortSignal.any([AbortSignal.timeout(provider === "chatgpt" ? 120_000 : 60_000), ...(signal ? [signal] : [])]);
+    const model = findModel(provider, id);
+    try {
+      let text = "";
+      let cost = 0;
+      if (provider === "claude") {
+        const r = await claudeClient().messages.create(
+          { model: id, max_tokens: 16_000, messages: [{ role: "user", content: prompt }], output_config: { effort: "medium", format: jsonSchemaOutputFormat(json as never) } },
+          { signal: limit },
+        );
+        if (r.stop_reason !== "end_turn") throw new Error(`stopped: ${r.stop_reason}`);
+        text = r.content.filter((b): b is Anthropic.TextBlock => b.type === "text").map((b) => b.text).join("");
+        cost = priceOf(model, { input: r.usage.input_tokens, cached: 0, output: r.usage.output_tokens });
+      } else if (provider === "openai") {
+        const r = await openaiClient().responses.create({ model: id, input: prompt, store: false, text: { format: { type: "json_schema", name: "answer", schema: json, strict: true } } }, { signal: limit });
+        text = r.output_text;
+        cost = priceOf(model, { input: r.usage?.input_tokens ?? 0, cached: 0, output: r.usage?.output_tokens ?? 0 });
+      } else if (provider === "gemini") {
+        const r = await geminiClient().models.generateContent({ model: id, contents: prompt, config: { responseMimeType: "application/json", responseJsonSchema: json, abortSignal: limit } });
+        text = r.text ?? "";
+        cost = priceOf(model, { input: r.usageMetadata?.promptTokenCount ?? 0, cached: 0, output: (r.usageMetadata?.candidatesTokenCount ?? 0) + (r.usageMetadata?.thoughtsTokenCount ?? 0) });
+      } else {
+        text = await codexJson(id, prompt, json, limit);
+      }
+      return { value: schema.parse(JSON.parse(text)), cost };
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      console.warn(`Planning with ${id} failed, trying the next option: ${(e as Error).message.slice(0, 200)}`);
+    }
+  }
+  return null;
+}
+
+/* ---------- Sizing an edit ---------- */
+
+const HARD = /\b(refactor|migrat|rewrite|architect|concurren|race condition|deadlock|real-?time|websocket|payment|stripe|oauth|encrypt|multiplayer|algorithm|optimi[sz]e|performance|memory leak|intermittent|flaky|sync|offline)/gi;
+const EASY = /\b(typo|rename|colou?r|copy|text|wording|label|title|padding|margin|spacing|font|icon|comment|readme|bump)\b/gi;
+const WIDE = /\b(all|every|entire|whole|across|throughout|everywhere)\b/gi;
+const count = (re: RegExp, s: string) => s.match(re)?.length ?? 0;
+
+/** Instant estimate, used while you type and whenever no small model is available. */
+export function sizeByRules(prompt: string, repoTokens: number, creating = false): { level: number; size: number } {
+  const words = prompt.trim().split(/\s+/).length;
+  let level = creating ? 2.6 : 2;
+  level += Math.min(1.8, count(HARD, prompt) * 0.7) - Math.min(1.2, count(EASY, prompt) * 0.6) + Math.min(0.6, count(WIDE, prompt) * 0.3);
+  level += Math.min(1, words / 180) + Math.min(0.8, repoTokens / 400_000);
+  if (/\b(still|again|didn'?t work|not working|broken|same (bug|error|issue))\b/i.test(prompt)) level += 0.6;
+  const size = creating ? 3 + Math.min(2, words / 120) : 1 + Math.min(3, words / 60 + count(WIDE, prompt) * 0.5);
+  return { level: Math.max(1, Math.min(5, level)), size: Math.max(1, Math.min(5, size)) };
+}
+
+export const toTask = (s: { level: number; size: number }, repoTokens: number): Task => ({
+  difficulty: difficultyOf(s.level),
+  output: [0, 800, 3000, 9000, 22_000, 45_000][Math.round(s.size)],
+  context: Math.min(repoTokens, [0, 8000, 20_000, 45_000, 90_000, 150_000][Math.round(s.size)]),
+});
+
+const Sizing = z.object({ level: z.int().min(1).max(5), size: z.int().min(1).max(5) });
+
+const SCALE = `level: how hard it is to get right the first time.
+1 = a wording, colour or config change. 2 = a small, well-understood feature or fix. 3 = several connected files, or a bug whose cause isn't given. 4 = tricky state, concurrency, auth, data migration or an unfamiliar algorithm. 5 = research-grade or a deep redesign.
+size: how much code will be written. 1 = under 50 lines. 2 = up to 200. 3 = up to 700. 4 = up to 2000. 5 = more.`;
+
+export async function sizeEdit(prompt: string, files: string[], repoTokens: number, providers: Provider[], signal?: AbortSignal) {
+  // Sizing through the ChatGPT plan takes longer than it saves on an edit.
+  const quick = providers.filter((p) => p !== "chatgpt");
+  const r = await askJson(Sizing, `Rate this change request to a codebase.\n${SCALE}\n\nFiles:\n${files.slice(0, 200).join("\n")}\n\nRequest:\n${prompt}`, quick, signal);
+  return { size: r?.value ?? sizeByRules(prompt, repoTokens), cost: r?.cost ?? 0 };
+}
+
+/* ---------- Planning a new app ---------- */
+
+const Plan = z.object({
+  name: z.string().describe("Short product name, 1 to 3 words"),
+  slug: z.string().describe("Lowercase words joined by hyphens, for the repo and URL"),
+  description: z.string().describe("One plain sentence"),
+  backend: z.boolean().describe("True when data must be saved on a server, shared between devices or people, or tied to an account"),
+  access: z.enum(["open", "invite"]).describe("open only when the request clearly wants anyone to be able to sign up; otherwise invite"),
+  secrets: z.array(z.object({ name: z.string().describe("ENV_VAR_NAME"), why: z.string() })).describe("Third-party keys the request truly cannot work without. Usually empty. Never list the database or sign-in secrets."),
+  brief: z.array(z.string()).describe("5 to 10 concrete requirements that fill in what the request leaves open, without adding features it doesn't imply"),
+  level: z.int().min(1).max(5),
+  size: z.int().min(1).max(5),
+});
+export type Plan = z.infer<typeof Plan>;
+
+export async function planApp(prompt: string, providers: Provider[], signal?: AbortSignal): Promise<{ plan: Plan; cost: number }> {
+  const r = await askJson(
+    Plan,
+    `Plan a web app from this request. It will be a Next.js app on Vercel, used mostly from a phone. If backend is true it gets Postgres plus ready-made email and password accounts.
+Prefer no backend when the app works from public data or can keep its state in the browser on one device. "View it from my phone" alone does not need a backend.
+Prefer free data sources that need no key.
+${SCALE}
+
+Request:
+${prompt}`,
+    providers,
+    signal,
+  );
+  if (r) {
+    const secrets = r.value.secrets.filter((s) => /^[A-Z][A-Z0-9_]{2,60}$/.test(s.name));
+    return { plan: { ...r.value, slug: slugify(r.value.slug || r.value.name), secrets }, cost: r.cost };
+  }
+  const words = prompt.replace(/[^a-z0-9 ]/gi, " ").split(/\s+/).filter((w) => w.length > 2 && !/^(the|and|for|that|with|want|make|build|create|app|application|website|please|can|you|lets?|let|which|where)$/i.test(w));
+  const name = words.slice(0, 3).map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(" ") || "New App";
+  const s = sizeByRules(prompt, 0, true);
+  return {
+    plan: { name, slug: slugify(name), description: prompt.split("\n")[0].slice(0, 160), backend: /\b(account|log ?in|sign ?(in|up)|user|save|database|share|friends?|team|sync|history|store|post)s?\b/i.test(prompt), access: "invite", secrets: [], brief: [], level: Math.round(s.level), size: Math.round(s.size) },
+    cost: 0,
+  };
+}
+
+export const slugify = (s: string) => s.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "") || "app";

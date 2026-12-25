@@ -1,0 +1,345 @@
+import { execFile, spawn } from "node:child_process";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { Hono } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { streamSSE } from "hono/streaming";
+import QRCode from "qrcode";
+import { z } from "zod";
+import { codexLogin } from "./agent/codex.ts";
+import { analyze } from "./analyze.ts";
+import { APP_DIR, DATA_DIR, HOST, PARENT_DIR, PORT } from "./config.ts";
+import { availableProviders, chatgptSignedIn, connect, connections, KEYS } from "./connections.ts";
+import { events, repos, runs, settings } from "./db.ts";
+import * as vercel from "./deploy/vercel.ts";
+import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, trackedAndNew } from "./git.ts";
+import { MODELS } from "./models.ts";
+import { bus, busy, cancel, estimateTokens, rate, recoverInterrupted, start, undo } from "./pipeline.ts";
+import { choose } from "./router.ts";
+import { redact, scanFiles } from "./scan.ts";
+import { refresh, refreshAll, web } from "./tracker.ts";
+import { sizeByRules, toTask } from "./triage.ts";
+import type { Repo } from "./types.ts";
+import { vault } from "./vault.ts";
+
+/* ---------- Who may talk to this server ---------- */
+
+const tokenFile = path.join(DATA_DIR, "session-token");
+if (!existsSync(tokenFile)) writeFileSync(tokenFile, randomBytes(32).toString("hex"), { mode: 0o600 });
+const token = readFileSync(tokenFile, "utf8").trim();
+const valid = (t: string | undefined) => t !== undefined && t.length === token.length && timingSafeEqual(Buffer.from(t), Buffer.from(token));
+
+const origin = `http://${HOST}:${PORT}`;
+const app = new Hono();
+
+app.onError((e, c) => {
+  const message = e instanceof z.ZodError ? z.prettifyError(e) : e.message;
+  return c.json({ error: redact(message) }, 400);
+});
+
+app.use(async (c, next) => {
+  // Exact host stops DNS rebinding; origin and custom header stop other sites and other local apps.
+  if (c.req.header("host") !== `${HOST}:${PORT}`) return c.text("Wrong host.", 421);
+  const from = c.req.header("origin");
+  if (from && from !== origin) return c.text("Wrong origin.", 403);
+  if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("x-launchpad") !== "1") return c.text("Missing header.", 403);
+  c.header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  c.header("X-Content-Type-Options", "nosniff");
+  c.header("Referrer-Policy", "no-referrer");
+
+  const key = c.req.query("k");
+  if (key !== undefined) {
+    if (valid(key)) setCookie(c, "launchpad", token, { httpOnly: true, sameSite: "Strict", path: "/", maxAge: 60 * 60 * 24 * 90 });
+    else deleteCookie(c, "launchpad");
+    return c.redirect("/");
+  }
+  if (!valid(getCookie(c, "launchpad"))) {
+    return c.text("This window isn't signed in to Launchpad. Run `npm start` in the launchpad folder; it opens the right link.", 401);
+  }
+  await next();
+});
+
+const body = async <T>(c: { req: { json: () => Promise<unknown> } }, schema: z.ZodType<T>) => schema.parse(await c.req.json());
+const theRepo = (id: string) => {
+  const r = repos.get(id);
+  if (!r) throw new Error("That repo is no longer tracked.");
+  return r;
+};
+
+/* ---------- Overview ---------- */
+
+app.get("/api/state", (c) => {
+  void refreshAll(5 * 60_000);
+  return c.json({ parent: PARENT_DIR.replace(homedir(), "~"), repos: repos.all().map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30) });
+});
+app.get("/api/connections", async (c) => c.json(await connections()));
+
+const Service = z.enum(Object.keys(KEYS) as [keyof typeof KEYS, ...(keyof typeof KEYS)[]]);
+app.put("/api/connections/:service", async (c) => {
+  const { key } = await body(c, z.object({ key: z.string().trim().min(10).max(500) }));
+  await connect(Service.parse(c.req.param("service")), key);
+  return c.json(await connections());
+});
+app.delete("/api/connections/:service", async (c) => {
+  const s = c.req.param("service");
+  if (s === "chatgpt") settings.set("chatgpt", false);
+  else vault.delete("provider", KEYS[Service.parse(s)]);
+  return c.json(await connections());
+});
+app.post("/api/connections/chatgpt", async (c) => {
+  settings.set("chatgpt", true);
+  const signedIn = await chatgptSignedIn(true);
+  if (!signedIn) codexLogin();
+  return c.json({ signedIn });
+});
+app.get("/api/connections/chatgpt", async (c) => c.json({ signedIn: await chatgptSignedIn(true) }));
+
+/* ---------- Preferences and model choice ---------- */
+
+const Priority = z.enum(["balanced", "quality", "cheap", "fast"]);
+const readPrefs = () => ({ priority: settings.get("priority", "balanced"), cap: settings.get<number | null>("cap", 5) });
+app.get("/api/prefs", (c) => c.json(readPrefs()));
+app.put("/api/prefs", async (c) => {
+  const p = await body(c, z.object({ priority: Priority, cap: z.number().min(0.1).max(500).nullable() }));
+  settings.set("priority", p.priority);
+  settings.set("cap", p.cap);
+  return c.json(readPrefs());
+});
+
+const Manual = z.object({ model: z.string(), provider: z.enum(["claude", "openai", "chatgpt", "gemini"]), effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional() });
+const sizes = new Map<string, { tokens: number; at: number }>();
+app.post("/api/route", async (c) => {
+  const b = await body(c, z.object({ prompt: z.string().max(100_000), repoId: z.string().optional(), mode: z.enum(["create", "edit", "ask"]), priority: Priority.optional() }));
+  const providers = await availableProviders();
+  const models = MODELS.filter((m) => providers.includes(m.provider)).map((m) => ({ id: m.id, provider: m.provider, label: m.label, efforts: Object.keys(m.ability) }));
+  if (!providers.length) return c.json({ route: null, models });
+  let tokens = 6000;
+  if (b.repoId) {
+    const repo = theRepo(b.repoId);
+    let s = sizes.get(repo.id);
+    if (!s || Date.now() - s.at > 300_000) {
+      s = { tokens: isRepo(repo.path) ? await estimateTokens(repo.path, await trackedAndNew(repo.path)) : 0, at: Date.now() };
+      sizes.set(repo.id, s);
+    }
+    tokens = s.tokens;
+  }
+  const size = sizeByRules(b.prompt, tokens, b.mode === "create");
+  const { priority, cap } = readPrefs();
+  return c.json({ route: choose(toTask(b.mode === "ask" ? { ...size, size: 1 } : size, tokens), providers, b.priority ?? priority as never, { cap: cap ?? undefined }), models });
+});
+
+/* ---------- Repos ---------- */
+
+async function track(dir: string): Promise<Repo> {
+  const full = realpathSync(dir);
+  if (!statSync(full).isDirectory()) throw new Error("That isn't a folder.");
+  if (full === homedir() || full === "/" || full === realpathSync(DATA_DIR) || full.startsWith(`${realpathSync(DATA_DIR)}/`)) throw new Error("Pick a single project folder.");
+  const known = repos.byPath(full);
+  if (known) return known;
+  const analysis = await analyze(full);
+  const github = isRepo(full) ? await remoteOf(full) : null;
+  const repo = repos.insert({
+    id: randomUUID().slice(0, 8), name: path.basename(full), path: full, origin: "imported", description: "", createdAt: Date.now(), github, autoShip: false, template: null, access: null,
+    vercelProjectId: vercelLink(full), neonProjectId: null, liveUrl: null, checkCommand: analysis.checkCommand, neededSecrets: [], analysis, status: null, acceptedFindings: [],
+  });
+  return refresh(repo.id);
+}
+const vercelLink = (dir: string) => {
+  try {
+    const id = JSON.parse(readFileSync(path.join(dir, ".vercel/project.json"), "utf8")).projectId;
+    return typeof id === "string" ? id : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Git repos in a folder, up to two levels down. */
+app.post("/api/scan", async (c) => {
+  const given = (await body(c, z.object({ folder: z.string().trim().min(1) }))).folder.replace(/^~(?=\/|$)/, homedir());
+  if (!path.isAbsolute(given) || !existsSync(given)) throw new Error("There's no folder at that path.");
+  const root = realpathSync(given);
+  const found: { path: string; name: string; git: boolean; tracked: boolean }[] = [];
+  const visit = (dir: string, depth: number) => {
+    if (found.length >= 200) return;
+    if (isRepo(dir) || depth === 0) found.push({ path: dir, name: path.basename(dir), git: isRepo(dir), tracked: Boolean(repos.byPath(dir)) });
+    if (depth === 2 || isRepo(dir)) return;
+    let entries: import("node:fs").Dirent[] = [];
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return; // a folder macOS won't let us read
+    }
+    for (const e of entries) if (e.isDirectory() && !e.name.startsWith(".") && !["node_modules", "Library"].includes(e.name)) visit(path.join(dir, e.name), depth + 1);
+  };
+  visit(root, 0);
+  const inner = found.filter((f) => f.path !== root);
+  return c.json({ root, found: isRepo(root) || !inner.length ? found : inner });
+});
+app.post("/api/pick-folder", (c) =>
+  new Promise<Response>((resolve) => {
+    execFile("/usr/bin/osascript", ["-e", 'tell application "System Events" to activate', "-e", 'POSIX path of (choose folder with prompt "Choose a project folder")'], { timeout: 300_000 }, (e, out) => resolve(c.json({ folder: e ? null : out.trim().replace(/\/$/, "") })));
+  }),
+);
+app.post("/api/repos", async (c) => {
+  const { paths } = await body(c, z.object({ paths: z.array(z.string()).min(1).max(50) }));
+  const added: Repo[] = [];
+  for (const p of paths) added.push(await track(p));
+  return c.json({ repos: added });
+});
+app.post("/api/clone", async (c) => {
+  const { url } = await body(c, z.object({ url: z.string().trim() }));
+  const name = parseGithub(url) ?? (/^[\w.-]+\/[\w.-]+$/.test(url) ? url : null);
+  if (!name || name.split("/").some((p) => /^\.*$/.test(p) || p.startsWith("-"))) throw new Error("Enter a GitHub address or owner/name.");
+  const dir = path.join(PARENT_DIR, name.split("/")[1]);
+  if (existsSync(dir)) throw new Error(`${path.basename(dir)} already exists in the parent folder. Import that folder instead.`);
+  await gh(["repo", "clone", name, dir]);
+  return c.json({ repos: [await track(dir)] });
+});
+
+app.get("/api/repos/:id", async (c) => {
+  const repo = theRepo(c.req.param("id"));
+  return c.json({ repo: { ...repo, busy: busy(repo.id) }, runs: runs.forRepo(repo.id), secrets: vault.names(`repo:${repo.id}`) });
+});
+app.patch("/api/repos/:id", async (c) => {
+  const patch = await body(c, z.object({ name: z.string().trim().min(1).max(60), autoShip: z.boolean(), liveUrl: z.string().trim().max(500).nullable(), checkCommand: z.string().trim().max(500).nullable(), access: z.enum(["open", "invite"]) }).partial().strict());
+  if (patch.liveUrl && !web(patch.liveUrl)) throw new Error("The address must start with https:// or http://");
+  if (patch.liveUrl === "") patch.liveUrl = null;
+  if (patch.checkCommand === "") patch.checkCommand = null;
+  return c.json({ repo: repos.update(theRepo(c.req.param("id")).id, patch) });
+});
+/** Stops tracking only. The folder, GitHub repo and hosting are left alone. */
+app.delete("/api/repos/:id", (c) => {
+  const repo = theRepo(c.req.param("id"));
+  if (busy(repo.id)) throw new Error("Stop the current run first.");
+  repos.remove(repo.id);
+  return c.json({ ok: true });
+});
+app.post("/api/repos/:id/refresh", async (c) => c.json({ repo: await refresh(theRepo(c.req.param("id")).id) }));
+app.post("/api/repos/:id/analyze", async (c) => {
+  const repo = theRepo(c.req.param("id"));
+  const analysis = await analyze(repo.path);
+  return c.json({ repo: repos.update(repo.id, { analysis, checkCommand: repo.checkCommand ?? analysis.checkCommand }) });
+});
+app.post("/api/repos/:id/git-init", async (c) => {
+  const repo = theRepo(c.req.param("id"));
+  if (!isRepo(repo.path)) await initRepo(repo.path);
+  return c.json({ repo: await refresh(repo.id) });
+});
+app.get("/api/repos/:id/findings", async (c) => {
+  const repo = theRepo(c.req.param("id"));
+  return c.json({ findings: isRepo(repo.path) ? scanFiles(repo.path, await trackedAndNew(repo.path)).filter((f) => !repo.acceptedFindings.includes(f.fingerprint)) : [] });
+});
+app.post("/api/repos/:id/findings/accept", async (c) => {
+  const repo = theRepo(c.req.param("id"));
+  const { fingerprint } = await body(c, z.object({ fingerprint: z.string() }));
+  const f = scanFiles(repo.path, await trackedAndNew(repo.path)).find((f) => f.fingerprint === fingerprint);
+  if (f?.kind !== "pattern") throw new Error("That one can't be ignored. Remove the value from the file.");
+  repos.update(repo.id, { acceptedFindings: [...repo.acceptedFindings, fingerprint] });
+  return c.json({ ok: true });
+});
+
+const SecretName = z.string().regex(/^[A-Z][A-Z0-9_]{1,80}$/, "Use capitals, digits and underscores, like API_KEY.");
+app.put("/api/repos/:id/secrets/:name", async (c) => {
+  const repo = theRepo(c.req.param("id"));
+  const { value } = await body(c, z.object({ value: z.string().min(1).max(20_000) }));
+  vault.set(`repo:${repo.id}`, SecretName.parse(c.req.param("name")), value);
+  return c.json({ secrets: vault.names(`repo:${repo.id}`) });
+});
+app.delete("/api/repos/:id/secrets/:name", async (c) => {
+  const repo = theRepo(c.req.param("id"));
+  const name = SecretName.parse(c.req.param("name"));
+  if (repo.vercelProjectId && vault.has("provider", KEYS.vercel)) await vercel.removeEnv(repo.vercelProjectId, name);
+  vault.delete(`repo:${repo.id}`, name);
+  return c.json({ secrets: vault.names(`repo:${repo.id}`) });
+});
+/** Address and QR code for a phone. Invite-only apps get a link that fills in the code. */
+app.get("/api/repos/:id/share", async (c) => {
+  const repo = theRepo(c.req.param("id"));
+  if (!repo.liveUrl) return c.json({ url: null });
+  const code = repo.template === "fullstack" && repo.access === "invite" ? vault.get(`repo:${repo.id}`, "INVITE_CODE") : null;
+  const url = code ? `${repo.liveUrl}/sign-up#code=${encodeURIComponent(code)}` : repo.liveUrl;
+  return c.json({ url, invite: Boolean(code), qr: await QRCode.toDataURL(url, { margin: 1, width: 360 }) });
+});
+app.post("/api/repos/:id/open", async (c) => {
+  const repo = theRepo(c.req.param("id"));
+  const { where } = await body(c, z.object({ where: z.enum(["finder", "editor"]) }));
+  spawn("/usr/bin/open", where === "finder" ? [repo.path] : ["-a", "Visual Studio Code", repo.path], { stdio: "ignore" });
+  return c.json({ ok: true });
+});
+
+/* ---------- Runs ---------- */
+
+app.post("/api/runs", async (c) => {
+  const req = await body(c, z.object({
+    mode: z.enum(["create", "edit", "ask", "ship"]), repoId: z.string().optional(), prompt: z.string().trim().max(100_000),
+    priority: Priority.optional(), manual: Manual.optional(), access: z.enum(["open", "invite"]).optional(),
+  }));
+  if (!req.prompt && req.mode !== "ship") throw new Error("Write what you want first.");
+  return c.json({ run: start(req) });
+});
+app.get("/api/runs/:id", (c) => c.json({ run: runs.get(c.req.param("id")) ?? null }));
+app.post("/api/runs/:id/stop", (c) => (cancel(c.req.param("id")), c.json({ ok: true })));
+app.post("/api/runs/:id/undo", async (c) => c.json(await undo(c.req.param("id"))));
+app.post("/api/runs/:id/rate", async (c) => {
+  rate(c.req.param("id"), (await body(c, z.object({ feedback: z.enum(["good", "bad"]) }))).feedback);
+  return c.json({ run: runs.get(c.req.param("id")) });
+});
+app.get("/api/runs/:id/diff", async (c) => {
+  const run = runs.get(c.req.param("id"));
+  if (!run?.repoId || !run.snapshot) return c.json({ diff: "" });
+  const repo = theRepo(run.repoId);
+  const after = run.after ?? (await changedSince(repo.path, run.snapshot, `${run.id}-view`)).now;
+  return c.json({ diff: redact(await diffSince(repo.path, run.snapshot, after)) });
+});
+app.get("/api/runs/:id/events", (c) => {
+  const id = c.req.param("id");
+  let last = Number(c.req.header("last-event-id") ?? c.req.query("after") ?? 0);
+  return streamSSE(c, async (stream) => {
+    let wake = () => {};
+    const poke = () => wake();
+    bus.on(id, poke);
+    stream.onAbort(() => (bus.off(id, poke), wake()));
+    // The database is the source of truth; the bus only says "look again".
+    while (!stream.aborted) {
+      const next = new Promise<void>((r) => (wake = r));
+      let finished = false;
+      for (const e of events.after(id, last)) {
+        await stream.writeSSE({ id: String(e.seq), data: JSON.stringify(e) });
+        last = e.seq;
+        finished ||= e.type === "done";
+      }
+      if (finished || runs.get(id)?.state !== "running") break;
+      await Promise.race([next, new Promise((r) => setTimeout(r, 15_000))]);
+      if (!stream.aborted) await stream.writeSSE({ event: "ping", data: "" });
+    }
+    bus.off(id, poke);
+    await stream.writeSSE({ event: "end", data: "" });
+  });
+});
+app.all("/api/*", (c) => c.json({ error: "No such endpoint." }, 404));
+
+/* ---------- Web app ---------- */
+
+const dist = path.join(APP_DIR, "dist");
+app.use("*", serveStatic({ root: path.relative(process.cwd(), dist) || "." }));
+app.get("*", (c) => c.html(readFileSync(path.join(dist, "index.html"), "utf8")));
+
+recoverInterrupted();
+const server = serve({ fetch: app.fetch, hostname: HOST, port: PORT }, () => {
+  const url = `${origin}/?k=${token}`;
+  console.log(`\nLaunchpad is running at ${origin}`);
+  console.log("If the page says it isn't signed in, open this link once (it works like a password, so don't share it):");
+  console.log(`  ${url}\n`);
+  if (!process.env.LAUNCHPAD_NO_OPEN) spawn("/usr/bin/open", [url], { stdio: "ignore" });
+});
+server.on("error", (e: NodeJS.ErrnoException) => {
+  console.error(e.code === "EADDRINUSE" ? `Port ${PORT} is in use. Launchpad may already be running at ${origin}; otherwise start it with LAUNCHPAD_PORT=4322 npm start.` : e);
+  process.exit(1);
+});
+setInterval(() => void refreshAll(5 * 60_000), 60_000).unref();
+process.on("unhandledRejection", (e) => console.error("Unhandled:", redact(String((e as Error)?.stack ?? e))));
+

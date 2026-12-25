@@ -1,0 +1,16 @@
+{
+  "scripts": {
+    "build": "node scripts/migrate.mjs && next build",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "better-auth": "1.7.32",
+    "drizzle-orm": "0.45.4",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "@types/pg": "^8",
+    "drizzle-kit": "0.31.11"
+  }
+}

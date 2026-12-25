@@ -1,0 +1,88 @@
+import { DatabaseSync } from "node:sqlite";
+import path from "node:path";
+import { DATA_DIR } from "./config.ts";
+import type { Repo, Run, RunEvent } from "./types.ts";
+
+const db = new DatabaseSync(path.join(DATA_DIR, "launchpad.db"));
+db.exec(`
+  pragma journal_mode = wal;
+  pragma foreign_keys = on;
+  create table if not exists repos (
+    id text primary key, name text not null, path text not null unique, data text not null, created_at integer not null
+  );
+  create table if not exists runs (
+    id text primary key, repo_id text references repos(id) on delete cascade, data text not null, started_at integer not null
+  );
+  create index if not exists runs_repo on runs(repo_id, started_at desc);
+  create table if not exists events (
+    seq integer primary key autoincrement, run_id text not null references runs(id) on delete cascade,
+    type text not null, data text not null, at integer not null
+  );
+  create index if not exists events_run on events(run_id, seq);
+  create table if not exists secrets (scope text, name text, blob text not null, updated_at integer not null, primary key (scope, name));
+  create table if not exists settings (key text primary key, value text not null);
+  create table if not exists outcomes (model text, effort text, bucket integer, wins real not null, losses real not null, primary key (model, effort, bucket));
+`);
+
+export { db };
+
+export const settings = {
+  get<T>(key: string, fallback: T): T {
+    const row = db.prepare("select value from settings where key = ?").get(key) as { value: string } | undefined;
+    return row ? (JSON.parse(row.value) as T) : fallback;
+  },
+  set(key: string, value: unknown) {
+    db.prepare("insert into settings values (?, ?) on conflict(key) do update set value = excluded.value").run(key, JSON.stringify(value));
+  },
+};
+
+const parse = <T>(row: unknown) => (row ? (JSON.parse((row as { data: string }).data) as T) : undefined);
+
+export const repos = {
+  all: () => db.prepare("select data from repos order by created_at desc").all().map((r) => parse<Repo>(r)!),
+  get: (id: string) => parse<Repo>(db.prepare("select data from repos where id = ?").get(id)),
+  byPath: (p: string) => parse<Repo>(db.prepare("select data from repos where path = ?").get(p)),
+  insert(repo: Repo) {
+    db.prepare("insert into repos values (?, ?, ?, ?, ?)").run(repo.id, repo.name, repo.path, JSON.stringify(repo), repo.createdAt);
+    return repo;
+  },
+  /** Merges into the stored row, so two writers touching different fields don't clobber each other. */
+  update(id: string, patch: Partial<Repo>) {
+    const current = repos.get(id);
+    if (!current) throw new Error("That repo is no longer tracked.");
+    const next = { ...current, ...patch };
+    db.prepare("update repos set name = ?, data = ? where id = ?").run(next.name, JSON.stringify(next), id);
+    return next;
+  },
+  remove(id: string) {
+    db.prepare("delete from repos where id = ?").run(id);
+    db.prepare("delete from secrets where scope = ?").run(`repo:${id}`);
+  },
+};
+
+export const runs = {
+  get: (id: string) => parse<Run>(db.prepare("select data from runs where id = ?").get(id)),
+  forRepo: (repoId: string, limit = 50) =>
+    db.prepare("select data from runs where repo_id = ? order by started_at desc limit ?").all(repoId, limit).map((r) => parse<Run>(r)!),
+  recent: (limit = 200) => db.prepare("select data from runs order by started_at desc limit ?").all(limit).map((r) => parse<Run>(r)!),
+  insert(run: Run) {
+    db.prepare("insert into runs values (?, ?, ?, ?)").run(run.id, run.repoId, JSON.stringify(run), run.startedAt);
+    return run;
+  },
+  update(id: string, patch: Partial<Run>) {
+    const next = { ...runs.get(id)!, ...patch };
+    db.prepare("update runs set repo_id = ?, data = ? where id = ?").run(next.repoId, JSON.stringify(next), id);
+    return next;
+  },
+};
+
+export const events = {
+  add(runId: string, type: string, data: unknown): RunEvent {
+    const at = Date.now();
+    const { lastInsertRowid } = db.prepare("insert into events (run_id, type, data, at) values (?, ?, ?, ?)").run(runId, type, JSON.stringify(data), at);
+    return { seq: Number(lastInsertRowid), type, data, at } as RunEvent;
+  },
+  after: (runId: string, seq: number) =>
+    (db.prepare("select seq, type, data, at from events where run_id = ? and seq > ? order by seq").all(runId, seq) as { seq: number; type: string; data: string; at: number }[])
+      .map((e) => ({ ...e, data: JSON.parse(e.data) }) as RunEvent),
+};
