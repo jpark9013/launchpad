@@ -87,6 +87,7 @@ jobs:
         env:
           NEXT: ${{ needs.version.outputs.next }}
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} node scripts/smoke.mjs smoke.png
+        timeout-minutes: 8
         shell: bash
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

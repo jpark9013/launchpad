@@ -1,6 +1,6 @@
 // @ts-check
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { _electron } from "playwright-core";
@@ -24,6 +24,13 @@ const env = { ...process.env, LAUNCHPAD_DATA: path.join(data, "data"), LAUNCHPAD
 if (process.platform !== "win32") env.LAUNCHPAD_MASTER_KEY = "ab".repeat(32);
 // As if opened from the Dock: Node must come from inside the app.
 if (process.platform !== "win32") env.PATH = "/usr/bin:/bin";
+// A real browser would stay open and keep this script waiting for it.
+const opened = path.join(data, "opened");
+if (process.platform === "linux") {
+  mkdirSync(path.join(data, "bin"));
+  writeFileSync(path.join(data, "bin/xdg-open"), `#!/bin/sh\necho "$1" >> "${opened}"\n`, { mode: 0o755 });
+  env.PATH = `${path.join(data, "bin")}:${env.PATH}`;
+}
 const app = await _electron.launch({ executablePath: exe, args: process.platform === "linux" ? ["--no-sandbox"] : [], env, timeout: 90_000 });
 try {
   const page = await app.firstWindow();
@@ -51,6 +58,7 @@ try {
   await page.evaluate(() => void (location.href = "https://example.com/"));
   await page.waitForTimeout(500);
   assert.equal(page.url(), before, "the window left Launchpad");
+  if (process.platform === "linux") assert.equal(readFileSync(opened, "utf8"), "https://example.com/\n", "the link didn't open in the browser");
   if (process.argv[2]) await page.screenshot({ path: process.argv[2] });
 } finally {
   await app.close();
