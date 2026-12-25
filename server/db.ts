@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
-import { DATA_DIR } from "./config.ts";
+import { DATA_DIR, DEFAULT_PARENT } from "./config.ts";
 import type { Repo, Run, RunEvent } from "./types.ts";
 
 const db = new DatabaseSync(path.join(DATA_DIR, "launchpad.db"));
@@ -36,6 +36,7 @@ export const settings = {
   },
 };
 
+
 const parse = <T>(row: unknown) => (row ? (JSON.parse((row as { data: string }).data) as T) : undefined);
 
 export const repos = {
@@ -60,6 +61,12 @@ export const repos = {
   },
 };
 
+/** Where new apps are created: the chosen folder, or beside the last app made, or the default. */
+export const parentDir = () => {
+  const last = repos.all().find((r) => r.origin === "created");
+  return process.env.LAUNCHPAD_PARENT ?? settings.get<string | null>("parent", null) ?? (last ? path.dirname(last.path) : DEFAULT_PARENT);
+};
+
 export const runs = {
   get: (id: string) => parse<Run>(db.prepare("select data from runs where id = ?").get(id)),
   forRepo: (repoId: string, limit = 50) =>
@@ -81,6 +88,11 @@ export const events = {
     const at = Date.now();
     const { lastInsertRowid } = db.prepare("insert into events (run_id, type, data, at) values (?, ?, ?, ?)").run(runId, type, JSON.stringify(data), at);
     return { seq: Number(lastInsertRowid), type, data, at } as RunEvent;
+  },
+  /** The latest thing a run did, for a one-line view of it. */
+  step: (runId: string) => {
+    const e = db.prepare("select seq, type, data, at from events where run_id = ? and type in ('tool', 'stage', 'note') order by seq desc limit 1").get(runId) as { data: string } | undefined;
+    return e ? ({ ...e, data: JSON.parse(e.data) } as RunEvent) : null;
   },
   after: (runId: string, seq: number) =>
     (db.prepare("select seq, type, data, at from events where run_id = ? and seq > ? order by seq").all(runId, seq) as { seq: number; type: string; data: string; at: number }[])

@@ -1,0 +1,4 @@
+#!/bin/sh
+set -e
+npm run --silent build -- --outDir ../node_modules/.cache/prepush
+npm run --silent check

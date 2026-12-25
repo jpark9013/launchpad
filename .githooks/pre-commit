@@ -1,0 +1,6 @@
+#!/bin/sh
+# Fast checks on every commit. The full tests run before a push.
+set -e
+node scripts/scan-staged.ts
+npm run --silent typecheck
+npx vitest run --silent=passed-only --reporter=dot test/router.test.ts test/signin.test.ts test/repo.test.ts

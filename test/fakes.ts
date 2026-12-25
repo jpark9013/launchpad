@@ -7,10 +7,10 @@ export interface Turn {
   calls?: { name: string; input: unknown }[];
   error?: number;
 }
-export type Script = (turn: { provider: string; model: string; body: any; n: number }) => Turn;
+export type Script = (turn: { provider: string; model: string; body: any; n: number }) => Turn | Promise<Turn>;
 
 export async function fakes(script: Script, plan: () => object) {
-  const seen = { requests: [] as { path: string; method: string; body: any }[], uploads: new Map<string, string>(), env: {} as Record<string, string>, envTargets: [] as any[], deploys: [] as any[], models: [] as string[] };
+  const seen = { requests: [] as { path: string; method: string; body: any }[], uploads: new Map<string, string>(), env: {} as Record<string, string>, fly: { apps: ["taken"], secrets: {} as Record<string, string | null>, state: "started", auth: new Set<string>() }, gone: [] as string[], power: [] as string[], limits: {} as Record<string, string>, siteHeaders: { "content-type": "text/html" } as Record<string, string>, envTargets: [] as any[], deploys: [] as any[], models: [] as string[] };
   let n = 0;
   let failBuilds = 0;
   const read = async (q: IncomingMessage) => {
@@ -24,6 +24,7 @@ export async function fakes(script: Script, plan: () => object) {
     let body: any = {};
     try { body = JSON.parse(raw.toString()); } catch { /* file upload */ }
     seen.requests.push({ path: url.pathname, method: q.method!, body });
+    for (const [k, v] of Object.entries(seen.limits)) s.setHeader(k, v);
     const json = (v: unknown, code = 200) => (s.writeHead(code, { "content-type": "application/json" }), s.end(JSON.stringify(v)));
     const sse = (events: [string | null, unknown][]) => {
       s.writeHead(200, { "content-type": "text/event-stream" });
@@ -36,7 +37,7 @@ export async function fakes(script: Script, plan: () => object) {
     if (p === "/anthropic/v1/models") return json({ data: [], has_more: false });
     if (p === "/anthropic/v1/messages") {
       if (body.output_config?.format) return json({ id: "m", type: "message", role: "assistant", model: body.model, content: [{ type: "text", text: JSON.stringify(plan()) }], stop_reason: "end_turn", usage: { input_tokens: 500, output_tokens: 300 } });
-      const t = next("claude", body.model);
+      const t = await next("claude", body.model);
       if (t.error) return json({ type: "error", error: { type: "authentication_error", message: "bad key" } }, t.error);
       const blocks: any[] = [...(t.text ? [{ type: "text", text: t.text }] : []), ...(t.calls ?? []).map((c, i) => ({ type: "tool_use", id: `toolu_${n}_${i}`, name: c.name, input: c.input }))];
       const ev: [string, unknown][] = [["message_start", { type: "message_start", message: { id: "m", type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, usage: { input_tokens: 1000, output_tokens: 1, cache_read_input_tokens: 4000, cache_creation_input_tokens: 0 } } }]];
@@ -50,7 +51,7 @@ export async function fakes(script: Script, plan: () => object) {
     }
     if (p === "/openai/models") return json({ object: "list", data: [] });
     if (p === "/openai/responses") {
-      const t = body.stream ? next("openai", body.model) : { text: JSON.stringify(plan()) };
+      const t = body.stream ? await next("openai", body.model) : { text: JSON.stringify(plan()) };
       const output = [
         { type: "reasoning", id: `rs_${n}`, summary: [], encrypted_content: "opaque" },
         ...(t.text ? [{ type: "message", id: `msg_${n}`, role: "assistant", status: "completed", content: [{ type: "output_text", text: t.text, annotations: [] }] }] : []),
@@ -62,7 +63,7 @@ export async function fakes(script: Script, plan: () => object) {
     }
     if (/^\/gemini\/v1(beta)?\/models$/.test(p)) return json({ models: [] });
     if (/^\/gemini\/v1(beta)?\/models\/.*:streamGenerateContent$/.test(p)) {
-      const t = next("gemini", p.split("/").at(-1)!.split(":")[0]);
+      const t = await next("gemini", p.split("/").at(-1)!.split(":")[0]);
       const parts = [...(t.text ? [{ text: t.text }] : []), ...(t.calls ?? []).map((c) => ({ functionCall: { name: c.name, args: c.input }, thoughtSignature: "c2ln" }))];
       return sse([[null, { candidates: [{ content: { role: "model", parts }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 5000, cachedContentTokenCount: 4000, candidatesTokenCount: 200 } }]]);
     }
@@ -70,15 +71,36 @@ export async function fakes(script: Script, plan: () => object) {
 
     if (p === "/neon/users/me/organizations") return json({ organizations: [{ id: "org-1", name: "me" }] });
     if (p === "/neon/users/me") return json({ email: "tester" });
-    if (p === "/neon/projects" && q.method === "GET") return json({ projects: [] });
+    if (p === "/neon/projects" && q.method === "GET") return json({ projects: [{ id: "neon-1", name: "shop" }] });
+    if (p === "/neon/projects/neon-1" && q.method === "GET") return json({ project: { compute_time_seconds: 180_000, data_transfer_bytes: 1e9, branch_logical_size_limit_bytes: 1e9, consumption_period_end: "2027-01-01T00:00:00Z", owner: { subscription_type: "free_v3" } } });
+    if (p === "/neon/projects/neon-1/branches") return json({ branches: [{ logical_size: 9e8 }] });
     if (p === "/neon/projects") return json({ project: { id: "neon-1" }, connection_uris: [{ connection_uri: "postgresql://owner:npg_generatedpassword@ep-x.neon.tech/neondb", connection_parameters: { host: "ep-x.neon.tech", pooler_host: "ep-x-pooler.neon.tech" } }] }, 201);
+    if (p === "/neon/projects/neon-1/endpoints") return json({ endpoints: [{ id: "ep-x" }] });
+    if (p === "/neon/projects/neon-1/endpoints/ep-x") return seen.power.push(`neon ${body.endpoint.disabled ? "off" : "on"}`), json({});
+    if (p === "/neon/projects/neon-1" && q.method === "DELETE") return seen.gone.push("neon"), json({});
     if (p === "/neon/projects/neon-1/operations") return json({ operations: [{ status: "finished" }] });
 
+    if (p.startsWith("/fly/v1/")) {
+      seen.fly.auth.add(q.headers.authorization ?? "");
+      const [, , , , app, what, , action] = p.split("/");
+      if (!app && q.method === "GET") return json({ total_apps: 0, apps: [] });
+      if (!app) return seen.fly.apps.includes(body.name) ? json({ error: "Name has already been taken" }, 422) : (seen.fly.apps.push(body.name), json({ id: "a", created_at: 1 }, 201));
+      if (!seen.fly.apps.includes(app)) return json({ error: "not found" }, 404);
+      if (!what && q.method === "DELETE") return (seen.fly.apps = seen.fly.apps.filter((a) => a !== app)), seen.gone.push(app), s.writeHead(202).end();
+      if (what === "secrets") return Object.assign(seen.fly.secrets, body.values), json({ secrets: [] });
+      if (action?.endsWith("cordon")) return seen.power.push(`fly ${action}`), json({ ok: true });
+      if (action) return (seen.fly.state = action === "stop" ? "stopped" : "started"), json({ ok: true });
+      if (what === "machines") return json([{ id: "m1", state: seen.fly.state, region: "iad", created_at: "2026-12-25T00:00:00Z", updated_at: "2026-12-25T00:00:00Z", config: { guest: { cpu_kind: "shared", cpus: 1, memory_mb: 256 } } }]);
+      return json({ id: "a", name: app });
+    }
     if (p === "/vercel/v2/user") return json({ user: { username: "tester", defaultTeamId: "team_1" } });
     if (p === "/vercel/v11/projects") return body.name === "taken" ? json({ error: { code: "conflict", message: "exists" } }, 409) : json({ id: "prj_1", name: body.name });
+    if (/^\/vercel\/v1\/projects\/prj_1\/(un)?pause$/.test(p)) return seen.power.push(`vercel ${p.split("/").at(-1)}`), json({});
+    if (p === "/vercel/v9/projects/prj_1" && q.method === "DELETE") return seen.gone.push("vercel"), s.writeHead(204).end();
     if (p === "/vercel/v9/projects/prj_1") return json({ id: "prj_1", name: "app" });
     if (p === "/vercel/v9/projects/prj_1/domains") return json({ domains: [{ name: `127.0.0.1:${(server.address() as any).port}`, verified: true }] });
     if (p === "/vercel/v10/projects/prj_1/env") {
+      if (q.method === "GET") return json({ envs: Object.keys(seen.env).map((key) => ({ id: key, key, target: ["production"] })) });
       seen.envTargets.push(...body.map((e: any) => [e.key, e.type, e.target]));
       for (const e of body) seen.env[e.key] = e.value;
       return json({ created: [], failed: [] }, 201);
@@ -93,7 +115,7 @@ export async function fakes(script: Script, plan: () => object) {
     if (/events$/.test(p)) return json([{ created: 1, type: "stdout", text: "Installing…" }]);
     if (p === "/vercel/v6/deployments") return json({ deployments: seen.deploys.map((_, i) => ({ uid: `dpl_${i + 1}`, url: "x.vercel.app", readyState: "READY", target: "production", created: Date.now() })) });
     // The "live site"
-    if (p === "/") return s.writeHead(200).end("ok");
+    if (p === "/") return s.writeHead(200, seen.siteHeaders).end("ok");
     if (p === "/api/auth/sign-in/email") return json({ message: "Invalid email or password" }, 401);
     json({ error: { message: `unhandled ${q.method} ${p}` } }, 404);
   });

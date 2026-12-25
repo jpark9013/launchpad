@@ -6,7 +6,11 @@
     "start": "npm run --silent build && node server/index.ts",
     "build": "vite build --logLevel warn",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check": "npm run --silent typecheck && vitest run",
+    "desktop": "npm run --silent build && electron .",
+    "package": "node scripts/desktop.mjs",
+    "prepare": "node scripts/hooks.mjs"
   },
   "type": "module",
   "dependencies": {
@@ -15,12 +19,8 @@
     "@hono/node-server": "^2.2.0",
     "@openai/codex": "^0.180.0",
     "hono": "^5.0.5",
-    "lucide-react": "^1.96.0",
     "openai": "^7.82.1",
     "qrcode": "^1.5.4",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1",
-    "react-markdown": "^10.1.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -32,7 +32,13 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "lucide-react": "^1.96.0",
     "playwright-core": "^1.66.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
     "vite": "^8.4.6",
@@ -41,5 +47,12 @@
   "private": true,
   "engines": {
     "node": ">=24"
+  },
+  "main": "desktop/main.mjs",
+  "author": "jpark9013 <jpark9013@users.noreply.github.com>",
+  "homepage": "https://github.com/jpark9013/launchpad",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jpark9013/launchpad.git"
   }
 }

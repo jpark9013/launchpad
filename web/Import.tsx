@@ -25,7 +25,7 @@ export function Import({ parent, onDone }: { parent: string; onDone: () => void 
   return (
     <div className="mx-auto max-w-3xl p-5 md:p-8">
       <h1 className="mb-6 text-2xl font-semibold tracking-tight">Import a repo</h1>
-      <Section title="From a folder on this Mac" note="The folder stays where it is. Pick one project, or a folder that holds several.">
+      <Section title="From a folder on this computer" note="The folder stays where it is. Pick one project, or a folder that holds several.">
         <form className="flex flex-wrap gap-2" onSubmit={(e) => (e.preventDefault(), void scan(folder))}>
           <input className="field min-w-0 flex-1 font-mono text-sm" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="~/Documents/Coding_Projects" aria-label="Folder path" />
           <button type="button" className="btn" disabled={local.busy} onClick={() => void local.act(async () => {

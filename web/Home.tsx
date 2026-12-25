@@ -3,10 +3,11 @@ import { ago, host, type Connections } from "./api.ts";
 import { go, type State } from "./App.tsx";
 import { Dot, gitLine, repoState } from "./bits.tsx";
 import { Composer } from "./Composer.tsx";
+import { SandboxWarning } from "./Settings.tsx";
 
-export const hasModel = (c: Connections) => c.claude || c.openai || c.gemini || (c.chatgpt.enabled && c.chatgpt.signedIn);
+export const hasModel = (c: Connections) => c.claude.ok || c.openai.ok || c.gemini.ok || c.chatgpt.ok;
 
-export function Home({ state, connections: c, onChange }: { state: State; connections: Connections; onChange: () => void }) {
+export function Home({ state, connections: c, onChange, onConnect }: { state: State; connections: Connections; onChange: () => void; onConnect: () => void }) {
   const missing = [
     !hasModel(c) && "an AI model",
     !c.github.ok && "GitHub",
@@ -17,6 +18,7 @@ export function Home({ state, connections: c, onChange }: { state: State; connec
     <div className="mx-auto max-w-5xl space-y-10 p-5 md:p-8">
       <section>
         <h1 className="mb-4 text-3xl font-semibold tracking-tight">What should we launch?</h1>
+        <SandboxWarning c={c} reload={onConnect} />
         <Composer mode="create" disabled={hasModel(c) ? undefined : "Connect an AI model in Settings to start building."} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
         {missing.length > 0 && (
           <p className="mt-3 rounded-md border border-line bg-panel px-4 py-3">

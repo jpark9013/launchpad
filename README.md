@@ -2,64 +2,123 @@
 
 A local control room for your repos. Describe an app in a couple of sentences; it gets built, checked, pushed to a private GitHub repo and deployed to a public address, with a QR code to open it on your phone. It also tracks and edits repos you already have.
 
-Runs on macOS only, because isolation relies on Seatbelt and the Keychain.
+Runs on macOS (Apple silicon), Windows and Linux, as a desktop app or from this folder.
 
-## Start
+## Install
 
-```sh
-npm install
-npm start
-```
+Download the file for your system from [Releases](https://github.com/jpark9013/launchpad/releases/latest). It needs [Git](https://git-scm.com) 2.40 or newer; Node comes with it. The app isn't signed with paid certificates, so the first time:
 
-A browser tab opens, already signed in. Then in **Settings** connect:
+- **Mac:** open it once, then choose Open Anyway in System Settings, Privacy & Security.
+- **Windows:** choose More info, then Run anyway.
+- **Linux:** the `.deb` also installs what the sandbox needs. With the `.AppImage`, install `bubblewrap` yourself.
 
-| What | Needed for | How |
+When a newer version exists, a link to it appears at the bottom left.
+
+Or run it from source on a Mac, with Node 24 or newer: `npm install`, then `npm start`. The app and the source version share the same data, and opening one while the other is running just shows the same Launchpad.
+
+## Connect
+
+In **Settings**. Each sign-in opens the service's own page in your browser; if this computer is already signed in, one click is enough.
+
+| Service | Needed for | How |
 |---|---|---|
-| Claude, OpenAI, Gemini key, or your ChatGPT plan | Building anything (one is enough) | Paste a key, or press Sign in with ChatGPT |
-| GitHub | Private repos | `gh auth login`, once |
-| Vercel token | Going online | Paste a token |
-| Neon key | Apps with accounts or saved data | Paste a key |
-
-New repos are created in the folder that contains `launchpad/`. Set `LAUNCHPAD_PARENT` to change that.
+| ChatGPT plan | Building (any one model is enough) | Sign in |
+| Claude | Building | Sign in to Claude Console, or a key |
+| OpenAI API, Gemini | Building | A key; neither offers a sign-in for this |
+| GitHub | Private repos | Sign in |
+| Vercel | Going online | Sign in, or a token |
+| Neon | Apps with accounts or saved data | Sign in, or a key |
+| Fly.io | Programs that keep running, such as a bot or scraper | Sign in, or a token |
 
 ## What happens on "Build and launch"
 
 1. **Plan.** A small model names the app and decides whether it needs a backend and who may sign up.
-2. **Set up.** Copies `templates/base` (Next.js), plus `templates/fullstack` (accounts, Postgres, rate limits) when there's a backend.
+2. **Set up.** Copies `templates/base` (Next.js), plus `templates/fullstack` (accounts, Postgres, rate limits) when there's a backend. A program that runs by itself, such as a chess bot or a scraper, gets `templates/service` instead.
 3. **Build.** The chosen model writes the app.
 4. **Check.** Production build, types, a real boot, and for apps with accounts a refused and an accepted sign-up. Failures go back to the model twice, then to a stronger one. Nothing ships until this passes.
-5. **Ship.** Secret scan, private GitHub repo, its own Neon database, Vercel. A failed Vercel build goes back to be fixed.
+5. **Ship.** Secret scan, private GitHub repo, its own Neon database, Vercel. Always-on programs go to one small machine on Fly.io, about $2 a month. A failed deploy goes back to be fixed.
 6. **Live.** Opens the public address the way a stranger's phone would before calling it done.
 
 Imported repos behave differently: changes wait in the folder for you to review unless you turn on "Ship changes automatically".
 
-## How the model is chosen
+Once an app is online, its page shows it live on the right at phone size, unless the site refuses to be shown inside another page.
 
-`server/router.ts` minimises the expected total cost of finishing the task:
+## Writing a prompt
+
+The same box is on the home page, a repo's page and under every finished run.
+
+- **Pictures and files:** paste, drop or use the paperclip, up to 25 MB each. Models see pictures directly, and PDFs too except through a ChatGPT plan, where they can only be opened as files. Attachments sit in a folder git ignores while the run goes, so a model can put your logo in the app, and are cleared away after. `.env` files are refused.
+- **`@`** points at a file in the repo. A picture named this way is shown to the model.
+- **`/`** lists commands: `/plan`, `/ask`, `/review`, `/ship`, and any you've saved for Claude Code or Cursor in `.claude/commands` or `.cursor/commands`, in the repo or your home folder.
+- **Plan** gets you a plan to change or approve before any file is touched.
+- **Enter** sends, Shift+Enter starts a new line, and the up arrow brings back earlier prompts.
+
+**While it runs**, add to the request or edit it, on the run's page, the repo's page or **Running and limits**. The model reads it after its current step; until then you can change it or take it back. In a team, the lead hears it once the parts are back. Something added after the model has finished starts the next request by itself.
+
+## Running and limits
+
+One page shows everything running at once, with the limit of the account each is using, and below that how much is left everywhere:
+
+| Account | What it shows |
+|---|---|
+| ChatGPT plan | Its 5-hour and weekly allowances |
+| Claude, OpenAI API | Requests and tokens per minute, what Launchpad spent this month, and a monthly budget you can set |
+| Gemini | The month's spending and budget; Google doesn't report the rest |
+| Vercel | Every allowance on your plan |
+| Neon | Compute, storage and data sent for the fullest databases |
+| GitHub | This month's Actions credit, once you allow one extra permission |
+| Fly.io | An estimate from the machines Launchpad runs, since Fly.io doesn't share usage |
+
+## Pausing and removing
+
+A repo's **Services** tab lists everything it uses outside this computer. **Pause** is immediate and keeps everything: Vercel shows visitors a paused page, Fly.io's machine stops, Neon refuses connections, and GitHub archives the repo. Nothing ships until you resume. **Remove** asks first, then deletes the project from that service for good. Your folder is never touched. Deleting a GitHub repo needs a permission the normal sign-in doesn't have, so Launchpad may point you to its settings page instead.
+
+## AI inside your apps
+
+An app never uses AI on your account, because then strangers could spend your money. Generated web apps have a ready-made sign-in (`lib/ai.ts`) where each visitor connects their own [OpenRouter](https://openrouter.ai) account, which covers Claude, OpenAI and Gemini models. Claude and Gemini don't let other sites use a visitor's subscription, and OpenAI does so for hosted sites only with its approval.
+
+It holds in the other direction too: you can't use a visitor's AI account for anything but answering what they just asked. Their key stays encrypted on their own device, Launchpad keeps no copy of the secret that opens it, and it runs out after 30 days. AI refuses to run from a page load, another site or a schedule, one request can't ask for more than 16,000 tokens, and each visitor sets a spending limit when signing in. In web apps made here, code that touches the key, or reaches an AI service any way but `lib/ai.ts`, isn't deployed.
+
+`server/guardrail.ts` enforces the first rule for every repo, imported ones too: Launchpad won't store an AI key for an app, sends a model's work back if it uses one, and won't deploy code that reads one or relies on Vercel's AI Gateway. It works by recognising names, key formats and common libraries, so code that hides a key on purpose could get past it, and so could an app you deploy without Launchpad.
+
+## How Auto decides
+
+`server/router.ts` minimises the expected total cost of finishing the task, for every model, thinking level and team size:
 
 ```
 score = (API dollars + minutes x value of a minute) / p  +  value of a follow-up x (1 - p) / p
 ```
 
-`p` is the chance a model at a given effort finishes in one run, from its ability against the task's difficulty. Balanced, Best result, Lowest cost and Fastest change only what a minute and a follow-up prompt are worth. Results on your repos (checks passed, undo, thumbs, "it's still broken") update `p`.
+`p` is the chance of finishing in one run, from the model's ability against the task's difficulty. Balanced, Best result, Lowest cost and Fastest change only what a minute and a follow-up prompt are worth, and Auto picks among those four from the request: words like "quickly" or "carefully", whether it touches payments or sign-in, and how big it is. Results on your repos (checks passed, undo, thumbs, "it's still broken") update `p`. Any of it can be set by hand under the prompt box.
+
+**Limits.** An account that's being used up faster than it refills counts as dearer, steeply so in its last fifth, and one that has run out or turned a request away for its limits is left out until it refills. What's left on a plan about to refill counts as cheap. Choosing a model by hand ignores all this.
+
+**Teams.** When work splits into independent parts, a lead lays the groundwork and divides it, up to six agents build their parts at the same time in private copies of the repo, and the lead merges and finishes the result. If two change the same lines, the lead resolves it; if one fails, the lead does its part. The whole team shares one spending limit. Small or step-by-step work stays with one agent, since a team costs more and only sometimes saves time.
 
 Ability scores in `server/models.ts` start from published index results where they exist and my interpolation where they don't. Prices were read from the providers' pages on 25 December 2026. Update that file when either changes.
 
 ## Security
 
-- **Secrets** are AES-256-GCM encrypted in `~/.launchpad`, with the key in the Keychain. Each is bound to one repo, so it can't be decrypted under another. The page can set secrets but never read them back, except the invite link.
-- **Model commands and builds** run in a sandbox: writes only inside the repo; no reading your home folder, other tracked repos, `.env` files or the Keychain; no changing `.git`; no Docker or ssh-agent. They do have internet access (Codex's don't, and they can see the names, not the contents, of files in the folders above the repo).
+- **Secrets** are AES-256-GCM encrypted in `~/.launchpad`, with the key in the Mac Keychain, or encrypted by Windows or your Linux keyring. Each is bound to one repo, so it can't be decrypted under another. The page can set secrets but never read them back, except the invite link.
+- **Model commands and builds** run in a sandbox (Seatbelt on a Mac, Codex's own on Windows and Linux; if it can't start, nothing runs): writes only inside the repo; no reading your home folder, other tracked repos, `.env` files or the Keychain; no changing `.git`; no Docker or ssh-agent. They do have internet access (Codex's don't, and they can see the names, not the contents, of files in the folders above the repo).
 - **Before any push or upload**, changed files and unpushed commits are searched for every stored secret and for common key formats.
 - **The local server** listens on 127.0.0.1 and needs a cookie, the exact host and origin, and a custom header.
+- **On Windows** the sandbox works by changing folder permissions, so runs in different repos take turns. The first run asks an administrator to approve setting it up.
+- **Sign-ins** go through each service's own command-line tool, downloaded at a fixed version and checked against a known hash if you don't have it. Launchpad never sees a password.
 - **Generated apps** share the same sign-in code but not data: each has its own users, database and keys. They come with security headers, rate-limited sign-in and sign-up, a honeypot, and invite-only sign-up by default.
 
-Limits: there's no email service, so generated apps can't verify addresses or reset passwords. Sandboxed commands can reach other servers on your Mac and local network.
+Limits: there's no email service, so generated apps can't verify addresses or reset passwords. Sandboxed commands can reach other servers on your computer and local network.
 
 ## Development
 
 ```sh
-npm test            # about 40 s; every outside service is faked
+npm test            # about a minute; every outside service is faked
 npm run typecheck
+npm run package     # installers for this system, in release/
 ```
+
+`npm install` turns on the git hooks: a commit is checked for keys, types and quick tests; a push runs everything. Commit messages start with a type (`feat: `, `fix: `, `docs: `…).
+
+GitHub Actions tests every change on Linux and Windows. When a `feat` or `fix` reaches `main`, it also builds and starts the app on all three systems and publishes a release, numbered from the commit messages. Label a pull request `package` to try the installers without releasing.
 
 `LAUNCHPAD_DATA`, `LAUNCHPAD_PORT` and `LAUNCHPAD_NO_OPEN=1` let a second copy run beside the first.

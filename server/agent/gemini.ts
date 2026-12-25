@@ -1,7 +1,8 @@
 import { GoogleGenAI, ThinkingLevel, type Content, type Part } from "@google/genai";
 import { endpoints } from "../config.ts";
+import { forGemini } from "../files.ts";
 import { vault } from "../vault.ts";
-import { AgentError, MAX_TURNS, type Session, type SessionOptions } from "./index.ts";
+import { AgentError, arrival, MAX_TURNS, opening, type Session, type SessionOptions } from "./index.ts";
 import { callTool, toolsFor } from "./tools.ts";
 
 export function geminiClient() {
@@ -22,7 +23,7 @@ export class GeminiSession implements Session {
 
   async send(prompt: string) {
     const { o } = this;
-    this.contents.push({ role: "user", parts: [{ text: prompt }] });
+    this.contents.push({ role: "user", parts: forGemini(opening(o, prompt, !this.contents.length)) });
     for (let turn = 0; turn < MAX_TURNS; turn++) {
       const stream = await this.client.models.generateContentStream({
         model: o.model.id,
@@ -58,13 +59,19 @@ export class GeminiSession implements Session {
 
       this.contents.push({ role: "model", parts });
       const calls = parts.flatMap((p) => p.functionCall ?? []);
-      if (!calls.length) return parts.filter((p) => p.text && !p.thought).map((p) => p.text).join("");
+      if (!calls.length) {
+        const more = arrival(o);
+        if (!more) return parts.filter((p) => p.text && !p.thought).map((p) => p.text).join("");
+        this.contents.push({ role: "user", parts: forGemini(more) });
+        continue;
+      }
       const results: Part[] = [];
       for (const c of calls) {
         const r = await callTool(c.name ?? "", c.args, o);
         results.push({ functionResponse: { id: c.id, name: c.name, response: r.ok ? { output: r.text } : { error: r.text } } });
       }
-      this.contents.push({ role: "user", parts: results });
+      const more = arrival(o);
+      this.contents.push({ role: "user", parts: more ? [...results, ...forGemini(more)] : results });
     }
     throw new AgentError(`Stopped after ${MAX_TURNS} steps without finishing.`);
   }

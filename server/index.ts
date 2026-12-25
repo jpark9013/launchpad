@@ -1,29 +1,35 @@
-import { execFile, spawn } from "node:child_process";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
 import QRCode from "qrcode";
 import { z } from "zod";
-import { codexLogin } from "./agent/codex.ts";
 import { analyze } from "./analyze.ts";
-import { APP_DIR, DATA_DIR, HOST, PARENT_DIR, PORT } from "./config.ts";
-import { availableProviders, chatgptSignedIn, connect, connections, KEYS } from "./connections.ts";
-import { events, repos, runs, settings } from "./db.ts";
+import { APP_DIR, DATA_DIR, DESKTOP, HOST, PORT } from "./config.ts";
+import { availableProviders, connect, connections, disconnect, finishSignIn, KEYS } from "./connections.ts";
+import { events, parentDir, repos, runs, settings } from "./db.ts";
+import * as fly from "./deploy/fly.ts";
 import * as vercel from "./deploy/vercel.ts";
 import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, trackedAndNew } from "./git.ts";
+import { commands, dataOf, findFile, MAX_FILE, saveFile, saveView, sweepFiles } from "./files.ts";
+import { isAiKey, WHY } from "./guardrail.ts";
 import { MODELS } from "./models.ts";
-import { bus, busy, cancel, estimateTokens, rate, recoverInterrupted, start, undo } from "./pipeline.ts";
-import { choose } from "./router.ts";
+import { readPlan, setBudget, usage } from "./limits.ts";
+import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, recoverInterrupted, staff, start, stopAll, undo } from "./pipeline.ts";
+import { isInside, newer, openEditor, openWith, pickFolder, real } from "./platform.ts";
+import { isEnv, prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
-import { refresh, refreshAll, web } from "./tracker.ts";
-import { sizeByRules, toTask } from "./triage.ts";
-import type { Repo } from "./types.ts";
+import { change } from "./services.ts";
+import { preview, refresh, refreshAll, refreshNow, web } from "./tracker.ts";
+import { cancelSignIn, signIn, signInState } from "./signin.ts";
+import { sizeByRules } from "./triage.ts";
+import type { Choice, Repo } from "./types.ts";
+import { hostUsage } from "./usage.ts";
 import { vault } from "./vault.ts";
 
 /* ---------- Who may talk to this server ---------- */
@@ -47,7 +53,7 @@ app.use(async (c, next) => {
   const from = c.req.header("origin");
   if (from && from !== origin) return c.text("Wrong origin.", 403);
   if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("x-launchpad") !== "1") return c.text("Missing header.", 403);
-  c.header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  c.header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src https: http:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   c.header("X-Content-Type-Options", "nosniff");
   c.header("Referrer-Policy", "no-referrer");
 
@@ -58,7 +64,7 @@ app.use(async (c, next) => {
     return c.redirect("/");
   }
   if (!valid(getCookie(c, "launchpad"))) {
-    return c.text("This window isn't signed in to Launchpad. Run `npm start` in the launchpad folder; it opens the right link.", 401);
+    return c.text("This window isn't signed in to Launchpad. Open the Launchpad app, or run `npm start` in its folder.", 401);
   }
   await next();
 });
@@ -74,46 +80,63 @@ const theRepo = (id: string) => {
 
 app.get("/api/state", (c) => {
   void refreshAll(5 * 60_000);
-  return c.json({ parent: PARENT_DIR.replace(homedir(), "~"), repos: repos.all().map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30) });
+  return c.json({ parent: parentDir().replace(homedir(), "~"), repos: repos.all().map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30) });
 });
 app.get("/api/connections", async (c) => c.json(await connections()));
 
-const Service = z.enum(Object.keys(KEYS) as [keyof typeof KEYS, ...(keyof typeof KEYS)[]]);
+/** Only the installed app has versions to compare; a source checkout updates with git. */
+let release: { version: string; url: string; at: number } | undefined;
+app.get("/api/version", async (c) => {
+  const pkg = JSON.parse(readFileSync(path.join(APP_DIR, "package.json"), "utf8")) as { version: string; repository: { url: string } };
+  if (DESKTOP && (!release || Date.now() - release.at > 6 * 3600_000)) {
+    // The repo is private, so this asks through the person's own GitHub sign-in.
+    const found = await gh(["api", `repos/${parseGithub(pkg.repository.url)}/releases/latest`, "-q", '.tag_name + " " + .html_url']).catch(() => "");
+    const [tag = "", url = ""] = found.trim().split(" ");
+    release = { version: tag.replace(/^v/, ""), url, at: Date.now() };
+  }
+  return c.json({ version: pkg.version, update: release && newer(release.version, pkg.version) ? { version: release.version, url: release.url } : null });
+});
+
+const KeyService = z.enum(Object.keys(KEYS) as [keyof typeof KEYS, ...(keyof typeof KEYS)[]]);
+const BrowserService = z.enum(["github", "vercel", "neon", "fly", "claude", "chatgpt"]);
 app.put("/api/connections/:service", async (c) => {
-  const { key } = await body(c, z.object({ key: z.string().trim().min(10).max(500) }));
-  await connect(Service.parse(c.req.param("service")), key);
+  const { key } = await body(c, z.object({ key: z.string().trim().min(10).max(5000) }));
+  await connect(KeyService.parse(c.req.param("service")), key);
   return c.json(await connections());
 });
 app.delete("/api/connections/:service", async (c) => {
-  const s = c.req.param("service");
-  if (s === "chatgpt") settings.set("chatgpt", false);
-  else vault.delete("provider", KEYS[Service.parse(s)]);
+  disconnect(z.union([KeyService, BrowserService]).parse(c.req.param("service")));
   return c.json(await connections());
 });
-app.post("/api/connections/chatgpt", async (c) => {
-  settings.set("chatgpt", true);
-  const signedIn = await chatgptSignedIn(true);
-  if (!signedIn) codexLogin();
-  return c.json({ signedIn });
-});
-app.get("/api/connections/chatgpt", async (c) => c.json({ signedIn: await chatgptSignedIn(true) }));
+app.post("/api/signin/:service", async (c) => c.json(await signIn(BrowserService.parse(c.req.param("service")), finishSignIn, c.req.query("usage") === "1")));
+app.get("/api/signin/:service", (c) => c.json(signInState(BrowserService.parse(c.req.param("service")))));
+app.delete("/api/signin/:service", (c) => (cancelSignIn(BrowserService.parse(c.req.param("service"))), c.json({ ok: true })));
+
+app.post("/api/sandbox", async (c) => (await prepareSandbox(), c.json(await connections())));
 
 /* ---------- Preferences and model choice ---------- */
 
-const Priority = z.enum(["balanced", "quality", "cheap", "fast"]);
-const readPrefs = () => ({ priority: settings.get("priority", "balanced"), cap: settings.get<number | null>("cap", 5) });
+const PriorityChoice = z.enum(["auto", "balanced", "quality", "cheap", "fast"]);
+const readPrefs = () => ({ priority: settings.get<Choice>("priority", "auto"), cap: settings.get<number | null>("cap", 5), maxAgents: settings.get("maxAgents", 5), parent: parentDir() });
 app.get("/api/prefs", (c) => c.json(readPrefs()));
 app.put("/api/prefs", async (c) => {
-  const p = await body(c, z.object({ priority: Priority, cap: z.number().min(0.1).max(500).nullable() }));
-  settings.set("priority", p.priority);
-  settings.set("cap", p.cap);
+  const p = await body(c, z.object({ priority: PriorityChoice, cap: z.number().min(0.1).max(500).nullable(), maxAgents: z.int().min(1).max(6), parent: z.string().trim().min(1).max(1000) }).partial());
+  if (p.parent !== undefined) {
+    const dir = path.resolve(p.parent.replace(/^~(?=[\\/]|$)/, homedir()));
+    if (!path.isAbsolute(p.parent.replace(/^~/, homedir())) || !existsSync(dir) || !statSync(dir).isDirectory()) throw new Error("There's no folder at that path.");
+    settings.set("parent", dir);
+  }
+  if (p.maxAgents !== undefined) settings.set("maxAgents", p.maxAgents);
+  if (p.priority !== undefined) settings.set("priority", p.priority);
+  if (p.cap !== undefined) settings.set("cap", p.cap);
   return c.json(readPrefs());
 });
 
 const Manual = z.object({ model: z.string(), provider: z.enum(["claude", "openai", "chatgpt", "gemini"]), effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional() });
+const Agents = z.int().min(1).max(6);
 const sizes = new Map<string, { tokens: number; at: number }>();
 app.post("/api/route", async (c) => {
-  const b = await body(c, z.object({ prompt: z.string().max(100_000), repoId: z.string().optional(), mode: z.enum(["create", "edit", "ask"]), priority: Priority.optional() }));
+  const b = await body(c, z.object({ prompt: z.string().max(100_000), repoId: z.string().optional(), mode: z.enum(["create", "edit", "ask"]), priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional() }));
   const providers = await availableProviders();
   const models = MODELS.filter((m) => providers.includes(m.provider)).map((m) => ({ id: m.id, provider: m.provider, label: m.label, efforts: Object.keys(m.ability) }));
   if (!providers.length) return c.json({ route: null, models });
@@ -129,22 +152,27 @@ app.post("/api/route", async (c) => {
   }
   const size = sizeByRules(b.prompt, tokens, b.mode === "create");
   const { priority, cap } = readPrefs();
-  return c.json({ route: choose(toTask(b.mode === "ask" ? { ...size, size: 1 } : size, tokens), providers, b.priority ?? priority as never, { cap: cap ?? undefined }), models });
+  if (providers.includes("chatgpt")) void readPlan();
+  try {
+    return c.json({ route: staff(b.prompt, b.mode, size, tokens, providers, { choice: b.priority ?? priority, agents: b.agents, manual: b.manual, cap: cap ?? undefined }).route, models });
+  } catch (e) {
+    return c.json({ route: null, models, problem: (e as Error).message }); // every account is at its limit
+  }
 });
 
 /* ---------- Repos ---------- */
 
 async function track(dir: string): Promise<Repo> {
-  const full = realpathSync(dir);
+  const full = real(dir);
   if (!statSync(full).isDirectory()) throw new Error("That isn't a folder.");
-  if (full === homedir() || full === "/" || full === realpathSync(DATA_DIR) || full.startsWith(`${realpathSync(DATA_DIR)}/`)) throw new Error("Pick a single project folder.");
+  if (full === homedir() || full === path.parse(full).root || isInside(full, real(DATA_DIR))) throw new Error("Pick a single project folder.");
   const known = repos.byPath(full);
   if (known) return known;
   const analysis = await analyze(full);
   const github = isRepo(full) ? await remoteOf(full) : null;
   const repo = repos.insert({
     id: randomUUID().slice(0, 8), name: path.basename(full), path: full, origin: "imported", description: "", createdAt: Date.now(), github, autoShip: false, template: null, access: null,
-    vercelProjectId: vercelLink(full), neonProjectId: null, liveUrl: null, checkCommand: analysis.checkCommand, neededSecrets: [], analysis, status: null, acceptedFindings: [],
+    vercelProjectId: vercelLink(full), neonProjectId: null, flyApp: null, host: null, liveUrl: null, checkCommand: analysis.checkCommand, neededSecrets: [], analysis, status: null, acceptedFindings: [],
   });
   return refresh(repo.id);
 }
@@ -159,9 +187,9 @@ const vercelLink = (dir: string) => {
 
 /** Git repos in a folder, up to two levels down. */
 app.post("/api/scan", async (c) => {
-  const given = (await body(c, z.object({ folder: z.string().trim().min(1) }))).folder.replace(/^~(?=\/|$)/, homedir());
+  const given = (await body(c, z.object({ folder: z.string().trim().min(1) }))).folder.replace(/^~(?=[\\/]|$)/, homedir());
   if (!path.isAbsolute(given) || !existsSync(given)) throw new Error("There's no folder at that path.");
-  const root = realpathSync(given);
+  const root = real(given);
   const found: { path: string; name: string; git: boolean; tracked: boolean }[] = [];
   const visit = (dir: string, depth: number) => {
     if (found.length >= 200) return;
@@ -180,9 +208,7 @@ app.post("/api/scan", async (c) => {
   return c.json({ root, found: isRepo(root) || !inner.length ? found : inner });
 });
 app.post("/api/pick-folder", (c) =>
-  new Promise<Response>((resolve) => {
-    execFile("/usr/bin/osascript", ["-e", 'tell application "System Events" to activate', "-e", 'POSIX path of (choose folder with prompt "Choose a project folder")'], { timeout: 300_000 }, (e, out) => resolve(c.json({ folder: e ? null : out.trim().replace(/\/$/, "") })));
-  }),
+  pickFolder().then((folder) => c.json({ folder })),
 );
 app.post("/api/repos", async (c) => {
   const { paths } = await body(c, z.object({ paths: z.array(z.string()).min(1).max(50) }));
@@ -194,7 +220,7 @@ app.post("/api/clone", async (c) => {
   const { url } = await body(c, z.object({ url: z.string().trim() }));
   const name = parseGithub(url) ?? (/^[\w.-]+\/[\w.-]+$/.test(url) ? url : null);
   if (!name || name.split("/").some((p) => /^\.*$/.test(p) || p.startsWith("-"))) throw new Error("Enter a GitHub address or owner/name.");
-  const dir = path.join(PARENT_DIR, name.split("/")[1]);
+  const dir = path.join(parentDir(), name.split("/")[1]);
   if (existsSync(dir)) throw new Error(`${path.basename(dir)} already exists in the parent folder. Import that folder instead.`);
   await gh(["repo", "clone", name, dir]);
   return c.json({ repos: [await track(dir)] });
@@ -205,7 +231,7 @@ app.get("/api/repos/:id", async (c) => {
   return c.json({ repo: { ...repo, busy: busy(repo.id) }, runs: runs.forRepo(repo.id), secrets: vault.names(`repo:${repo.id}`) });
 });
 app.patch("/api/repos/:id", async (c) => {
-  const patch = await body(c, z.object({ name: z.string().trim().min(1).max(60), autoShip: z.boolean(), liveUrl: z.string().trim().max(500).nullable(), checkCommand: z.string().trim().max(500).nullable(), access: z.enum(["open", "invite"]) }).partial().strict());
+  const patch = await body(c, z.object({ name: z.string().trim().min(1).max(60), autoShip: z.boolean(), liveUrl: z.string().trim().max(500).nullable(), checkCommand: z.string().trim().max(500).nullable(), access: z.enum(["open", "invite"]), host: z.enum(["vercel", "fly"]).nullable() }).partial().strict());
   if (patch.liveUrl && !web(patch.liveUrl)) throw new Error("The address must start with https:// or http://");
   if (patch.liveUrl === "") patch.liveUrl = null;
   if (patch.checkCommand === "") patch.checkCommand = null;
@@ -246,6 +272,9 @@ const SecretName = z.string().regex(/^[A-Z][A-Z0-9_]{1,80}$/, "Use capitals, dig
 app.put("/api/repos/:id/secrets/:name", async (c) => {
   const repo = theRepo(c.req.param("id"));
   const { value } = await body(c, z.object({ value: z.string().min(1).max(20_000) }));
+  if (isAiKey(c.req.param("name"), value)) throw new Error(`Launchpad doesn't give apps an AI key of yours. ${WHY} Ask for that in the box above.`);
+  // Choosing this one would let you decrypt the AI keys of the people who use the app.
+  if (repo.template && c.req.param("name") === "AI_COOKIE_SECRET") throw new Error("AI_COOKIE_SECRET protects your visitors' AI accounts, so Launchpad makes it and nobody can choose it.");
   vault.set(`repo:${repo.id}`, SecretName.parse(c.req.param("name")), value);
   return c.json({ secrets: vault.names(`repo:${repo.id}`) });
 });
@@ -253,8 +282,25 @@ app.delete("/api/repos/:id/secrets/:name", async (c) => {
   const repo = theRepo(c.req.param("id"));
   const name = SecretName.parse(c.req.param("name"));
   if (repo.vercelProjectId && vault.has("provider", KEYS.vercel)) await vercel.removeEnv(repo.vercelProjectId, name);
+  if (repo.flyApp && vault.has("provider", KEYS.fly)) await fly.setSecrets(repo.flyApp, { [name]: null });
   vault.delete(`repo:${repo.id}`, name);
   return c.json({ secrets: vault.names(`repo:${repo.id}`) });
+});
+const flyApp = (id: string) => {
+  const { flyApp } = theRepo(id);
+  if (!flyApp) throw new Error("This isn't running on Fly.io.");
+  return flyApp;
+};
+app.get("/api/repos/:id/logs", async (c) => c.json({ logs: redact(await fly.logs(flyApp(c.req.param("id")))).slice(-60_000) }));
+app.get("/api/repos/:id/preview", async (c) => c.json(await preview(theRepo(c.req.param("id")).liveUrl, origin)));
+/** Pausing keeps everything. Removing deletes it for good, so the caller has to name the repo. */
+app.post("/api/repos/:id/services", async (c) => {
+  const { action, services, confirm } = await body(c, z.object({ action: z.enum(["pause", "resume", "remove"]), services: z.array(z.enum(["github", "vercel", "neon", "fly"])).min(1), confirm: z.string().optional() }));
+  const repo = theRepo(c.req.param("id"));
+  if (busy(repo.id)) throw new Error("Wait for the current run to finish first.");
+  if (action === "remove" && confirm !== repo.name) throw new Error("Removing needs the repo's name as confirmation.");
+  const failed = await change(repo.id, action, services);
+  return c.json({ repo: await refreshNow(repo.id), failed: failed.map((f) => ({ ...f, error: redact(f.error) })) });
 });
 /** Address and QR code for a phone. Invite-only apps get a link that fills in the code. */
 app.get("/api/repos/:id/share", async (c) => {
@@ -267,22 +313,71 @@ app.get("/api/repos/:id/share", async (c) => {
 app.post("/api/repos/:id/open", async (c) => {
   const repo = theRepo(c.req.param("id"));
   const { where } = await body(c, z.object({ where: z.enum(["finder", "editor"]) }));
-  spawn("/usr/bin/open", where === "finder" ? [repo.path] : ["-a", "Visual Studio Code", repo.path], { stdio: "ignore" });
+  where === "finder" ? openWith(repo.path) : openEditor(repo.path);
   return c.json({ ok: true });
 });
 
+/* ---------- What goes into a prompt ---------- */
+
+const upload = async (c: Context) => {
+  if (Number(c.req.header("content-length") ?? 0) > MAX_FILE) throw new Error("That file is over 25 MB.");
+  return Buffer.from(await c.req.arrayBuffer());
+};
+app.post("/api/files", async (c) => c.json({ file: saveFile(c.req.query("name") ?? "file", await upload(c)) }));
+/** A big picture's smaller version, made in the browser. */
+app.put("/api/files/:id/view", async (c) => (saveView(c.req.param("id"), await upload(c)), c.json({ ok: true })));
+app.get("/api/files/:id", (c) => {
+  const f = findFile(c.req.param("id"));
+  // Only plain pictures are shown. Anything else could be a page with scripts in it.
+  const picture = f.type.startsWith("image/");
+  return c.body(new Uint8Array(dataOf(f.id)), 200, { "content-type": picture ? f.type : "application/octet-stream", "content-disposition": `${picture ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(f.name)}`, "cache-control": "private, max-age=86400" });
+});
+/** For @ and / in the prompt box: the repo's files, and saved commands. */
+app.get("/api/repos/:id/mentions", async (c) => {
+  const repo = theRepo(c.req.param("id"));
+  const files = isRepo(repo.path) ? (await trackedAndNew(repo.path)).filter((f) => !f.split("/").some(isEnv)).slice(0, 20_000) : [];
+  return c.json({ files, commands: commands(repo.path) });
+});
+app.get("/api/commands", (c) => c.json({ files: [], commands: commands() }));
+
 /* ---------- Runs ---------- */
 
+const Files = z.array(z.string()).max(20);
 app.post("/api/runs", async (c) => {
   const req = await body(c, z.object({
-    mode: z.enum(["create", "edit", "ask", "ship"]), repoId: z.string().optional(), prompt: z.string().trim().max(100_000),
-    priority: Priority.optional(), manual: Manual.optional(), access: z.enum(["open", "invite"]).optional(),
+    mode: z.enum(["create", "edit", "ask", "ship"]), repoId: z.string().optional(), prompt: z.string().trim().max(100_000), files: Files.optional(), plan: z.boolean().optional(), follows: z.string().optional(),
+    priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional(), access: z.enum(["open", "invite"]).optional(), kind: z.enum(["web", "service"]).optional(),
   }));
-  if (!req.prompt && req.mode !== "ship") throw new Error("Write what you want first.");
+  if (req.plan && req.mode !== "ask") throw new Error("A plan is made without changing anything.");
+  if (!req.prompt && !req.files?.length && req.mode !== "ship") throw new Error("Write what you want first.");
   return c.json({ run: start(req) });
 });
 app.get("/api/runs/:id", (c) => c.json({ run: runs.get(c.req.param("id")) ?? null }));
 app.post("/api/runs/:id/stop", (c) => (cancel(c.req.param("id")), c.json({ ok: true })));
+/** Adding to a run, or changing it, while it works. */
+const Text = z.object({ text: z.string().trim().min(1).max(50_000) });
+app.post("/api/runs/:id/notes", async (c) => {
+  const { text, files } = await body(c, z.object({ text: z.string().trim().max(50_000), files: Files.optional() }));
+  if (!text && !files?.length) throw new Error("Write what to add first.");
+  return c.json({ run: addNote(c.req.param("id"), text, files) });
+});
+app.put("/api/runs/:id/notes/:note", async (c) => c.json({ run: editNote(c.req.param("id"), c.req.param("note"), (await body(c, Text)).text) }));
+app.delete("/api/runs/:id/notes/:note", (c) => c.json({ run: editNote(c.req.param("id"), c.req.param("note"), null) }));
+app.put("/api/runs/:id/prompt", async (c) => c.json({ run: addNote(c.req.param("id"), (await body(c, Text)).text, [], "edit") }));
+/** Everything running now, and how much of each AI account is left. */
+app.get("/api/running", async (c) => {
+  const providers = await availableProviders();
+  if (providers.includes("chatgpt")) void readPlan();
+  const going = runs.recent(100).filter((r) => r.state === "running");
+  return c.json({ runs: going.map((r) => ({ ...r, repoName: r.repoId ? (repos.get(r.repoId)?.name ?? null) : null, step: events.step(r.id) })), usage: usage(providers) });
+});
+/** The hosting accounts take a few seconds to answer, so they're asked separately and rarely. */
+app.get("/api/usage", async (c) => c.json({ hosts: await hostUsage(c.req.query("fresh") === "1") }));
+app.put("/api/budgets/:provider", async (c) => {
+  const { amount } = await body(c, z.object({ amount: z.number().min(1).max(100_000).nullable() }));
+  setBudget(z.enum(["claude", "openai", "gemini"]).parse(c.req.param("provider")), amount);
+  return c.json({ usage: usage(await availableProviders()) });
+});
 app.post("/api/runs/:id/undo", async (c) => c.json(await undo(c.req.param("id"))));
 app.post("/api/runs/:id/rate", async (c) => {
   rate(c.req.param("id"), (await body(c, z.object({ feedback: z.enum(["good", "bad"]) }))).feedback);
@@ -329,17 +424,30 @@ app.use("*", serveStatic({ root: path.relative(process.cwd(), dist) || "." }));
 app.get("*", (c) => c.html(readFileSync(path.join(dist, "index.html"), "utf8")));
 
 recoverInterrupted();
+sweepFiles();
+// Remember where a source checkout keeps its apps, so the desktop app uses the same folder.
+if (!DESKTOP && !process.env.LAUNCHPAD_PARENT && !settings.get("parent", null)) settings.set("parent", parentDir());
 const server = serve({ fetch: app.fetch, hostname: HOST, port: PORT }, () => {
   const url = `${origin}/?k=${token}`;
   console.log(`\nLaunchpad is running at ${origin}`);
   console.log("If the page says it isn't signed in, open this link once (it works like a password, so don't share it):");
   console.log(`  ${url}\n`);
-  if (!process.env.LAUNCHPAD_NO_OPEN) spawn("/usr/bin/open", [url], { stdio: "ignore" });
+  if (!process.env.LAUNCHPAD_NO_OPEN) openWith(url);
 });
 server.on("error", (e: NodeJS.ErrnoException) => {
   console.error(e.code === "EADDRINUSE" ? `Port ${PORT} is in use. Launchpad may already be running at ${origin}; otherwise start it with LAUNCHPAD_PORT=4322 npm start.` : e);
   process.exit(1);
 });
 setInterval(() => void refreshAll(5 * 60_000), 60_000).unref();
+let leaving = false;
+const leave = () => {
+  if (leaving) return;
+  leaving = true;
+  void stopAll().finally(() => process.exit(0));
+};
+for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, leave);
+// The desktop app says "quit" when it closes; if it crashes, the channel just ends.
+process.on("message", (m) => m === "quit" && leave());
+process.on("disconnect", leave);
 process.on("unhandledRejection", (e) => console.error("Unhandled:", redact(String((e as Error)?.stack ?? e))));
 

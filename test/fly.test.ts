@@ -1,0 +1,113 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { expect, test } from "vitest";
+import { launch } from "./harness.ts";
+import { gitRepo, patient } from "./helpers.ts";
+
+const app = launch();
+const { call, parent, remotes, runTo } = app;
+const deploys = () => (existsSync(path.join(remotes, "fly-deploys")) ? readFileSync(path.join(remotes, "fly-deploys"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { args: string[]; files: string[] }) : []);
+
+const MAIN = `import { every, need, start, store } from "./service.ts";
+every("Play", "1m", async () => {
+  if (!need("LICHESS_TOKEN")) return "No token yet";
+  store.set("games", store.get("games", 0) + 1);
+});
+start();
+`;
+let repoId = "";
+
+test("one prompt becomes a checked, running bot on Fly.io, once Fly.io is connected", { timeout: patient(240_000) }, async () => {
+  expect((await call("PUT", "/api/connections/claude", { key: "fake-claude-key-0123456789" })).status).toBe(200);
+  app.plan = { kind: "service", name: "Taken", slug: "taken", description: "Plays chess on Lichess.", backend: true, access: "invite", secrets: [{ name: "LICHESS_TOKEN", why: "to play as the bot" }], brief: ["Accept rapid games"], level: 3, size: 3, parts: 1 };
+  app.script = ({ n }) => [{ calls: [{ name: "write_file", input: { path: "src/main.ts", content: MAIN } }] }, { text: "The bot plays." }][n] ?? { text: "Extra." };
+  const first = await runTo({ mode: "create", prompt: "an online chess bot" });
+  expect(first.run.error).toBeNull();
+  expect(first.run.needs).toEqual(["fly"]);
+  expect(deploys()).toEqual([]);
+  repoId = first.run.repoId!;
+  const dir = path.join(parent, "taken");
+  expect(readFileSync(path.join(dir, "fly.toml"), "utf8")).toMatch(/primary_region = "[a-z]{3}"/);
+  // A backend was planned, but these have their own storage: no accounts, no Postgres.
+  expect(existsSync(path.join(dir, "db"))).toBe(false);
+
+  // The browser sign-in, start to finish: a narrower token is kept and the sign-in itself is thrown away.
+  await call("POST", "/api/signin/fly");
+  for (let i = 0; i < 100 && (await call("GET", "/api/signin/fly")).json.state !== "done"; i++) await new Promise((r) => setTimeout(r, 100));
+  expect((await call("GET", "/api/signin/fly")).json).toEqual({ state: "done" });
+  expect((await call("GET", "/api/connections")).json.fly).toMatchObject({ ok: true, account: "Tester" });
+
+  await call("PUT", `/api/repos/${repoId}/secrets/LICHESS_TOKEN`, { value: "lichess-secret-value" });
+  writeFileSync(path.join(dir, ".env"), "LOCAL=only");
+  const { run, events } = await runTo({ mode: "ship", repoId, prompt: "" });
+  expect(run.error).toBeNull();
+  expect(run.needs).toEqual([]);
+  expect(run.url).toBe(`http://127.0.0.1:${app.services.port}`);
+  const name = app.services.seen.fly.apps.at(-1)!;
+  expect(name).toMatch(/^taken-[a-z0-9]+$/); // names are shared by everyone on Fly.io
+  const [d] = deploys();
+  expect(d.args).toEqual(expect.arrayContaining(["--app", name, "--remote-only", "--ha=false"]));
+  expect(d.files).toEqual(expect.arrayContaining(["Dockerfile", "fly.toml", path.join("src", "main.ts")]));
+  expect(d.files.filter((f) => f === ".env" || f.startsWith("node_modules") || f.startsWith(".git" + path.sep))).toEqual([]);
+  expect(app.services.seen.fly.secrets).toEqual({ LICHESS_TOKEN: "lichess-secret-value" });
+  expect([...app.services.seen.fly.auth].every((a) => a.startsWith("FlyV1 fm2_"))).toBe(true);
+  expect(events.some((e) => e.type === "notice" && /about \$2\.19 a month/.test(e.data.text))).toBe(true);
+  const kept = JSON.stringify(events) + JSON.stringify(app.services.seen.requests.filter((r) => r.path.startsWith("/anthropic")));
+  expect(kept).not.toMatch(/lichess-secret-value|fm2_/);
+});
+
+test("its log can be read without showing keys, and it can be stopped and started", async () => {
+  const { logs } = (await call("GET", `/api/repos/${repoId}/logs`)).json;
+  expect(logs).toContain("app log line");
+  expect(logs).not.toContain("fm2_");
+  app.services.seen.power.length = 0;
+  const paused = (await call("POST", `/api/repos/${repoId}/services`, { action: "pause", services: ["fly"] })).json.repo;
+  expect(paused).toMatchObject({ paused: ["fly"], status: { health: null } });
+  expect(paused.status.deployments[0]).toMatchObject({ source: "fly", state: "canceled" });
+  const resumed = (await call("POST", `/api/repos/${repoId}/services`, { action: "resume", services: ["fly"] })).json.repo;
+  expect(resumed.paused).toEqual([]);
+  expect(resumed.status.deployments[0].state).toBe("ready");
+  expect(app.services.seen.power).toEqual(["fly cordon", "fly uncordon"]);
+  await call("DELETE", `/api/repos/${repoId}/secrets/LICHESS_TOKEN`);
+  expect(app.services.seen.fly.secrets).toEqual({ LICHESS_TOKEN: null });
+});
+
+test("a failed deploy goes back to be fixed, and an oversized machine is refused", { timeout: patient(120_000) }, async () => {
+  const dir = path.join(parent, "taken");
+  writeFileSync(path.join(remotes, "fly-fail"), "");
+  let step = 0;
+  app.script = ({ body }) => (JSON.stringify(body.messages).includes("deploying it to Fly.io fails") && !step++ ? { calls: [{ name: "write_file", input: { path: "src/fix.ts", content: "export const fixed = true;\n" } }] } : { text: "Fixed." });
+  const { run } = await runTo({ mode: "ship", repoId, prompt: "" });
+  expect(run.error).toBeNull();
+  expect(execFileSync("git", ["log", "--format=%s", "-1"], { cwd: dir, encoding: "utf8" })).toBe("Fix the Fly.io deploy\n");
+  expect(deploys()).toHaveLength(3);
+
+  const toml = readFileSync(path.join(dir, "fly.toml"), "utf8");
+  writeFileSync(path.join(dir, "fly.toml"), toml.replace("256mb", "16gb"));
+  expect((await runTo({ mode: "ship", repoId, prompt: "" })).run.error).toMatch(/more than 2 GB/);
+  expect(deploys()).toHaveLength(3);
+});
+
+test("an imported bot with no web address deploys without its folder being touched", { timeout: patient(60_000) }, async () => {
+  const dir = gitRepo({ "requirements.txt": "discord.py\n", "bot.py": "print('hi')\n" });
+  const [repo] = (await call("POST", "/api/repos", { paths: [dir] })).json.repos;
+  expect(repo.analysis).toMatchObject({ target: "fly", automatic: true });
+  const { run, events } = await runTo({ mode: "ship", repoId: repo.id, prompt: "" });
+  expect(run.error).toBeNull();
+  expect(run.url).toBeNull();
+  expect(events.some((e) => e.type === "notice" && e.data.text === "It's running on Fly.io.")).toBe(true);
+  expect(deploys().at(-1)!.files).toEqual(["Dockerfile", "bot.py", "fly.toml", "requirements.txt"]);
+  expect(existsSync(path.join(dir, "Dockerfile"))).toBe(false);
+  // The person can send it elsewhere.
+  expect((await call("PATCH", `/api/repos/${repo.id}`, { host: "vercel" })).json.repo.host).toBe("vercel");
+  expect((await runTo({ mode: "ship", repoId: repo.id, prompt: "" })).run.needs).toEqual(["vercel"]);
+});
+
+test("removing it from Fly.io deletes that app and nothing else", async () => {
+  const before = (await call("GET", `/api/repos/${repoId}`)).json.repo;
+  const { repo, failed } = (await call("POST", `/api/repos/${repoId}/services`, { action: "remove", services: ["fly"], confirm: before.name })).json;
+  expect(failed).toEqual([]);
+  expect(repo).toMatchObject({ flyApp: null, liveUrl: null, github: before.github });
+  expect(app.services.seen.gone).toEqual([before.flyApp]);
+});

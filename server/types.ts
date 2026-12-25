@@ -4,11 +4,15 @@ export type Provider = "claude" | "openai" | "chatgpt" | "gemini";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type Mode = "create" | "edit" | "ask" | "ship";
 export type Priority = "balanced" | "quality" | "cheap" | "fast";
+/** What the composer sends: "auto" lets Launchpad read the priority from the request. */
+export type Choice = Priority | "auto";
 export type Access = "open" | "invite";
+/** A site or app people open, or a program that keeps running by itself. */
+export type Kind = "web" | "service";
 
 export interface Analysis {
   stack: string[];
-  target: "vercel" | "vercel-neon" | "vercel-supabase" | "container" | "streamlit" | "none";
+  target: "vercel" | "vercel-neon" | "vercel-supabase" | "fly" | "container" | "streamlit" | "none";
   title: string;
   why: string;
   steps: string[];
@@ -22,7 +26,7 @@ export interface Analysis {
 
 export interface Deployment {
   id: string;
-  source: "vercel" | "github";
+  source: "vercel" | "github" | "fly";
   state: "ready" | "building" | "error" | "canceled";
   environment: string;
   url: string | null;
@@ -30,6 +34,12 @@ export interface Deployment {
   commit: string | null;
   createdAt: number;
 }
+
+/** The outside services a repo can live on, each of which can be paused or removed. */
+export type HostedService = "github" | "vercel" | "neon" | "fly";
+
+/** Whether an app has something to look at, and whether it lets another page show it. */
+export interface Preview { url: string | null; page: boolean; allowed: boolean }
 
 export interface RepoStatus {
   checkedAt: number;
@@ -54,17 +64,58 @@ export interface Repo {
   createdAt: number;
   github: string | null;
   autoShip: boolean;
-  template: "base" | "fullstack" | null;
+  template: "base" | "fullstack" | "service" | null;
   access: Access | null;
   vercelProjectId: string | null;
   neonProjectId: string | null;
+  flyApp?: string | null;
+  /** Where the person wants it to run, when that isn't the recommendation. */
+  host?: "vercel" | "fly" | null;
   liveUrl: string | null;
+  /** Nothing ships while any of these is paused. */
+  paused?: HostedService[];
   checkCommand: string | null;
   neededSecrets: { name: string; why: string }[];
   analysis: Analysis | null;
   status: RepoStatus | null;
   acceptedFindings: string[];
 }
+
+/** One allowance that refills, such as ChatGPT's five hours. */
+export interface LimitWindow { name: string; used: number; minutes: number | null; resetsAt: number | null }
+export interface Usage {
+  provider: Provider;
+  label: string;
+  windows: LimitWindow[];
+  /** Dollars Launchpad has spent there this month. Null for a plan. */
+  spent: number | null;
+  budget: number | null;
+  full: boolean;
+  fullUntil: number | null;
+  /** Running out faster than it refills, so Auto holds back. */
+  low: boolean;
+}
+
+/** What a hosting account has used and what it's allowed, as far as the service will say. */
+export interface HostUsage {
+  service: HostedService;
+  label: string;
+  plan: string | null;
+  /** `used` and `limit` share a unit. No limit means it's only counted, or billed. */
+  items: { name: string; used: number; limit: number | null; unit: string }[];
+  /** When it refills, and anything else worth knowing. */
+  note: string | null;
+  /** Where the service shows all of it. */
+  link: string;
+  /** One click would let Launchpad read it. */
+  allow?: boolean;
+}
+
+/** Something the person added, or a new wording of the request, while the run was going. */
+export interface Note { id: string; kind: "add" | "edit"; text: string; at: number; read: boolean; files?: Attached[] }
+
+/** A picture or file added to a prompt. */
+export interface Attached { id: string; name: string; type: string; size: number }
 
 export interface Candidate {
   model: string;
@@ -75,6 +126,8 @@ export interface Candidate {
   cost: number;
   minutes: number;
   extraPrompts: number;
+  /** The cost with how scarce the account is priced in. Only for comparing. */
+  price?: number;
   /** Total expected dollars to finish, with time and follow-up prompts priced in. Lower is better. */
   score: number;
 }
@@ -85,16 +138,46 @@ export interface Route {
   difficulty: number;
   reason: string;
   manual: boolean;
+  /** What was optimised for, and why, when Launchpad chose that itself. */
+  priority?: Priority;
+  priorityWhy?: string | null;
+  /** Agents to use, and how each team size compared. */
+  agents?: number;
+  crews?: Crew[];
+}
+
+/** One way to staff a task: a single agent, or a lead with helpers working in parallel. */
+export interface Crew {
+  agents: number;
+  success: number;
+  cost: number;
+  minutes: number;
+  score: number;
+}
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  task: string;
+  model: string;
+  state: "working" | "done" | "failed";
+  summary: string | null;
+  files: string[];
 }
 
 export type RunState = "running" | "succeeded" | "failed" | "cancelled";
-export type Stage = "plan" | "scaffold" | "build" | "check" | "commit" | "database" | "hosting" | "deploy" | "live";
+export type Stage = "plan" | "scaffold" | "split" | "team" | "build" | "check" | "commit" | "database" | "hosting" | "deploy" | "live";
 
 export interface Run {
   id: string;
   repoId: string | null;
   mode: Mode;
   prompt: string;
+  files?: Attached[];
+  /** The run was asked for a plan to approve, not for the work itself. */
+  plan?: boolean;
+  /** The run whose plan this one carries out. */
+  follows?: string;
   state: RunState;
   stage: Stage | null;
   stages: Stage[];
@@ -111,6 +194,10 @@ export interface Run {
   /** Commit holding the working tree as the run left it. */
   after: string | null;
   changed: string[];
+  team?: TeamMember[];
+  notes?: Note[];
+  /** The run that took over whatever was added too late for this one. */
+  next?: string;
   undone: boolean;
   needs: string[];
   feedback: "good" | "bad" | null;
@@ -120,20 +207,33 @@ export interface Run {
 export type RunEvent = { seq: number; at: number } & (
   | { type: "stage"; data: { stage: Stage; detail?: string } }
   | { type: "route"; data: Route }
-  | { type: "text"; data: { text: string } }
-  | { type: "thinking"; data: { text: string } }
-  | { type: "tool"; data: { name: string; detail: string; ok: boolean; output?: string } }
+  | { type: "text"; data: { text: string; agent?: string } }
+  | { type: "thinking"; data: { text: string; agent?: string } }
+  | { type: "tool"; data: { name: string; detail: string; ok: boolean; output?: string; agent?: string } }
+  | { type: "note"; data: { text: string; kind: Note["kind"]; files?: Attached[] } }
   | { type: "log"; data: { text: string } }
-  | { type: "notice"; data: { text: string; tone: "info" | "warn" | "error" } }
+  | { type: "notice"; data: { text: string; tone: "info" | "warn" | "error"; agent?: string } }
   | { type: "done"; data: { state: RunState } }
 );
 
-export interface Connections {
-  github: { ok: boolean; account: string | null };
-  claude: boolean;
-  openai: boolean;
-  gemini: boolean;
-  chatgpt: { installed: boolean; signedIn: boolean; enabled: boolean };
-  vercel: { ok: boolean; account: string | null };
-  neon: { ok: boolean; account: string | null };
+export interface Connection {
+  ok: boolean;
+  account: string | null;
+  /** How it's connected, when both ways exist. */
+  via: "browser" | "key" | null;
+  /** An account this computer is already signed in to, usable with one click. */
+  ready: string | null;
+}
+export type Service = "github" | "claude" | "chatgpt" | "openai" | "gemini" | "vercel" | "neon" | "fly";
+export type Connections = Record<Service, Connection> & {
+  /** Why model-written commands can't run on this computer, if they can't. */
+  sandbox: string | null;
+  /** True when one click, plus the system's own approval, sets it up. */
+  sandboxFixable: boolean;
+};
+export interface SignIn {
+  state: "idle" | "preparing" | "waiting" | "done" | "failed";
+  url?: string;
+  code?: string;
+  error?: string;
 }

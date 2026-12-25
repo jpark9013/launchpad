@@ -1,15 +1,24 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { db } from "./db.ts";
+import { OS } from "./platform.ts";
 
 /**
- * Secrets are AES-256-GCM encrypted in SQLite; the key is in the macOS Keychain.
+ * Secrets are AES-256-GCM encrypted in SQLite; the key is in the macOS Keychain, or on Windows and Linux in the
+ * credential store the desktop app unlocks.
  * Scope and name are authenticated, so a row copied to another repo's scope won't decrypt.
  */
+/** The desktop app unlocks the key and sends it down stdin, where other programs can't see it. */
+const fromDesktop = process.env.LAUNCHPAD_KEY_STDIN ? Buffer.from(readFileSync(0, "utf8").trim(), "hex") : null;
+if (fromDesktop && fromDesktop.length !== 32) throw new Error("The desktop app sent an unusable key.");
+
 const SERVICE = "launchpad-master-key";
 
 function masterKey(): Buffer {
   if (process.env.LAUNCHPAD_MASTER_KEY) return Buffer.from(process.env.LAUNCHPAD_MASTER_KEY, "hex");
+  if (fromDesktop) return fromDesktop;
+  if (OS !== "mac") throw new Error("Start Launchpad from its desktop app, which keeps the encryption key in this computer's own credential store.");
   const found = spawnSync("/usr/bin/security", ["find-generic-password", "-a", "launchpad", "-s", SERVICE, "-w"], { encoding: "utf8" });
   if (found.status === 0) return Buffer.from(found.stdout.trim(), "hex");
   // 44 = not found. Anything else (locked, denied) must not silently mint a new key over old data.

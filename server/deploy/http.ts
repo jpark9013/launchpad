@@ -35,7 +35,8 @@ export async function api<T>(service: string, url: string, token: string, init: 
     const text = await res.text();
     const json = text ? safeParse(text) : {};
     if (!res.ok) {
-      const e = json?.error ?? json ?? {};
+      // Most send an object; Fly.io sends just the words.
+      const e = typeof json?.error === "string" ? { message: json.error } : (json?.error ?? json ?? {});
       throw new ApiError(service, res.status, e.code ?? String(res.status), e.message ?? `request failed (${res.status})`);
     }
     return json as T;

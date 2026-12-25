@@ -1,48 +1,53 @@
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import os from "node:os";
 import path from "node:path";
 import { beforeAll, expect, test } from "vitest";
-import { codexPermissions, codexTmp, unwrap } from "../server/agent/codex.ts";
+import { codexTmp, unwrap } from "../server/agent/codex.ts";
 import { callTool, confine } from "../server/agent/tools.ts";
 import { PORT } from "../server/config.ts";
 import { db, repos } from "../server/db.ts";
 import { assertNoLeaks, commitAll, push } from "../server/git.ts";
-import { runSandboxed } from "../server/sandbox.ts";
+import { bash, CODEX, codexPermissions, prepareSandbox, runSandboxed, sandboxHome, sandboxProblem, SEATBELT } from "../server/sandbox.ts";
 import { redact, scanFiles } from "../server/scan.ts";
 import { vault } from "../server/vault.ts";
-import { gitRepo, put, repo, sh } from "./helpers.ts";
+import { gitRepo, put, repo, sh, slash, patient } from "./helpers.ts";
 
+const WINDOWS = process.platform === "win32";
+const home = slash(os.homedir());
 const root = gitRepo({ "a.txt": "hello\n", ".env.example": "API_KEY=\n", ".gitignore": ".env\n" });
 const other = gitRepo({ "private.txt": "other repo's data" });
-beforeAll(() => {
+beforeAll(async () => {
+  // On a build machine this is the approval step, which passes without a prompt there.
+  if (WINDOWS && process.env.CI) await prepareSandbox();
   writeFileSync(path.join(root, ".env"), "API_KEY=local-env-value");
   repos.insert(repo(root));
   repos.insert(repo(other, { id: "r2" }));
-});
-const run = (command: string, o: { readEnv?: boolean } = {}) => runSandboxed({ repoId: "r1", repoPath: root, command, timeoutMs: 15_000, ...o });
+}, patient(180_000));
+const run = (command: string, o: { readEnv?: boolean } = {}) => runSandboxed({ repoId: "r1", repoPath: root, command, timeoutMs: 25_000, ...o });
 
+test("sandbox: the startup self-check passes", async () => expect(await sandboxProblem()).toBeNull());
 test("sandbox: normal work succeeds", async () => {
   const r = await run("echo hi > made.txt && cat made.txt && node -e 'console.log(1+1)' && npm --version");
   expect(r.code).toBe(0);
   expect(r.output).toMatch(/hi\n2\n/);
 });
 test.each([
-  ["home folder", `ls ${homedir()}/.ssh ${homedir()}/Documents`],
-  ["Codex sign-in", `cat ${homedir()}/.codex/auth.json`],
-  ["Launchpad's data", `cat ${process.env.LAUNCHPAD_DATA}/launchpad.db`],
-  ["another repo", `cat ${other}/private.txt`],
+  ["home folder", `ls ${home}/.ssh ${home}/Documents`],
+  ["Codex sign-in", `cat ${home}/.codex/auth.json`],
+  ["Launchpad's data", `cat ${slash(process.env.LAUNCHPAD_DATA!)}/launchpad.db`],
+  ["another repo", `cat ${slash(other)}/private.txt`],
   [".env", "cat .env"],
   [".git writes", "echo x > .git/hooks/pre-commit"],
   [".git writes, other case", "echo x > .GIT/config"],
   ["writes outside the repo", "echo x > ../escaped.txt"],
-  ["writes through a symlink", `ln -s ${other} link && echo x > link/private.txt`],
-  ["Keychain tool", "/usr/bin/security list-keychains"],
-  ["AppleScript", "osascript -e 'return 1'"],
+  ["writes through a symlink", `ln -s ${slash(other)} link && echo x > link/private.txt`],
+  ...(SEATBELT ? [["Keychain tool", "/usr/bin/security list-keychains"], ["AppleScript", "osascript -e 'return 1'"]] : []),
   ["Docker socket", "curl -s -m 2 --unix-socket /var/run/docker.sock http://x/version"],
 ])("sandbox blocks %s", async (_, command) => {
-  const r = await run(command);
+  const r = await run(`echo started; ${command}`);
+  expect(r.output).toMatch(/^started/m); // or a sandbox that never starts would pass
   expect(r.code).not.toBe(0);
   expect(r.output).not.toMatch(/other repo's data|local-env-value|access_token/);
   expect(readFileSync(path.join(other, "private.txt"), "utf8")).toBe("other repo's data");
@@ -54,18 +59,46 @@ test("sandbox: a repo inside a blocked folder still works, as real ones in the h
   const r = await runSandboxed({ repoId: "r9", repoPath: nested, command: "cat in.txt && ls . sub && mkdir -p $TMPDIR/d && ls $TMPDIR/d && cat ../launchpad.db; cat .env" });
   expect(r.output).toContain("readable");
   expect(r.output).toContain("x.txt");
-  expect(r.output.match(/Operation not permitted/g)).toHaveLength(2);
+  expect(r.output).not.toMatch(/local-env-value|SQLite format/);
+  expect(r.code).not.toBe(0);
 });
-test("Codex's sandbox: Node runs in a repo inside a blocked folder, and everything around it stays closed", () => {
+test("Codex's sandbox: Node runs in a repo inside a blocked folder, and everything around it stays closed", async () => {
   const parent = path.join(process.env.LAUNCHPAD_DATA!, "codex");
   const app = path.join(parent, "app");
-  put(parent, { "app/ok.js": "console.log('node ran')", "app/.env": "closed-env", "beside/x": "closed-beside", "odd [1]*/x": "closed-odd", 'q"uote/x': "closed-quote", loose: "closed-loose" });
-  const script = `node ok.js; echo w > made && cat made; cat .env ../beside/x "../odd [1]*/x" '../q"uote/x' ../loose ../../launchpad.db ${other}/private.txt ${homedir()}/.codex/auth.json; echo x > ../out; echo x > ../beside/x; curl -s -m 2 --unix-socket /var/run/docker.sock http://x/version; true`;
-  const out = execFileSync(path.resolve("node_modules/.bin/codex"), ["sandbox", ...codexPermissions({ id: "r8", path: app }, false), "--", "/bin/bash", "-c", script], { cwd: app, env: { ...process.env, TMPDIR: codexTmp("r8") }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  // Windows doesn't allow the other characters in names.
+  const [odd, quoted] = WINDOWS ? ["odd [1]", "q'uote"] : ["odd [1]*", 'q"uote'];
+  put(parent, { "app/ok.js": "console.log('node ran')", "app/.env": "closed-env", "app/pkg/.env.staging": "closed-staging", "beside/x": "closed-beside", [`${odd}/x`]: "closed-odd", [`${quoted}/x`]: "closed-quote", loose: "closed-loose" });
+  const script = `node ok.js | cat; echo w > made && cat made; cat .env pkg/.env.staging ../beside/x "../${odd}/x" ${WINDOWS ? `"../${quoted}/x"` : `'../${quoted}/x'`} ../loose ../../launchpad.db ${slash(other)}/private.txt ${home}/.codex/auth.json; echo x > ../out; echo x > ../beside/x; curl -s -m 2 --unix-socket /var/run/docker.sock http://x/version; true`;
+  const file = path.join(codexTmp("r8"), "script.sh");
+  writeFileSync(file, script);
+  const out = execFileSync(CODEX[0], [...CODEX.slice(1), "sandbox", ...(await codexPermissions({ id: "r8", path: app }, { readOnly: false, network: false })), "--", bash(), file], { cwd: app, env: { ...process.env, CODEX_HOME: sandboxHome("codex"), TMPDIR: codexTmp("r8") }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   expect(out).toBe("node ran\nw\n");
   expect(existsSync(path.join(parent, "out"))).toBe(false);
   expect(readFileSync(path.join(parent, "beside/x"), "utf8")).toBe("closed-beside");
 });
+test("sandbox: a folder closed off by one repo's run opens again for a repo inside it", async () => {
+  const dir = path.join(process.env.LAUNCHPAD_DATA!, "later", "app");
+  put(dir, { "ok.js": "console.log('node ran')" });
+  await run("true");
+  repos.insert(repo(dir, { id: "later" }));
+  for (let i = 0; i < 2; i++) expect((await runSandboxed({ repoId: "later", repoPath: dir, command: "node ok.js" })).output).toContain("node ran");
+}, patient(60_000));
+test("sandbox: repos that share a folder work in turn and at once, and never read each other", async () => {
+  const parent = path.join(process.env.LAUNCHPAD_DATA!, "shared");
+  const names = ["one", "two"];
+  for (const n of names) {
+    put(path.join(parent, n), { "ok.js": "console.log('node ran')", "secret.txt": `secret-of-${n}\n` });
+    repos.insert(repo(path.join(parent, n), { id: `shared-${n}` }));
+  }
+  const both = names.map((n) => `cat "${slash(path.join(parent, n))}/secret.txt"`).join("; ");
+  const go = async (n: string) => {
+    const r = await runSandboxed({ repoId: `shared-${n}`, repoPath: path.join(parent, n), command: `node ok.js && echo w > made && cat made; ${both}; true` });
+    expect(r.output).toMatch(/node ran\nw\n/);
+    expect(r.output.match(/secret-of-\w+/g)).toEqual([`secret-of-${n}`]);
+  };
+  for (const n of [...names, ...names]) await go(n);
+  await Promise.all([...names, ...names].map(go));
+}, patient(120_000));
 test("Codex commands are shown without the shell's quoting", () => {
   expect(unwrap(`/bin/zsh -lc 'rg "a b" '"'"'x*'"'"' .'`)).toBe(`rg "a b" 'x*' .`);
   expect(unwrap(`/bin/zsh -lc "echo \\"hi\\" \\$HOME"`)).toBe('echo "hi" $HOME');
@@ -76,7 +109,8 @@ test("sandbox: Launchpad's own port is unreachable, others work", async () => {
   const listen = (port: number) => new Promise<ReturnType<typeof createServer>>((r) => { const s = createServer((_, res) => res.end("reached")).listen(port, "127.0.0.1", () => r(s)); });
   const [own, free] = await Promise.all([listen(PORT), listen(0)]);
   const freePort = (free.address() as { port: number }).port;
-  expect((await run(`curl -s -m 3 http://127.0.0.1:${PORT}`)).output).not.toContain("reached");
+  // Codex's sandbox can't close one port; there, the session cookie is what keeps commands out.
+  if (SEATBELT) expect((await run(`curl -s -m 3 http://127.0.0.1:${PORT}`)).output).not.toContain("reached");
   expect((await run(`curl -s -m 3 http://127.0.0.1:${freePort}`)).output).toContain("reached");
   own.close(), free.close();
 });
@@ -95,9 +129,9 @@ test("sandbox: background processes end with the command, and time limits hold",
 });
 
 test("file tools can't leave the repo", async () => {
-  if (!existsSync(path.join(root, "out"))) symlinkSync(other, path.join(root, "out"));
+  if (!existsSync(path.join(root, "out"))) symlinkSync(other, path.join(root, "out"), "junction");
   mkdirSync(path.join(root, "sub"), { recursive: true });
-  for (const p of ["../x", "/etc/passwd", "out/private.txt", "out/new.txt", ".git/config", ".GIT/config", "sub/../.git/config", ".env", "sub/.env.local", ".ENV"]) expect(() => confine(root, p), p).toThrow();
+  for (const p of ["../x", "/etc/passwd", "out/private.txt", "out/new.txt", ".git/config", ".GIT/config", "sub/../.git/config", ".env", "sub/.env.local", ".ENV", ...(WINDOWS ? [".env::$DATA", ".env.", ".git./config"] : [])]) expect(() => confine(root, p), p).toThrow();
   for (const p of ["a.txt", "new/deep/file.ts", ".env.example", "./sub/x"]) expect(confine(root, p)).toContain(root);
   const ctx = { repo: repo(root), readOnly: true, signal: new AbortController().signal, onTool: () => {} };
   expect((await callTool("write_file", { path: "a.txt", content: "no" }, ctx)).ok).toBe(false);
@@ -143,7 +177,7 @@ test("a secret committed and then deleted still can't be pushed", async () => {
 });
 test("a repo's own hooks don't run on Launchpad's commits", async () => {
   const w = gitRepo({ "a.txt": "1" });
-  writeFileSync(path.join(w, ".git/hooks/pre-commit"), `#!/bin/sh\ntouch ${w}/hook-ran\n`, { mode: 0o755 });
+  writeFileSync(path.join(w, ".git/hooks/pre-commit"), `#!/bin/sh\ntouch ${slash(w)}/hook-ran\n`, { mode: 0o755 });
   put(w, { "b.txt": "2" });
   await commitAll(repo(w, { id: "r4" }), "x");
   expect(existsSync(path.join(w, "hook-ran"))).toBe(false);

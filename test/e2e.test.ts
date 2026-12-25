@@ -1,79 +1,23 @@
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { homedir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, expect, test } from "vitest";
-import type { Run, RunEvent } from "../server/types.ts";
-import { fakes, type Script } from "./fakes.ts";
-import { gitRepo, tmp } from "./helpers.ts";
+import { expect, test } from "vitest";
+import type { Run } from "../server/types.ts";
+import { launch } from "./harness.ts";
+import { gitRepo, put, slash, patient } from "./helpers.ts";
 
-const parent = tmp();
-const remotes = tmp();
-const bin = tmp();
-const PORT = 20_000 + Math.floor(Math.random() * 20_000);
-const base = `http://127.0.0.1:${PORT}`;
-let services: Awaited<ReturnType<typeof fakes>>;
-let server: ChildProcess;
-let serverLog = "";
-let token = "";
-let script: Script = () => ({ text: "Done." });
-let plan: object = {};
-
-const call = async (method: string, url: string, body?: unknown, headers: Record<string, string> = {}) => {
-  const r = await fetch(base + url, { method, redirect: "manual", headers: { cookie: `launchpad=${token}`, "x-launchpad": "1", "content-type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
-  const text = await r.text();
-  return { status: r.status, json: text.startsWith("{") ? JSON.parse(text) : text };
-};
-async function runTo(body: object): Promise<{ run: Run; events: RunEvent[] }> {
-  const started = await call("POST", "/api/runs", body);
-  expect(started.json.error).toBeUndefined();
-  const id = started.json.run.id;
-  // Reading the stream to its end is also the test that it ends.
-  const text = await (await fetch(`${base}/api/runs/${id}/events`, { headers: { cookie: `launchpad=${token}` } })).text();
-  const events = text.split("\n").filter((l) => l.startsWith("data: {")).map((l) => JSON.parse(l.slice(6)) as RunEvent);
-  const { run } = (await call("GET", `/api/runs/${id}`)).json;
-  if (process.env.SHOW && run.error) console.log(run.error, events.findLast((e) => e.type === "tool" && e.data.name === "check")?.data);
-  return { run, events };
-}
-
-beforeAll(async () => {
-  services = await fakes((t) => script(t), () => plan);
-  // A fake `gh`: one account, repos that are plain folders, no network.
-  writeFileSync(path.join(bin, "gh"), `#!/bin/bash
-case "$1 $2" in
-  "api user") echo tester;;
-  "api repos/"*) [ -d "${remotes}/\${2#repos/}.git" ] && echo "" || exit 1;;
-  "repo create") echo "$@" >> "${remotes}/created"; git init -q --bare "${remotes}/$3.git";;
-  "repo edit") echo "$@" >> "${remotes}/edited";;
-  *) exit 1;;
-esac`, { mode: 0o755 });
-  mkdirSync(path.join(remotes, "tester"));
-  const fake = (s: string) => `http://127.0.0.1:${services.port}/${s}`;
-  server = spawn(process.execPath, ["server/index.ts"], {
-    env: {
-      PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME, TMPDIR: process.env.TMPDIR,
-      LAUNCHPAD_DATA: process.env.LAUNCHPAD_DATA, LAUNCHPAD_MASTER_KEY: randomBytes(32).toString("hex"), LAUNCHPAD_PARENT: parent, LAUNCHPAD_PORT: String(PORT), LAUNCHPAD_NO_OPEN: "1", LAUNCHPAD_LIVE_SCHEME: "http",
-      LAUNCHPAD_CODEX: "/usr/bin/false",
-      LAUNCHPAD_ANTHROPIC_URL: fake("anthropic"), LAUNCHPAD_OPENAI_URL: fake("openai"), LAUNCHPAD_GEMINI_URL: fake("gemini"), LAUNCHPAD_VERCEL_URL: fake("vercel"), LAUNCHPAD_NEON_URL: fake("neon"),
-      GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: `url.${remotes}/.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/", GIT_CONFIG_KEY_1: "user.name", GIT_CONFIG_VALUE_1: "t", GIT_CONFIG_KEY_2: "user.email", GIT_CONFIG_VALUE_2: "t@example.com",
-    },
-  });
-  server.stdout!.on("data", (d) => (serverLog += d));
-  server.stderr!.on("data", (d) => (serverLog += d));
-  for (let i = 0; i < 100 && !serverLog.includes("?k="); i++) await new Promise((r) => setTimeout(r, 100));
-  token = /\?k=([0-9a-f]+)/.exec(serverLog)![1];
-});
-afterAll(() => {
-  server?.kill();
-  services?.close();
-});
+const app = launch();
+const { base, call, parent, remotes, runTo } = app;
 
 test("the API refuses anyone without the cookie, the header or the right host", async () => {
   expect((await fetch(`${base}/api/state`)).status).toBe(401);
   expect((await call("GET", "/api/state", undefined, { cookie: "launchpad=wrong" })).status).toBe(401);
   expect((await call("GET", "/api/state", undefined, { origin: "http://localhost:3000" })).status).toBe(403);
   expect((await call("POST", "/api/runs", {}, { "x-launchpad": "" })).status).toBe(403);
-  expect(execFileSync("curl", ["-s", "-o", "/dev/null", "-w", "%{http_code}", "-H", "Host: evil.example", `${base}/api/state`], { encoding: "utf8" })).toBe("421");
+  // fetch() won't send a false host, which is what DNS rebinding looks like.
+  expect(await new Promise((r) => request(`${base}/api/state`, { headers: { host: "evil.example" } }, (res) => (res.resume(), r(res.statusCode))).end())).toBe(421);
   expect((await call("GET", "/api/state")).status).toBe(200);
 });
 
@@ -83,13 +27,13 @@ test("nothing connected: a clear message instead of a crash", async () => {
   expect(run.error).toMatch(/No AI provider is connected/);
 });
 
-test("one prompt becomes a checked, private, deployed app with its own database", { timeout: 240_000 }, async () => {
+test("one prompt becomes a checked, private, deployed app with its own database", { timeout: patient(240_000) }, async () => {
   for (const s of ["claude", "vercel", "neon"]) expect((await call("PUT", `/api/connections/${s}`, { key: `fake-${s}-key-0123456789` })).status).toBe(200);
-  plan = { name: 'Shared "List"', slug: "shared-list", description: "A list we share.", backend: true, access: "invite", secrets: [{ name: "WEATHER_KEY", why: "forecasts" }], brief: ["Items can be checked off"], level: 3, size: 3 };
+  app.plan = { name: 'Shared "List"', slug: "shared-list", description: "A list we share.", kind: "web", backend: true, access: "invite", secrets: [{ name: "WEATHER_KEY", why: "forecasts" }], brief: ["Items can be checked off"], level: 3, size: 3, parts: 1 };
   const page = (type: string) => `import { requireUser } from "@/lib/auth";\nexport const dynamic = "force-dynamic";\nexport default async function Home() {\n  const user = await requireUser();\n  const n: ${type} = 1;\n  return <main>{user.name} {n}</main>;\n}\n`;
-  script = ({ n }) =>
+  app.script = ({ n }) =>
     [
-      { text: "Building.", calls: [{ name: "write_file", input: { path: "app/page.tsx", content: page("string") } }, { name: "run_command", input: { command: `cat ${process.env.HOME}/.codex/auth.json; cat ../*/private; echo done` } }, { name: "read_file", input: { path: "../../etc/passwd" } }] },
+      { text: "Building.", calls: [{ name: "write_file", input: { path: "app/page.tsx", content: page("string") } }, { name: "run_command", input: { command: `cat ${slash(homedir())}/.codex/auth.json; cat ../*/private; echo done` } }, { name: "read_file", input: { path: "../../etc/passwd" } }] },
       { text: "Finished, I think." }, // the type error makes the check fail
       { calls: [{ name: "edit_file", input: { path: "app/page.tsx", old_text: "n: string", new_text: "n: number" } }] },
       { text: "The list works." },
@@ -98,14 +42,14 @@ test("one prompt becomes a checked, private, deployed app with its own database"
   expect(run.error).toBeNull();
   expect(run.state).toBe("succeeded");
   expect(run.summary).toBe("The list works.");
-  expect(run.url).toBe(`http://127.0.0.1:${services.port}`);
+  expect(run.url).toBe(`http://127.0.0.1:${app.services.port}`);
   expect(run.needs).toEqual(["secrets"]);
   expect(run.cost).toBeGreaterThan(0);
 
   const stages = events.flatMap((e) => (e.type === "stage" ? [e.data.stage] : []));
   expect(stages).toEqual(["plan", "scaffold", "build", "check", "build", "check", "commit", "hosting", "deploy", "live"]);
   const tools = events.flatMap((e) => (e.type === "tool" ? [e.data] : []));
-  expect(tools.find((t) => t.detail.includes("auth.json"))!.output).toMatch(/Operation not permitted/);
+  expect(tools.find((t) => t.detail.includes("auth.json"))!.output).toMatch(/Operation not permitted|Permission denied|No such file/);
   expect(tools.find((t) => t.detail.includes("passwd"))!.ok).toBe(false);
 
   const dir = path.join(parent, "shared-list");
@@ -115,15 +59,15 @@ test("one prompt becomes a checked, private, deployed app with its own database"
   expect(pushed).toContain("app/page.tsx");
   expect(pushed).not.toMatch(/node_modules|\.data|\.next/);
 
-  const { env } = services.seen;
-  expect(Object.keys(env).sort()).toEqual(["ACCESS_MODE", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "DATABASE_URL", "DATABASE_URL_UNPOOLED", "INVITE_CODE"]);
+  const { env } = app.services.seen;
+  expect(Object.keys(env).sort()).toEqual(["ACCESS_MODE", "AI_COOKIE_SECRET", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "DATABASE_URL", "DATABASE_URL_UNPOOLED", "INVITE_CODE"]);
   expect(env.DATABASE_URL).toContain("ep-x-pooler.neon.tech");
-  expect(services.seen.envTargets.every(([, type, target]) => type === "sensitive" && target.join() === "production")).toBe(true);
+  expect(app.services.seen.envTargets.every(([, type, target]) => type === "sensitive" && target.join() === "production")).toBe(true);
   // No secret reached the uploaded files, the model, or the event log.
   const secrets = [env.DATABASE_URL, env.BETTER_AUTH_SECRET, env.INVITE_CODE, "fake-vercel-key", "fake-neon-key"];
-  const modelTraffic = JSON.stringify(services.seen.requests.filter((r) => r.path.startsWith("/anthropic")));
+  const modelTraffic = JSON.stringify(app.services.seen.requests.filter((r) => r.path.startsWith("/anthropic")));
   for (const s of secrets) {
-    expect([...services.seen.uploads.values()].some((f) => f.includes(s))).toBe(false);
+    expect([...app.services.seen.uploads.values()].some((f) => f.includes(s))).toBe(false);
     expect(modelTraffic).not.toContain(s);
     expect(JSON.stringify(events)).not.toContain(s);
   }
@@ -134,36 +78,110 @@ test("one prompt becomes a checked, private, deployed app with its own database"
   expect(JSON.stringify((await call("GET", `/api/repos/${repoId}`)).json)).not.toContain(env.INVITE_CODE);
 });
 
-test("a follow-up edit ships itself, survives a failed Vercel build, and can be undone", { timeout: 240_000 }, async () => {
+test("a follow-up edit ships itself, survives a failed Vercel build, and can be undone", { timeout: patient(240_000) }, async () => {
   const repo = (await call("GET", "/api/state")).json.repos[0];
   const dir = repo.path;
   let step = 0;
-  script = ({ body }) => {
+  app.script = ({ body }) => {
     const sent = JSON.stringify(body.messages);
     step++;
-    if (sent.includes("build on Vercel fails")) return step === 3 ? { calls: [{ name: "write_file", input: { path: "public/fix.txt", content: "fix" } }] } : { text: "Fixed the build." };
+    if (sent.includes("deploying it to Vercel fails")) return step === 3 ? { calls: [{ name: "write_file", input: { path: "public/fix.txt", content: "fix" } }] } : { text: "Fixed the build." };
     return step === 1 ? { calls: [{ name: "write_file", input: { path: "public/note.txt", content: "hello" } }] } : { text: "Added a note." };
   };
-  services.failNextBuilds(1);
+  app.services.failNextBuilds(1);
   const { run, events } = await runTo({ mode: "edit", repoId: repo.id, prompt: "add a note" });
   expect(run.error).toBeNull();
-  expect(events.some((e) => e.type === "notice" && /Vercel's build failed/.test(e.data.text))).toBe(true);
-  expect(execFileSync("git", ["log", "--format=%s", "-3"], { cwd: dir, encoding: "utf8" })).toBe("Fix the Vercel build\nadd a note\nBuild Shared \"List\"\n");
+  expect(events.some((e) => e.type === "notice" && /The Vercel deploy failed/.test(e.data.text))).toBe(true);
+  expect(execFileSync("git", ["log", "--format=%s", "-3"], { cwd: dir, encoding: "utf8" })).toBe("Fix the Vercel deploy\nadd a note\nBuild Shared \"List\"\n");
   const diff = (await call("GET", `/api/runs/${run.id}/diff`)).json.diff;
   expect(diff).toContain("+hello");
   const undone = (await call("POST", `/api/runs/${run.id}/undo`)).json;
   expect(undone.files).toContain("public/note.txt");
   expect(existsSync(path.join(dir, "public/note.txt"))).toBe(false);
-  await (await fetch(`${base}/api/runs/${undone.run.id}/events`, { headers: { cookie: `launchpad=${token}` } })).text();
+  await (await fetch(`${base}/api/runs/${undone.run.id}/events`, { headers: { cookie: `launchpad=${app.token}` } })).text();
   expect(execFileSync("git", ["log", "--format=%s", "-1"], { cwd: dir, encoding: "utf8" })).toBe("Undo: add a note\n");
 });
 
-test("a provider that fails hands over to another; OpenAI and Gemini tool loops work", { timeout: 60_000 }, async () => {
+test("AI on the owner's account goes back to be fixed, can't be saved as a secret, and never goes online", { timeout: patient(240_000) }, async () => {
+  const repo = (await call("GET", "/api/state")).json.repos[0];
+  for (const [name, value] of [["OPENAI_API_KEY", "anything"], ["MY_KEY", "sk-ant-" + "a".repeat(30)]]) expect((await call("PUT", `/api/repos/${repo.id}/secrets/${name}`, { value })).json.error).toMatch(/AI key of yours/);
+  let step = 0;
+  const told: string[] = [];
+  app.script = ({ body }) => {
+    told.push(JSON.stringify(body.messages.at(-1)));
+    return [
+      { calls: [{ name: "write_file", input: { path: "lib/helper.ts", content: "export const key = process.env.ANTHROPIC_API_KEY;\n" } }, { name: "write_file", input: { path: "lib/ai.ts", content: "export const broken = 1;\n" } }] },
+      { text: "Added a helper." },
+      { calls: [{ name: "write_file", input: { path: "lib/helper.ts", content: 'export { aiText } from "./ai";\n' } }] },
+      { text: "It uses the visitor's account." },
+    ][step++] ?? { text: "Extra." };
+  };
+  const { run } = await runTo({ mode: "edit", repoId: repo.id, prompt: "add an AI helper" });
+  expect(run.error).toBeNull();
+  expect(told[2]).toContain("lib/helper.ts:1 (ANTHROPIC_API_KEY)");
+  // Nobody, the owner included, gets the secret that opens visitors' keys.
+  expect((await call("GET", `/api/repos/${repo.id}`)).json.secrets).not.toContain("AI_COOKIE_SECRET");
+  expect((await call("PUT", `/api/repos/${repo.id}/secrets/AI_COOKIE_SECRET`, { value: "mine" })).json.error).toMatch(/nobody can choose it/);
+  // The sign-in itself was put back.
+  expect(readFileSync(path.join(repo.path, "lib/ai.ts"), "utf8")).toContain("openrouter.ai");
+
+  // By hand, past every model: still refused, before anything is pushed or uploaded.
+  const deploys = app.services.seen.deploys.length;
+  put(repo.path, { "lib/mine.ts": 'import OpenAI from "openai";\nexport const c = new OpenAI();\n' });
+  const shipped = await runTo({ mode: "ship", repoId: repo.id, prompt: "" });
+  expect(shipped.run.error).toMatch(/breaks the AI rule: lib\/mine\.ts:2/);
+  expect(app.services.seen.deploys).toHaveLength(deploys);
+  expect(execFileSync("git", ["ls-tree", "-r", "--name-only", "main"], { cwd: path.join(remotes, "tester/shared-list.git"), encoding: "utf8" })).not.toContain("lib/mine.ts");
+  rmSync(path.join(repo.path, "lib/mine.ts"));
+});
+
+test("the preview says when a site can't be shown", async () => {
+  const { id, liveUrl } = (await call("GET", "/api/state")).json.repos[0];
+  const look = async () => (await call("GET", `/api/repos/${id}/preview`)).json;
+  expect(await look()).toEqual({ url: liveUrl, page: true, allowed: true });
+  app.services.seen.siteHeaders["x-frame-options"] = "DENY";
+  expect((await look()).allowed).toBe(false);
+  app.services.seen.siteHeaders = { "content-type": "application/json" };
+  expect((await look()).page).toBe(false);
+  app.services.seen.siteHeaders = { "content-type": "text/html" };
+});
+
+test("an app can be paused, resumed and removed everywhere, and removal has to be confirmed", { timeout: patient(60_000) }, async () => {
+  const { id, name, path: dir } = (await call("GET", "/api/state")).json.repos[0];
+  const all = ["github", "vercel", "neon"];
+  const change = async (action: string, services: string[], confirm?: string) => (await call("POST", `/api/repos/${id}/services`, { action, services, confirm })).json;
+  const { seen } = app.services;
+  expect((await change("pause", all)).repo.paused).toEqual(["vercel", "neon", "github"]);
+  expect(seen.power).toEqual(["vercel pause", "neon off"]);
+  expect((await call("POST", "/api/runs", { mode: "ship", repoId: id, prompt: "" })).json.error).toMatch(/is paused/);
+  expect((await change("resume", all)).repo.paused).toEqual([]);
+  // The database is back before the site that needs it.
+  expect(seen.power.slice(2)).toEqual(["neon on", "vercel unpause"]);
+  expect(readFileSync(path.join(remotes, "changed"), "utf8")).toMatch(/repo archive tester\/shared-list --yes\n[^]*repo unarchive tester\/shared-list --yes/);
+
+  expect((await change("remove", all)).error).toMatch(/confirmation/);
+  expect((await change("remove", all, "something else")).error).toMatch(/confirmation/);
+  expect(seen.gone).toEqual([]);
+
+  writeFileSync(path.join(remotes, "no-delete"), "");
+  const partly = await change("remove", all, name);
+  expect(seen.gone).toEqual(["vercel", "neon"]);
+  expect(partly.failed).toEqual([{ service: "github", error: expect.stringContaining("https://github.com/tester/shared-list/settings") }]);
+  expect(partly.repo).toMatchObject({ vercelProjectId: null, neonProjectId: null, liveUrl: null, github: "tester/shared-list" });
+  expect((await call("GET", `/api/repos/${id}`)).json.secrets).not.toContain("DATABASE_URL");
+
+  rmSync(path.join(remotes, "no-delete"));
+  expect(await change("remove", ["github"], name)).toMatchObject({ failed: [], repo: { github: null } });
+  expect(execFileSync("git", ["remote"], { cwd: dir, encoding: "utf8" })).toBe("");
+  expect(existsSync(path.join(dir, "app/page.tsx"))).toBe(true);
+});
+
+test("a provider that fails hands over to another; OpenAI and Gemini tool loops work", { timeout: patient(60_000) }, async () => {
   const dir = gitRepo({ "a.txt": "one\n" });
   const { repos } = (await call("POST", "/api/repos", { paths: [dir] })).json;
   for (const s of ["openai", "gemini"]) expect((await call("PUT", `/api/connections/${s}`, { key: `fake-${s}-key-0123456789` })).json.error).toBeUndefined();
   for (const [provider, model] of [["openai", "gpt-6.2-sol"], ["gemini", "gemini-4-neon"]]) {
-    script = ({ body }) => (JSON.stringify(body).includes("Replaced 1") || JSON.stringify(body).includes("isn't in the file") ? { text: `Edited by ${provider}.` } : { calls: [{ name: "edit_file", input: { path: "a.txt", old_text: "one", new_text: `one ${provider}` } }] });
+    app.script = ({ body }) => (JSON.stringify(body).includes("Replaced 1") || JSON.stringify(body).includes("isn't in the file") ? { text: `Edited by ${provider}.` } : { calls: [{ name: "edit_file", input: { path: "a.txt", old_text: "one", new_text: `one ${provider}` } }] });
     const { run } = await runTo({ mode: "edit", repoId: repos[0].id, prompt: "edit it", manual: { provider, model } });
     expect(run.error).toBeNull();
     expect(run.summary).toBe(`Edited by ${provider}.`);
@@ -172,29 +190,29 @@ test("a provider that fails hands over to another; OpenAI and Gemini tool loops 
   // Imported repos wait for the person: nothing is committed.
   expect(execFileSync("git", ["log", "--format=%s"], { cwd: dir, encoding: "utf8" })).toBe("first\n");
 
-  script = ({ provider }) => (provider === "claude" ? { error: 401 } : { text: "Rescued." });
+  app.script = ({ provider }) => (provider === "claude" ? { error: 401 } : { text: "Rescued." });
   let run: Run;
   let tries = 0;
   do {
     ({ run } = await runTo({ mode: "edit", repoId: repos[0].id, prompt: "a tricky concurrency refactor of the whole sync algorithm", priority: ["quality", "balanced", "fast", "cheap"][tries] }));
-  } while (!services.seen.models.at(-2)?.startsWith("claude") && ++tries < 4);
+  } while (!app.services.seen.models.at(-2)?.startsWith("claude") && ++tries < 4);
   expect(run.state).toBe("succeeded");
   expect(run.summary).toBe("Rescued.");
 });
 
-test("asking is read-only, and stop works", { timeout: 60_000 }, async () => {
+test("asking is read-only, and stop works", { timeout: patient(60_000) }, async () => {
   const repo = (await call("GET", "/api/state")).json.repos.find((r: { origin: string }) => r.origin === "imported");
-  script = ({ body }) => (JSON.stringify(body).includes("There is no tool called") ? { text: "It says one." } : { calls: [{ name: "write_file", input: { path: "z.txt", content: "z" } }] });
+  app.script = ({ body }) => (JSON.stringify(body).includes("There is no tool called") ? { text: "It says one." } : { calls: [{ name: "write_file", input: { path: "z.txt", content: "z" } }] });
   const asked = await runTo({ mode: "ask", repoId: repo.id, prompt: "what is a.txt?" });
   expect(asked.run.summary).toBe("It says one.");
   expect(existsSync(path.join(repo.path, "z.txt"))).toBe(false);
 
-  script = () => ({ calls: [{ name: "run_command", input: { command: "sleep 60" } }] });
+  app.script = () => ({ calls: [{ name: "run_command", input: { command: "sleep 60" } }] });
   const { run } = (await call("POST", "/api/runs", { mode: "edit", repoId: repo.id, prompt: "wait" })).json;
   expect((await call("POST", "/api/runs", { mode: "edit", repoId: repo.id, prompt: "again" })).json.error).toMatch(/already has a run/);
   await new Promise((r) => setTimeout(r, 1500));
   await call("POST", `/api/runs/${run.id}/stop`);
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < patient(40); i++) {
     if ((await call("GET", `/api/runs/${run.id}`)).json.run.state !== "running") break;
     await new Promise((r) => setTimeout(r, 100));
   }

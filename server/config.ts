@@ -3,8 +3,8 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 export const APP_DIR = path.resolve(import.meta.dirname, "..");
-/** New repos are created here, next to Launchpad itself. */
-export const PARENT_DIR = path.resolve(process.env.LAUNCHPAD_PARENT ?? path.dirname(APP_DIR));
+export const DESKTOP = process.env.LAUNCHPAD_DESKTOP === "1";
+export const DEFAULT_PARENT = DESKTOP ? path.join(homedir(), "Launchpad Apps") : path.dirname(APP_DIR);
 export const DATA_DIR = path.resolve(process.env.LAUNCHPAD_DATA ?? path.join(homedir(), ".launchpad"));
 export const PORT = Number(process.env.LAUNCHPAD_PORT ?? 4321);
 export const HOST = "127.0.0.1";
@@ -17,6 +17,8 @@ export const endpoints = {
   openai: process.env.LAUNCHPAD_OPENAI_URL,
   gemini: process.env.LAUNCHPAD_GEMINI_URL,
   vercel: process.env.LAUNCHPAD_VERCEL_URL ?? "https://api.vercel.com",
+  fly: process.env.LAUNCHPAD_FLY_URL ?? "https://api.machines.dev",
+  flyHost: (app: string) => process.env.LAUNCHPAD_FLY_HOST ?? `${app}.fly.dev`,
   liveScheme: process.env.LAUNCHPAD_LIVE_SCHEME ?? "https",
   neon: process.env.LAUNCHPAD_NEON_URL ?? "https://console.neon.tech/api/v2",
 };

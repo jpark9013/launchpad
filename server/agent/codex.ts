@@ -1,75 +1,56 @@
 import { execFile, spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
-import { APP_DIR, DATA_DIR } from "../config.ts";
-import { repos } from "../db.ts";
+import type { Media, Message } from "../files.ts";
+import { killTree, OS, real } from "../platform.ts";
 import { redact } from "../scan.ts";
-import { cleanEnv, sandboxHome } from "../sandbox.ts";
-import { AgentError, type Session, type SessionOptions } from "./index.ts";
+import { cleanEnv, CODEX, codexPermissions, sandboxHome, settle, turn } from "../sandbox.ts";
+import type { LimitWindow } from "../types.ts";
+import { AgentError, arrival, opening, type Session, type SessionOptions } from "./index.ts";
 
-const CODEX = process.env.LAUNCHPAD_CODEX ?? path.join(APP_DIR, "node_modules/.bin/codex");
-
+const [codex, ...codexArgs] = CODEX;
 export const codexStatus = () =>
-  new Promise<boolean>((resolve) => execFile(CODEX, ["login", "status"], { timeout: 15_000 }, (e, out, err) => resolve(!e && /logged in using chatgpt/i.test(out + err))));
+  // The tests turn this off so they can never use up the person's own plan.
+  process.env.LAUNCHPAD_NO_CHATGPT ? Promise.resolve(false) : new Promise<boolean>((resolve) => execFile(codex, [...codexArgs, "login", "status"], { timeout: 15_000 }, (e, out, err) => resolve(!e && /logged in using chatgpt/i.test(out + err))));
+
+/** How much of the plan's allowance is used, from Codex's own app server. Null when it can't say. */
+export function codexLimits(): Promise<LimitWindow[] | null> {
+  if (process.env.LAUNCHPAD_NO_CHATGPT) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const child = spawn(codex, [...codexArgs, "app-server"], { stdio: ["pipe", "pipe", "ignore"], detached: OS !== "windows", windowsHide: true });
+    const finish = (w: LimitWindow[] | null) => (clearTimeout(timer), resolve(w), killTree(child));
+    const timer = setTimeout(() => finish(null), 15_000);
+    child.on("error", () => finish(null));
+    child.on("exit", () => finish(null));
+    child.stdin.on("error", () => {});
+    const send = (m: object) => child.stdin.write(`${JSON.stringify(m)}\n`);
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      let m: { id?: number; result?: { rateLimits?: Record<"primary" | "secondary", { usedPercent: number; windowDurationMins: number | null; resetsAt: number | null } | null> } };
+      try {
+        m = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (m.id === 1) send({ method: "initialized" }), send({ id: 2, method: "account/rateLimits/read", params: { excludeResetCreditDetails: true } });
+      if (m.id !== 2) return;
+      const { primary, secondary } = m.result?.rateLimits ?? {};
+      finish([primary, secondary].flatMap((w) => (w ? [{ name: spanName(w.windowDurationMins), used: w.usedPercent, minutes: w.windowDurationMins, resetsAt: w.resetsAt && w.resetsAt * 1000 }] : [])));
+    });
+    send({ id: 1, method: "initialize", params: { clientInfo: { name: "launchpad", title: "Launchpad", version: "1" }, capabilities: null } });
+  });
+}
+const spanName = (minutes: number | null) => (!minutes ? "allowance" : minutes === 10_080 ? "weekly allowance" : minutes < 1440 ? `${Math.round(minutes / 60)}-hour allowance` : `${Math.round(minutes / 1440)}-day allowance`);
 
 let login: ReturnType<typeof spawn> | undefined;
 /** Opens OpenAI's own sign-in page in the browser. Launchpad never sees the password or tokens. */
 export function codexLogin() {
   login?.kill();
-  login = spawn(CODEX, ["login"], { stdio: "ignore" });
+  login = spawn(codex, [...codexArgs, "login"], { stdio: "ignore" });
   const child = login;
   child.on("error", () => {});
   setTimeout(() => child.kill(), 10 * 60_000).unref();
-}
-
-/**
- * Codex's "deny" on a folder also blocks lstat on it, and Node calls lstat on every parent of
- * a script, so denying the home folder would stop Node running in any repo inside it. Deny
- * everything beside the kept paths instead. That leaves the names in a parent folder visible.
- */
-function denyAround(dir: string, keep: string[], rules: Record<string, unknown>) {
-  if (keep.includes(dir)) return;
-  if (keep.some((k) => k.startsWith(`${dir}/`))) {
-    let names: string[] | undefined;
-    try {
-      names = readdirSync(dir);
-    } catch {
-      // can't list it: deny all of it below
-    }
-    if (names) return names.forEach((n) => denyAround(path.join(dir, n), keep, rules));
-  }
-  if (!/[*?[\]{}]/.test(dir)) return void (rules[dir] = "deny");
-  // Codex would read these characters as a pattern, so match each with a wildcard.
-  const glob = dir.replace(/[*?[\]{}]/g, "?");
-  rules[glob] = rules[`${glob}/**`] = "deny";
-}
-
-/**
- * Codex's own sandbox lets commands read the whole disk by default. This profile matches ours:
- * the home folder and other repos are unreadable, and the network is off, because with it on
- * commands could reach the Docker socket and escape.
- */
-export function codexPermissions(repo: { id: string; path: string }, readOnly: boolean) {
-  const home = sandboxHome(repo.id);
-  const root = realpathSync(repo.path);
-  const fsRules: Record<string, unknown> = { "/usr/bin/security": "deny", "/usr/bin/osascript": "deny" };
-  const others = repos.all().map((r) => r.path).filter((p) => p !== repo.path && !repo.path.startsWith(`${p}/`));
-  for (const dir of [homedir(), realpathSync(DATA_DIR), "/Volumes", "/private/tmp", ...others]) denyAround(dir, [root, home], fsRules);
-  fsRules[home] = "write";
-  fsRules[":workspace_roots"] = { ".": readOnly ? "read" : "write", "**/.env": "deny", "**/.env.local": "deny", "**/.env.*.local": "deny", "**/.env.production": "deny", "**/.env.development": "deny" };
-  const toml = (v: unknown): string => (typeof v === "string" ? JSON.stringify(v) : `{${Object.entries(v as object).map(([k, x]) => `${JSON.stringify(k)}=${toml(x)}`).join(",")}}`);
-  const shell = cleanEnv(home);
-  return [
-    'default_permissions="launchpad"',
-    `permissions.launchpad.extends="${readOnly ? ":read-only" : ":workspace"}"`,
-    `permissions.launchpad.filesystem=${toml(fsRules)}`,
-    "permissions.launchpad.network.enabled=false",
-    'approval_policy="never"',
-    'shell_environment_policy.inherit="none"',
-    `shell_environment_policy.set=${toml(shell)}`,
-  ].flatMap((c) => ["-c", c]);
 }
 
 /** Codex lets commands write to its temp folder, so it must not be the one every app shares. */
@@ -84,13 +65,17 @@ interface CodexEvent {
   item?: { type: string; text?: string; command?: string; aggregated_output?: string; exit_code?: number | null; status?: string; changes?: { path: string; kind: string }[]; message?: string };
 }
 
-export async function runCodex(args: string[], prompt: string, o: { repoId: string; cwd: string; signal?: AbortSignal; onEvent: (e: CodexEvent) => void }) {
-  const child = spawn(CODEX, args, {
+export async function runCodex(args: string[], prompt: string, o: { repoId: string; cwd: string; signal?: AbortSignal; onEvent: (e: CodexEvent) => void; /** True to end the turn here. The thread can be resumed. */ breakAt?: (e: CodexEvent) => boolean }) {
+  const child = spawn(codex, [...codexArgs, ...args], {
     cwd: o.cwd,
-    env: { PATH: cleanEnv("/")["PATH"], HOME: homedir(), TMPDIR: codexTmp(o.repoId), ...(process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}) },
-    signal: o.signal,
+    env: { ...cleanEnv(homedir()), TMPDIR: codexTmp(o.repoId), TEMP: codexTmp(o.repoId), TMP: codexTmp(o.repoId), ...(process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}) },
+    detached: OS !== "windows",
     stdio: ["pipe", "pipe", "pipe"],
   });
+  // Codex is a wrapper around a native binary, so stopping it means stopping the whole group.
+  const stop = () => killTree(child);
+  if (o.signal?.aborted) stop();
+  o.signal?.addEventListener("abort", stop, { once: true });
   let stderr = "";
   child.stderr.on("data", (d) => (stderr = (stderr + d).slice(-4000)));
   const exit = new Promise<number | null>((resolve, reject) => (child.on("error", reject), child.on("close", resolve)));
@@ -109,11 +94,20 @@ export async function runCodex(args: string[], prompt: string, o: { repoId: stri
     else if (e.type === "error") failure = e.message ?? "Codex reported an error.";
     else if (e.type === "turn.completed") failure = "";
     o.onEvent(e);
+    if (o.breakAt?.(e)) {
+      stop();
+      await exit.finally(() => o.signal?.removeEventListener("abort", stop));
+      o.signal?.throwIfAborted();
+      return;
+    }
   }
-  const code = await exit;
+  const code = await exit.finally(() => o.signal?.removeEventListener("abort", stop));
   o.signal?.throwIfAborted();
   if (failure || code !== 0) throw new AgentError(redact(failure || stderr.trim() || `Codex exited with code ${code}.`));
 }
+
+/** Codex reads pictures from disk, and takes no PDFs: those it can only open as files. */
+const pictures = (media: Media[]) => media.filter((m) => m.type.startsWith("image/")).flatMap((m) => ["-i", m.file]);
 
 /** Codex reports commands as `/bin/zsh -lc '...'` with shell quoting; show the script itself. */
 export function unwrap(c: string) {
@@ -130,8 +124,25 @@ export class CodexSession implements Session {
 
   async send(prompt: string) {
     const { o } = this;
-    const flags = ["--json", "--ignore-user-config", "--ignore-rules", "-m", o.model.id, "--effort", o.effort, "--reasoning-summary", "auto", ...codexPermissions(o.repo, o.readOnly)];
-    const args = this.thread ? ["exec", "-C", o.repo.path, ...flags, "resume", this.thread, "-"] : ["exec", "-C", o.repo.path, ...flags, "-"];
+    const done = await turn(o.repo.path, o.signal);
+    try {
+      await settle(o.repo, process.env.CODEX_HOME ?? path.join(homedir(), ".codex"), o.signal);
+      let message = opening(o, prompt, !this.thread);
+      for (;;) {
+        const reply = await this.sendNow(message);
+        const more = arrival(o);
+        if (!more) return reply;
+        message = more;
+      }
+    } finally {
+      done();
+    }
+  }
+
+  private async sendNow({ text: prompt, media }: Message) {
+    const { o } = this;
+    const flags = ["--json", "--ignore-user-config", "--ignore-rules", "-m", o.model.id, "--effort", o.effort, "--reasoning-summary", "auto", ...(await codexPermissions(o.repo, { readOnly: o.readOnly, network: false }))];
+    const args = this.thread ? ["exec", "-C", o.repo.path, ...flags, "resume", ...pictures(media), this.thread, "-"] : ["exec", "-C", o.repo.path, ...pictures(media), ...flags, "-"];
     const note = "Your shell has no network access and can't open a port, so installs, production builds and `npm run check` fail in it. Don't run them, whatever is said above; use the type checker and any unit tests. Edit package.json when you need a dependency. After your turn Launchpad installs, runs the full check and sends you any failure.";
     let last = "";
     const setThread = (id: string) => (this.thread = id);
@@ -139,6 +150,8 @@ export class CodexSession implements Session {
       repoId: o.repo.id,
       cwd: o.repo.path,
       signal: o.signal,
+      // Between two steps is the one moment a turn can stop without leaving something half done.
+      breakAt: (e) => Boolean(this.thread && e.type === "item.completed" && (e.item?.type === "command_execution" || e.item?.type === "file_change") && o.waiting?.()),
       onEvent(e) {
         const i = e.item;
         if (e.type === "thread.started" && e.thread_id) setThread(e.thread_id);
@@ -155,13 +168,18 @@ export class CodexSession implements Session {
 }
 
 /** A one-off structured answer with no repo access. */
-export function codexJson(model: string, prompt: string, schema: object, signal?: AbortSignal) {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "launchpad-plan-")));
+export async function codexJson(model: string, prompt: string, schema: object, media: Media[] = [], signal?: AbortSignal) {
+  const dir = real(mkdtempSync(path.join(tmpdir(), "launchpad-plan-")));
   const file = path.join(dir, "schema.json");
   writeFileSync(file, JSON.stringify(schema));
   let text = "";
-  const args = ["exec", "-C", dir, "--skip-git-repo-check", "--ephemeral", "--json", "--ignore-user-config", "--ignore-rules", ...codexPermissions({ id: "plan", path: dir }, true), "-m", model, "--effort", "medium", "--output-schema", file, "-"];
-  return runCodex(args, prompt, { repoId: "plan", cwd: dir, signal, onEvent: (e) => void (e.item?.type === "agent_message" && e.item.text && (text = e.item.text)) })
-    .then(() => text)
-    .finally(() => rmSync(dir, { recursive: true, force: true }));
+  const done = await turn(dir, signal);
+  try {
+    const args = ["exec", "-C", dir, ...pictures(media), "--skip-git-repo-check", "--ephemeral", "--json", "--ignore-user-config", "--ignore-rules", ...(await codexPermissions({ id: "plan", path: dir }, { readOnly: true, network: false })), "-m", model, "--effort", "medium", "--output-schema", file, "-"];
+    await runCodex(args, prompt, { repoId: "plan", cwd: dir, signal, onEvent: (e) => void (e.item?.type === "agent_message" && e.item.text && (text = e.item.text)) });
+    return text;
+  } finally {
+    done();
+    rmSync(dir, { recursive: true, force: true });
+  }
 }

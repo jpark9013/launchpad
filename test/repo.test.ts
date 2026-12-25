@@ -1,8 +1,9 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, utimesSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
 import { analyze } from "../server/analyze.ts";
 import { changedSince, parseGithub, restore, snapshot } from "../server/git.ts";
+import { nearestRegion, recipe, tooBig } from "../server/deploy/recipe.ts";
 import { slugify } from "../server/triage.ts";
 import { gitRepo, put, sh, tmp } from "./helpers.ts";
 
@@ -24,6 +25,20 @@ test("undo restores edited, deleted and new files, and leaves the user's own cha
   expect(existsSync(path.join(r, "new file.txt"))).toBe(false);
   expect(readFileSync(path.join(r, "mine.txt"), "utf8")).toBe("m2 uncommitted");
 });
+test("an edit of the same size and time as the committed file is still noticed", async () => {
+  const r = gitRepo({ "a.txt": "1" });
+  // Both within one tick of the clock, which the file system can't tell apart.
+  const tick = new Date(Math.floor(Date.now() / 1000) * 1000);
+  const same = (f: string) => utimesSync(path.join(r, f), tick, tick);
+  sh(r, "config", "core.trustctime", "false");
+  same("a.txt");
+  sh(r, "add", "a.txt");
+  const before = await snapshot(r, "t");
+  put(r, { "a.txt": "2" });
+  same("a.txt");
+  same(".git/index");
+  expect((await changedSince(r, before, "t2")).files).toEqual(["a.txt"]);
+});
 test("undo refuses when a file was edited again afterwards", async () => {
   const r = gitRepo({ "a.txt": "1" });
   const before = await snapshot(r, "t");
@@ -41,13 +56,17 @@ test.each([
   ["Next with Prisma", { "package.json": pkg({ next: "1", "@prisma/client": "1" }) }, "vercel-neon", true],
   ["Next with Supabase", { "package.json": pkg({ next: "1", "@supabase/supabase-js": "1" }) }, "vercel-supabase", true],
   ["site in a subfolder", { "web/package.json": pkg({ vite: "1" }), "README.md": "" }, "vercel", true],
-  ["Express", { "package.json": pkg({ express: "1" }) }, "container", false],
+  ["Express", { "package.json": pkg({ express: "1" }, { start: "node ." }) }, "fly", true],
+  ["Express that doesn't say how it starts", { "package.json": pkg({ express: "1" }) }, "fly", false],
+  ["a repo already on Fly.io", { "package.json": pkg({ next: "1" }), "fly.toml": 'app = "x"\n' }, "fly", true],
+  ["a scraper that loops", { "requirements.txt": "beautifulsoup4\n", "main.py": "while True:\n  pass\n" }, "fly", true],
+  ["a scraper that runs once", { "requirements.txt": "beautifulsoup4\n", "main.py": "print(1)\n" }, "none", false],
   ["Vite plus an Express server", { "client/package.json": pkg({ vite: "1" }), "server/package.json": pkg({ express: "1" }) }, "container", false],
   ["Vite plus FastAPI", { "frontend/package.json": pkg({ vite: "1" }), "backend/requirements.txt": "fastapi==0.1\n" }, "container", false],
   ["Vite plus FastAPI in pyproject", { "ui/package.json": pkg({ vite: "1" }), "pyproject.toml": '[project.optional-dependencies]\nweb = ["fastapi>=0.1", "uvicorn[standard]"]\n' }, "container", false],
   ["browser extension", { "package.json": pkg({ eslint: "1" }), "extension/manifest.json": '{"manifest_version": 3}' }, "none", false],
-  ["Discord bot", { "requirements.txt": "discord.py==2.3\n" }, "container", false],
-  ["FastAPI", { "requirements.txt": "fastapi>=0.1\nuvicorn[standard]\n" }, "container", false],
+  ["Discord bot", { "requirements.txt": "discord.py==2.3\n", "bot.py": "" }, "fly", true],
+  ["FastAPI", { "requirements.txt": "fastapi>=0.1\nuvicorn[standard]\n", "app/main.py": "app = FastAPI()\n" }, "fly", true],
   ["Streamlit", { "requirements.txt": "streamlit\npandas\n" }, "streamlit", false],
   ["C++", { "main.cpp": "", "CMakeLists.txt": "" }, "none", false],
 ])("recommends a host for %s", async (_, files, target, automatic) => {
@@ -65,4 +84,26 @@ test("names", () => {
   expect(parseGithub("git@github.com:a/b.git")).toBe("a/b");
   expect(parseGithub("https://github.com/a/b")).toBe("a/b");
   expect(parseGithub("https://gitlab.com/a/b")).toBeNull();
+});
+
+test("Fly.io files are written only where the repo has none, and say how it starts", () => {
+  const of = (files: Record<string, string>, server = false) => recipe(gitRepo(files), Object.keys(files), { server });
+  expect(of({ "fly.toml": 'app = "x"\n[http_service]\n', Dockerfile: "" })).toEqual({ files: {}, web: true });
+  const bot = of({ "requirements.txt": "discord.py", "bot.py": "" })!;
+  expect(bot.web).toBe(false);
+  expect(bot.files.Dockerfile).toMatch(/CMD python bot\.py/);
+  expect(bot.files["fly.toml"]).not.toContain("http_service");
+  const flask = of({ "requirements.txt": "flask", "src/web.py": "server = Flask(__name__)\n" })!;
+  expect(flask.files.Dockerfile).toContain("gunicorn --bind 0.0.0.0:8080 src.web:server");
+  const own = of({ Dockerfile: "FROM x\nEXPOSE 3000\n" })!;
+  expect(Object.keys(own.files)).toEqual(["fly.toml"]);
+  expect(own.files["fly.toml"]).toContain("internal_port = 3000");
+  expect(of({ "package.json": "{}" })).toBeNull();
+});
+test("a generated program can't ask for an expensive machine", () => {
+  const template = readFileSync("templates/service/fly.toml", "utf8");
+  expect(tooBig(template)).toBeNull();
+  expect(tooBig(template.replace("256mb", "1gb"))).toBeNull();
+  for (const [a, b] of [["256mb", "8gb"], ["256mb", "4096"], ['cpu_kind = "shared"', 'cpu_kind = "performance"'], ["cpus = 1", 'size = "performance-2x"'], ["cpus = 1", "cpus = 8"], ["1gb", "500gb"], ["min_machines_running = 1", "min_machines_running = 5"]]) expect(tooBig(template.replace(a, b)), b).not.toBeNull();
+  expect([480, 300, 0, -60, -330, -540, -600].map(nearestRegion)).toEqual(["sjc", "iad", "lhr", "fra", "sin", "nrt", "sin"]);
 });

@@ -4,10 +4,11 @@ import path from "node:path";
 import { endpoints } from "../config.ts";
 import { settings } from "../db.ts";
 import type { Deployment } from "../types.ts";
-import { vault } from "../vault.ts";
+import { vercelToken } from "../signin.ts";
 import { api, ApiError, sleep } from "./http.ts";
 
-function call<T>(route: string, init?: Parameters<typeof api>[3], token = vault.get("provider", "Vercel token")) {
+async function call<T>(route: string, init?: Parameters<typeof api>[3], given?: string) {
+  const token = given ?? (await vercelToken());
   if (!token) throw new Error("Connect Vercel in Settings to put apps online.");
   const url = new URL(endpoints.vercel + route);
   const team = settings.get<string | null>("vercelTeam", null);
@@ -15,7 +16,7 @@ function call<T>(route: string, init?: Parameters<typeof api>[3], token = vault.
   return api<T>("Vercel", url.href, token, init);
 }
 
-export async function vercelAccount(token: string) {
+export async function vercelAccount(token?: string) {
   const r = await call<{ user: { username: string; email: string; defaultTeamId?: string | null } }>("/v2/user", {}, token);
   settings.set("vercelTeam", r.user.defaultTeamId ?? null);
   return r.user.username ?? r.user.email;
@@ -48,6 +49,10 @@ export async function createProject(slug: string, o: { framework: string | null;
 
 export const getProject = (id: string) => call<Project>(`/v9/projects/${encodeURIComponent(id)}`);
 
+/** While paused, visitors get Vercel's "paused" page. */
+export const power = (id: string, on: boolean) => call(`/v1/projects/${encodeURIComponent(id)}/${on ? "unpause" : "pause"}`, { method: "POST" });
+export const deleteProject = (id: string) => call(`/v9/projects/${encodeURIComponent(id)}`, { method: "DELETE" });
+
 export async function findProjectFor(github: string): Promise<Project | null> {
   const r = await call<{ projects: Project[] }>(`/v9/projects?limit=5&repoUrl=${encodeURIComponent(`https://github.com/${github}`)}`);
   return r.projects.find((p) => `${p.link?.org}/${p.link?.repo}`.toLowerCase() === github.toLowerCase()) ?? null;
@@ -66,6 +71,9 @@ export async function setEnv(projectId: string, values: Record<string, string>) 
   const r = await call<{ failed?: { error: { message: string } }[] }>(`/v10/projects/${projectId}/env?upsert=true`, { method: "POST", body });
   if (r.failed?.length) throw new Error(`Vercel didn't accept a variable: ${r.failed[0].error.message}`);
 }
+
+export const hasEnv = async (projectId: string, key: string) =>
+  (await call<{ envs: { key: string; target?: string | string[] }[] }>(`/v10/projects/${projectId}/env`)).envs.some((e) => e.key === key && (!e.target || e.target.includes("production")));
 
 export const removeEnv = async (projectId: string, key: string) => {
   const { envs } = await call<{ envs: { id: string; key: string }[] }>(`/v10/projects/${projectId}/env`);
