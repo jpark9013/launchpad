@@ -1,8 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { beforeAll, expect, test } from "vitest";
+import { codexPermissions, codexTmp, unwrap } from "../server/agent/codex.ts";
 import { callTool, confine } from "../server/agent/tools.ts";
 import { PORT } from "../server/config.ts";
 import { db, repos } from "../server/db.ts";
@@ -53,6 +55,22 @@ test("sandbox: a repo inside a blocked folder still works, as real ones in the h
   expect(r.output).toContain("readable");
   expect(r.output).toContain("x.txt");
   expect(r.output.match(/Operation not permitted/g)).toHaveLength(2);
+});
+test("Codex's sandbox: Node runs in a repo inside a blocked folder, and everything around it stays closed", () => {
+  const parent = path.join(process.env.LAUNCHPAD_DATA!, "codex");
+  const app = path.join(parent, "app");
+  put(parent, { "app/ok.js": "console.log('node ran')", "app/.env": "closed-env", "beside/x": "closed-beside", "odd [1]*/x": "closed-odd", 'q"uote/x': "closed-quote", loose: "closed-loose" });
+  const script = `node ok.js; echo w > made && cat made; cat .env ../beside/x "../odd [1]*/x" '../q"uote/x' ../loose ../../launchpad.db ${other}/private.txt ${homedir()}/.codex/auth.json; echo x > ../out; echo x > ../beside/x; curl -s -m 2 --unix-socket /var/run/docker.sock http://x/version; true`;
+  const out = execFileSync(path.resolve("node_modules/.bin/codex"), ["sandbox", ...codexPermissions({ id: "r8", path: app }, false), "--", "/bin/bash", "-c", script], { cwd: app, env: { ...process.env, TMPDIR: codexTmp("r8") }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  expect(out).toBe("node ran\nw\n");
+  expect(existsSync(path.join(parent, "out"))).toBe(false);
+  expect(readFileSync(path.join(parent, "beside/x"), "utf8")).toBe("closed-beside");
+});
+test("Codex commands are shown without the shell's quoting", () => {
+  expect(unwrap(`/bin/zsh -lc 'rg "a b" '"'"'x*'"'"' .'`)).toBe(`rg "a b" 'x*' .`);
+  expect(unwrap(`/bin/zsh -lc "echo \\"hi\\" \\$HOME"`)).toBe('echo "hi" $HOME');
+  expect(unwrap("/bin/zsh -lc ls")).toBe("ls");
+  expect(unwrap("git status")).toBe("git status");
 });
 test("sandbox: Launchpad's own port is unreachable, others work", async () => {
   const listen = (port: number) => new Promise<ReturnType<typeof createServer>>((r) => { const s = createServer((_, res) => res.end("reached")).listen(port, "127.0.0.1", () => r(s)); });

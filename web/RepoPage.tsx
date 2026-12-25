@@ -86,7 +86,7 @@ function Activity({ runs }: { runs: Run[] }) {
             <span className="ml-5 block text-sm text-soft">
               {[ago(r.startedAt), r.route?.chosen.label, r.finishedAt && minutes((r.finishedAt - r.startedAt) / 60_000), r.cost > 0 && money(r.cost), r.undone && "undone"].filter(Boolean).join(", ")}
             </span>
-            {(r.error || r.summary) && <span className={`ml-5 line-clamp-2 max-w-prose text-sm ${r.error ? "text-bad" : ""}`}>{r.error || r.summary}</span>}
+            {(r.error || r.summary) && <span className={`ml-5 line-clamp-2 max-w-prose text-sm ${r.error ? "text-bad" : ""}`}>{r.error || r.summary?.replace(/\*\*|`/g, "")}</span>}
           </a>
         </li>
       ))}

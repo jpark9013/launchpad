@@ -48,7 +48,7 @@ Ability scores in `server/models.ts` start from published index results where th
 ## Security
 
 - **Secrets** are AES-256-GCM encrypted in `~/.launchpad`, with the key in the Keychain. Each is bound to one repo, so it can't be decrypted under another. The page can set secrets but never read them back, except the invite link.
-- **Model commands and builds** run in a sandbox: writes only inside the repo; no reading your home folder, other tracked repos, `.env` files or the Keychain; no changing `.git`; no Docker or ssh-agent. They do have internet access (Codex's don't).
+- **Model commands and builds** run in a sandbox: writes only inside the repo; no reading your home folder, other tracked repos, `.env` files or the Keychain; no changing `.git`; no Docker or ssh-agent. They do have internet access (Codex's don't, and they can see the names, not the contents, of files in the folders above the repo).
 - **Before any push or upload**, changed files and unpushed commits are searched for every stored secret and for common key formats.
 - **The local server** listens on 127.0.0.1 and needs a cookie, the exact host and origin, and a custom header.
 - **Generated apps** share the same sign-in code but not data: each has its own users, database and keys. They come with security headers, rate-limited sign-in and sign-up, a honeypot, and invite-only sign-up by default.

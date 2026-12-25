@@ -52,12 +52,13 @@ export function recordOutcome(model: string, effort: Effort, difficulty: number,
 
 export function estimate(m: Model, effort: Effort, task: Task) {
   const out = task.output * THINKING[effort];
-  const turns = 6 + task.output / 1500;
+  // Fitted to one measured build (10.8 min, 22k tokens out, 2.0M in, part of it wasted on a browser hunt).
+  const turns = 4 + task.output / 400;
   // Each turn re-reads the conversation from cache; new tokens are the repo context plus its own output.
   const fresh = 6000 + task.context + out;
   const reread = turns * (6000 + task.context / 2 + out / 2);
   const perTurn = priceOf(m, { input: (fresh + reread) / turns, cached: reread / turns, output: out / turns });
-  return { cost: perTurn * turns, minutes: (out / m.speed + turns * 2.5) / 60 };
+  return { cost: perTurn * turns, minutes: (out / m.speed + turns * 5) / 60 };
 }
 
 export function rank(task: Task, providers: Provider[], priority: Priority, o: { cap?: number; exclude?: Set<string> } = {}): Candidate[] {
