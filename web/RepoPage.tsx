@@ -8,6 +8,7 @@ import { Composer } from "./Composer.tsx";
 import { hasModel } from "./Home.tsx";
 import { AppPreview } from "./Preview.tsx";
 import { Services } from "./Services.tsx";
+import { Steer } from "./Steer.tsx";
 import { Share } from "./Share.tsx";
 
 interface Data { repo: LiveRepo; runs: Run[]; secrets: string[] }
@@ -30,6 +31,7 @@ export function RepoPage({ id, connections, onChange }: { id: string; connection
       go(`/run/${run.id}`);
     });
 
+  const going = repo.busy ? runs.find((r) => r.state === "running" && r.mode !== "ship") : undefined;
   const latest = s?.deployments.find((d) => d.state === "ready" && d.environment !== "preview");
   return (
     <div className="mx-auto flex max-w-[84rem] flex-col gap-10 p-5 md:p-8 min-[72rem]:flex-row">
@@ -59,8 +61,13 @@ export function RepoPage({ id, connections, onChange }: { id: string; connection
           <p className="rounded-md border border-line bg-panel px-4 py-3">
             This folder isn't a git repo. Setting up git lets Launchpad show and undo every change. <button className="link font-medium" onClick={() => void act(async () => (await api("POST", `/api/repos/${id}/git-init`), await again()))}>Set up git</button>
           </p>
+        ) : going ? (
+          <>
+            <p className="mb-3">Working on: <a href={`#/run/${going.id}`} className="link font-medium">{going.prompt.split("\n")[0].slice(0, 120)}</a></p>
+            <Steer run={going} onChange={reload} />
+          </>
         ) : (
-          <Composer mode="edit" repoId={id} disabled={!hasModel(connections) ? "Connect an AI model in Settings first." : repo.busy ? "A run is in progress. You can send the next request when it finishes." : undefined} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
+          <Composer mode="edit" repoId={id} disabled={!hasModel(connections) ? "Connect an AI model in Settings first." : repo.busy ? "It's being shipped. You can send the next request when that finishes." : undefined} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
         )}
       </div>
 

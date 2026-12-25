@@ -81,6 +81,42 @@ export interface Repo {
   acceptedFindings: string[];
 }
 
+/** One allowance that refills, such as ChatGPT's five hours. */
+export interface LimitWindow { name: string; used: number; minutes: number | null; resetsAt: number | null }
+export interface Usage {
+  provider: Provider;
+  label: string;
+  windows: LimitWindow[];
+  /** Dollars Launchpad has spent there this month. Null for a plan. */
+  spent: number | null;
+  budget: number | null;
+  full: boolean;
+  fullUntil: number | null;
+  /** Running out faster than it refills, so Auto holds back. */
+  low: boolean;
+}
+
+/** What a hosting account has used and what it's allowed, as far as the service will say. */
+export interface HostUsage {
+  service: HostedService;
+  label: string;
+  plan: string | null;
+  /** `used` and `limit` share a unit. No limit means it's only counted, or billed. */
+  items: { name: string; used: number; limit: number | null; unit: string }[];
+  /** When it refills, and anything else worth knowing. */
+  note: string | null;
+  /** Where the service shows all of it. */
+  link: string;
+  /** One click would let Launchpad read it. */
+  allow?: boolean;
+}
+
+/** Something the person added, or a new wording of the request, while the run was going. */
+export interface Note { id: string; kind: "add" | "edit"; text: string; at: number; read: boolean; files?: Attached[] }
+
+/** A picture or file added to a prompt. */
+export interface Attached { id: string; name: string; type: string; size: number }
+
 export interface Candidate {
   model: string;
   label: string;
@@ -90,6 +126,8 @@ export interface Candidate {
   cost: number;
   minutes: number;
   extraPrompts: number;
+  /** The cost with how scarce the account is priced in. Only for comparing. */
+  price?: number;
   /** Total expected dollars to finish, with time and follow-up prompts priced in. Lower is better. */
   score: number;
 }
@@ -135,6 +173,11 @@ export interface Run {
   repoId: string | null;
   mode: Mode;
   prompt: string;
+  files?: Attached[];
+  /** The run was asked for a plan to approve, not for the work itself. */
+  plan?: boolean;
+  /** The run whose plan this one carries out. */
+  follows?: string;
   state: RunState;
   stage: Stage | null;
   stages: Stage[];
@@ -152,6 +195,9 @@ export interface Run {
   after: string | null;
   changed: string[];
   team?: TeamMember[];
+  notes?: Note[];
+  /** The run that took over whatever was added too late for this one. */
+  next?: string;
   undone: boolean;
   needs: string[];
   feedback: "good" | "bad" | null;
@@ -164,6 +210,7 @@ export type RunEvent = { seq: number; at: number } & (
   | { type: "text"; data: { text: string; agent?: string } }
   | { type: "thinking"; data: { text: string; agent?: string } }
   | { type: "tool"; data: { name: string; detail: string; ok: boolean; output?: string; agent?: string } }
+  | { type: "note"; data: { text: string; kind: Note["kind"]; files?: Attached[] } }
   | { type: "log"; data: { text: string } }
   | { type: "notice"; data: { text: string; tone: "info" | "warn" | "error"; agent?: string } }
   | { type: "done"; data: { state: RunState } }

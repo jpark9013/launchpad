@@ -1,9 +1,11 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { endpoints } from "../config.ts";
 import { settings } from "../db.ts";
+import { watched } from "../limits.ts";
+import { forClaude } from "../files.ts";
 import { claudeProfile } from "../profile.ts";
 import { vault } from "../vault.ts";
-import { AgentError, MAX_TURNS, type Session, type SessionOptions } from "./index.ts";
+import { AgentError, arrival, MAX_TURNS, opening, type Session, type SessionOptions } from "./index.ts";
 import { callTool, toolsFor } from "./tools.ts";
 
 type Beta = Anthropic.Beta.Messages.BetaMessageParam;
@@ -12,11 +14,11 @@ export function claudeClient() {
   if (settings.get<string>("claudeVia", "key") === "browser") {
     const profile = claudeProfile();
     if (!profile) throw new AgentError("Your Claude sign-in has ended. Sign in again in Settings.");
-    return new Anthropic({ profile, ...(endpoints.anthropic ? { baseURL: endpoints.anthropic } : {}), maxRetries: 4 });
+    return new Anthropic({ profile, ...(endpoints.anthropic ? { baseURL: endpoints.anthropic } : {}), maxRetries: 4, fetch: watched("claude") });
   }
   const apiKey = vault.get("provider", "Claude API key");
   if (!apiKey) throw new AgentError("Connect Claude in Settings.");
-  return new Anthropic({ apiKey, authToken: null, baseURL: endpoints.anthropic ?? "https://api.anthropic.com", maxRetries: 4 });
+  return new Anthropic({ apiKey, authToken: null, baseURL: endpoints.anthropic ?? "https://api.anthropic.com", maxRetries: 4, fetch: watched("claude") });
 }
 
 export class ClaudeSession implements Session {
@@ -29,7 +31,7 @@ export class ClaudeSession implements Session {
 
   async send(prompt: string) {
     const { o } = this;
-    this.messages.push({ role: "user", content: prompt });
+    this.messages.push({ role: "user", content: forClaude(opening(o, prompt, !this.messages.length)) });
     let unparseable = 0;
     for (let turn = 0; turn < MAX_TURNS; turn++) {
       const stream = this.client.beta.messages.stream(
@@ -66,6 +68,11 @@ export class ClaudeSession implements Session {
 
       if (message.stop_reason === "pause_turn") continue;
       if (message.stop_reason === "end_turn" || message.stop_reason === "stop_sequence") {
+        const more = arrival(o);
+        if (more) {
+          this.messages.push({ role: "user", content: forClaude(more) });
+          continue;
+        }
         return message.content.filter((b) => b.type === "text").map((b) => b.text).join("\n");
       }
       if (message.stop_reason === "refusal") {
@@ -80,7 +87,8 @@ export class ClaudeSession implements Session {
         const r = await callTool(b.name, b.input, o);
         results.push({ type: "tool_result", tool_use_id: b.id, content: r.text, is_error: !r.ok });
       }
-      this.messages.push({ role: "user", content: results });
+      const more = arrival(o);
+      this.messages.push({ role: "user", content: more ? [...results, ...forClaude(more)] : results });
     }
     throw new AgentError(`Stopped after ${MAX_TURNS} steps without finishing.`);
   }

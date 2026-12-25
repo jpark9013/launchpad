@@ -3,15 +3,45 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import type { Media, Message } from "../files.ts";
 import { killTree, OS, real } from "../platform.ts";
 import { redact } from "../scan.ts";
 import { cleanEnv, CODEX, codexPermissions, sandboxHome, settle, turn } from "../sandbox.ts";
-import { AgentError, type Session, type SessionOptions } from "./index.ts";
+import type { LimitWindow } from "../types.ts";
+import { AgentError, arrival, opening, type Session, type SessionOptions } from "./index.ts";
 
 const [codex, ...codexArgs] = CODEX;
 export const codexStatus = () =>
   // The tests turn this off so they can never use up the person's own plan.
   process.env.LAUNCHPAD_NO_CHATGPT ? Promise.resolve(false) : new Promise<boolean>((resolve) => execFile(codex, [...codexArgs, "login", "status"], { timeout: 15_000 }, (e, out, err) => resolve(!e && /logged in using chatgpt/i.test(out + err))));
+
+/** How much of the plan's allowance is used, from Codex's own app server. Null when it can't say. */
+export function codexLimits(): Promise<LimitWindow[] | null> {
+  if (process.env.LAUNCHPAD_NO_CHATGPT) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const child = spawn(codex, [...codexArgs, "app-server"], { stdio: ["pipe", "pipe", "ignore"], detached: OS !== "windows", windowsHide: true });
+    const finish = (w: LimitWindow[] | null) => (clearTimeout(timer), resolve(w), killTree(child));
+    const timer = setTimeout(() => finish(null), 15_000);
+    child.on("error", () => finish(null));
+    child.on("exit", () => finish(null));
+    child.stdin.on("error", () => {});
+    const send = (m: object) => child.stdin.write(`${JSON.stringify(m)}\n`);
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      let m: { id?: number; result?: { rateLimits?: Record<"primary" | "secondary", { usedPercent: number; windowDurationMins: number | null; resetsAt: number | null } | null> } };
+      try {
+        m = JSON.parse(line);
+      } catch {
+        return;
+      }
+      if (m.id === 1) send({ method: "initialized" }), send({ id: 2, method: "account/rateLimits/read", params: { excludeResetCreditDetails: true } });
+      if (m.id !== 2) return;
+      const { primary, secondary } = m.result?.rateLimits ?? {};
+      finish([primary, secondary].flatMap((w) => (w ? [{ name: spanName(w.windowDurationMins), used: w.usedPercent, minutes: w.windowDurationMins, resetsAt: w.resetsAt && w.resetsAt * 1000 }] : [])));
+    });
+    send({ id: 1, method: "initialize", params: { clientInfo: { name: "launchpad", title: "Launchpad", version: "1" }, capabilities: null } });
+  });
+}
+const spanName = (minutes: number | null) => (!minutes ? "allowance" : minutes === 10_080 ? "weekly allowance" : minutes < 1440 ? `${Math.round(minutes / 60)}-hour allowance` : `${Math.round(minutes / 1440)}-day allowance`);
 
 let login: ReturnType<typeof spawn> | undefined;
 /** Opens OpenAI's own sign-in page in the browser. Launchpad never sees the password or tokens. */
@@ -35,7 +65,7 @@ interface CodexEvent {
   item?: { type: string; text?: string; command?: string; aggregated_output?: string; exit_code?: number | null; status?: string; changes?: { path: string; kind: string }[]; message?: string };
 }
 
-export async function runCodex(args: string[], prompt: string, o: { repoId: string; cwd: string; signal?: AbortSignal; onEvent: (e: CodexEvent) => void }) {
+export async function runCodex(args: string[], prompt: string, o: { repoId: string; cwd: string; signal?: AbortSignal; onEvent: (e: CodexEvent) => void; /** True to end the turn here. The thread can be resumed. */ breakAt?: (e: CodexEvent) => boolean }) {
   const child = spawn(codex, [...codexArgs, ...args], {
     cwd: o.cwd,
     env: { ...cleanEnv(homedir()), TMPDIR: codexTmp(o.repoId), TEMP: codexTmp(o.repoId), TMP: codexTmp(o.repoId), ...(process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}) },
@@ -64,11 +94,20 @@ export async function runCodex(args: string[], prompt: string, o: { repoId: stri
     else if (e.type === "error") failure = e.message ?? "Codex reported an error.";
     else if (e.type === "turn.completed") failure = "";
     o.onEvent(e);
+    if (o.breakAt?.(e)) {
+      stop();
+      await exit.finally(() => o.signal?.removeEventListener("abort", stop));
+      o.signal?.throwIfAborted();
+      return;
+    }
   }
   const code = await exit.finally(() => o.signal?.removeEventListener("abort", stop));
   o.signal?.throwIfAborted();
   if (failure || code !== 0) throw new AgentError(redact(failure || stderr.trim() || `Codex exited with code ${code}.`));
 }
+
+/** Codex reads pictures from disk, and takes no PDFs: those it can only open as files. */
+const pictures = (media: Media[]) => media.filter((m) => m.type.startsWith("image/")).flatMap((m) => ["-i", m.file]);
 
 /** Codex reports commands as `/bin/zsh -lc '...'` with shell quoting; show the script itself. */
 export function unwrap(c: string) {
@@ -88,16 +127,22 @@ export class CodexSession implements Session {
     const done = await turn(o.repo.path, o.signal);
     try {
       await settle(o.repo, process.env.CODEX_HOME ?? path.join(homedir(), ".codex"));
-      return await this.sendNow(prompt);
+      let message = opening(o, prompt, !this.thread);
+      for (;;) {
+        const reply = await this.sendNow(message);
+        const more = arrival(o);
+        if (!more) return reply;
+        message = more;
+      }
     } finally {
       done();
     }
   }
 
-  private async sendNow(prompt: string) {
+  private async sendNow({ text: prompt, media }: Message) {
     const { o } = this;
     const flags = ["--json", "--ignore-user-config", "--ignore-rules", "-m", o.model.id, "--effort", o.effort, "--reasoning-summary", "auto", ...codexPermissions(o.repo, { readOnly: o.readOnly, network: false })];
-    const args = this.thread ? ["exec", "-C", o.repo.path, ...flags, "resume", this.thread, "-"] : ["exec", "-C", o.repo.path, ...flags, "-"];
+    const args = this.thread ? ["exec", "-C", o.repo.path, ...flags, "resume", ...pictures(media), this.thread, "-"] : ["exec", "-C", o.repo.path, ...pictures(media), ...flags, "-"];
     const note = "Your shell has no network access and can't open a port, so installs, production builds and `npm run check` fail in it. Don't run them, whatever is said above; use the type checker and any unit tests. Edit package.json when you need a dependency. After your turn Launchpad installs, runs the full check and sends you any failure.";
     let last = "";
     const setThread = (id: string) => (this.thread = id);
@@ -105,6 +150,8 @@ export class CodexSession implements Session {
       repoId: o.repo.id,
       cwd: o.repo.path,
       signal: o.signal,
+      // Between two steps is the one moment a turn can stop without leaving something half done.
+      breakAt: (e) => Boolean(this.thread && e.type === "item.completed" && (e.item?.type === "command_execution" || e.item?.type === "file_change") && o.waiting?.()),
       onEvent(e) {
         const i = e.item;
         if (e.type === "thread.started" && e.thread_id) setThread(e.thread_id);
@@ -121,13 +168,13 @@ export class CodexSession implements Session {
 }
 
 /** A one-off structured answer with no repo access. */
-export async function codexJson(model: string, prompt: string, schema: object, signal?: AbortSignal) {
+export async function codexJson(model: string, prompt: string, schema: object, media: Media[] = [], signal?: AbortSignal) {
   const dir = real(mkdtempSync(path.join(tmpdir(), "launchpad-plan-")));
   const file = path.join(dir, "schema.json");
   writeFileSync(file, JSON.stringify(schema));
   let text = "";
   const done = await turn(dir, signal);
-  const args = ["exec", "-C", dir, "--skip-git-repo-check", "--ephemeral", "--json", "--ignore-user-config", "--ignore-rules", ...codexPermissions({ id: "plan", path: dir }, { readOnly: true, network: false }), "-m", model, "--effort", "medium", "--output-schema", file, "-"];
+  const args = ["exec", "-C", dir, ...pictures(media), "--skip-git-repo-check", "--ephemeral", "--json", "--ignore-user-config", "--ignore-rules", ...codexPermissions({ id: "plan", path: dir }, { readOnly: true, network: false }), "-m", model, "--effort", "medium", "--output-schema", file, "-"];
   return runCodex(args, prompt, { repoId: "plan", cwd: dir, signal, onEvent: (e) => void (e.item?.type === "agent_message" && e.item.text && (text = e.item.text)) })
     .then(() => text)
     .finally(() => (done(), rmSync(dir, { recursive: true, force: true })));

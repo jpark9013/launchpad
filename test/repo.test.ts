@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, utimesSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
 import { analyze } from "../server/analyze.ts";
@@ -24,6 +24,20 @@ test("undo restores edited, deleted and new files, and leaves the user's own cha
   expect(readFileSync(path.join(r, "b.txt"), "utf8")).toBe("b1");
   expect(existsSync(path.join(r, "new file.txt"))).toBe(false);
   expect(readFileSync(path.join(r, "mine.txt"), "utf8")).toBe("m2 uncommitted");
+});
+test("an edit of the same size and time as the committed file is still noticed", async () => {
+  const r = gitRepo({ "a.txt": "1" });
+  // Both within one tick of the clock, which the file system can't tell apart.
+  const tick = new Date(Math.floor(Date.now() / 1000) * 1000);
+  const same = (f: string) => utimesSync(path.join(r, f), tick, tick);
+  sh(r, "config", "core.trustctime", "false");
+  same("a.txt");
+  sh(r, "add", "a.txt");
+  const before = await snapshot(r, "t");
+  put(r, { "a.txt": "2" });
+  same("a.txt");
+  same(".git/index");
+  expect((await changedSince(r, before, "t2")).files).toEqual(["a.txt"]);
 });
 test("undo refuses when a file was edited again afterwards", async () => {
   const r = gitRepo({ "a.txt": "1" });

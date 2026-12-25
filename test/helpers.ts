@@ -26,3 +26,5 @@ export const repo = (p: string, over: Partial<Repo> = {}): Repo => ({
 });
 /** A path as bash wants it, on Windows too. */
 export const slash = (p: string) => p.replaceAll("\\", "/");
+/** Windows runs sandboxed commands several times slower than the others. */
+export const patient = (ms: number) => (process.platform === "win32" ? ms * 4 : ms);

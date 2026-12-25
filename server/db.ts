@@ -89,6 +89,11 @@ export const events = {
     const { lastInsertRowid } = db.prepare("insert into events (run_id, type, data, at) values (?, ?, ?, ?)").run(runId, type, JSON.stringify(data), at);
     return { seq: Number(lastInsertRowid), type, data, at } as RunEvent;
   },
+  /** The latest thing a run did, for a one-line view of it. */
+  step: (runId: string) => {
+    const e = db.prepare("select seq, type, data, at from events where run_id = ? and type in ('tool', 'stage', 'note') order by seq desc limit 1").get(runId) as { data: string } | undefined;
+    return e ? ({ ...e, data: JSON.parse(e.data) } as RunEvent) : null;
+  },
   after: (runId: string, seq: number) =>
     (db.prepare("select seq, type, data, at from events where run_id = ? and seq > ? order by seq").all(runId, seq) as { seq: number; type: string; data: string; at: number }[])
       .map((e) => ({ ...e, data: JSON.parse(e.data) }) as RunEvent),

@@ -12,7 +12,7 @@ import { assertNoLeaks, commitAll, push } from "../server/git.ts";
 import { bash, CODEX, codexPermissions, prepareSandbox, runSandboxed, sandboxHome, sandboxProblem, SEATBELT } from "../server/sandbox.ts";
 import { redact, scanFiles } from "../server/scan.ts";
 import { vault } from "../server/vault.ts";
-import { gitRepo, put, repo, sh, slash } from "./helpers.ts";
+import { gitRepo, put, repo, sh, slash, patient } from "./helpers.ts";
 
 const WINDOWS = process.platform === "win32";
 const home = slash(os.homedir());
@@ -24,7 +24,7 @@ beforeAll(async () => {
   writeFileSync(path.join(root, ".env"), "API_KEY=local-env-value");
   repos.insert(repo(root));
   repos.insert(repo(other, { id: "r2" }));
-}, 180_000);
+}, patient(180_000));
 const run = (command: string, o: { readEnv?: boolean } = {}) => runSandboxed({ repoId: "r1", repoPath: root, command, timeoutMs: 25_000, ...o });
 
 test("sandbox: the startup self-check passes", async () => expect(await sandboxProblem()).toBeNull());
@@ -82,7 +82,7 @@ test("sandbox: a folder closed off by one repo's run opens again for a repo insi
   await run("true");
   repos.insert(repo(dir, { id: "later" }));
   for (let i = 0; i < 2; i++) expect((await runSandboxed({ repoId: "later", repoPath: dir, command: "node ok.js" })).output).toContain("node ran");
-}, 60_000);
+}, patient(60_000));
 test("sandbox: repos that share a folder work in turn and at once, and never read each other", async () => {
   const parent = path.join(process.env.LAUNCHPAD_DATA!, "shared");
   const names = ["one", "two"];
@@ -98,7 +98,7 @@ test("sandbox: repos that share a folder work in turn and at once, and never rea
   };
   for (const n of [...names, ...names]) await go(n);
   await Promise.all([...names, ...names].map(go));
-}, 120_000);
+}, patient(120_000));
 test("Codex commands are shown without the shell's quoting", () => {
   expect(unwrap(`/bin/zsh -lc 'rg "a b" '"'"'x*'"'"' .'`)).toBe(`rg "a b" 'x*' .`);
   expect(unwrap(`/bin/zsh -lc "echo \\"hi\\" \\$HOME"`)).toBe('echo "hi" $HOME');

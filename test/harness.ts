@@ -33,6 +33,8 @@ export function launch() {
       const text = await (await fetch(`${base}/api/runs/${id}/events`, { headers: { cookie: `launchpad=${app.token}` } })).text();
       const events = text.split("\n").filter((l) => l.startsWith("data: {")).map((l) => JSON.parse(l.slice(6)) as RunEvent);
       const { run } = (await app.call("GET", `/api/runs/${id}`)).json;
+      // Where the time went, for a build machine that's slower than expected.
+      if (process.env.SHOW) for (const [i, e] of events.entries()) if (i && e.at - events[i - 1].at > 5000) console.log(`${Math.round((e.at - events[i - 1].at) / 1000)}s before`, e.type, JSON.stringify(e.data).slice(0, 200));
       if (process.env.SHOW && run.error) console.log(run.error, events.findLast((e) => e.type === "tool" && e.data.name === "check")?.data);
       return { run, events };
     },
@@ -45,7 +47,8 @@ export function launch() {
 import { appendFileSync, existsSync, renameSync } from "node:fs";
 const a = process.argv.slice(2), root = ${JSON.stringify(remotes)};
 const what = a.slice(0, 2).join(" ");
-if (what === "api user") console.log("tester");
+if (a.at(-1) === ".plan.name") console.log("free");
+else if (what === "api user") console.log("tester");
 else if (what.startsWith("api repos/")) process.exit(existsSync(root + "/" + a[1].slice(6) + ".git") ? 0 : 1);
 else if (what === "repo create") { appendFileSync(root + "/created", a.join(" ") + "\\n"); execFileSync("git", ["init", "-q", "--bare", root + "/" + a[2] + ".git"]); }
 else if (["repo archive", "repo unarchive", "repo edit"].includes(what)) appendFileSync(root + "/changed", a.join(" ") + "\\n");
@@ -53,8 +56,14 @@ else if (what === "repo delete") {
   if (existsSync(root + "/no-delete")) { console.error('HTTP 403: Must have admin rights to Repository. This API operation needs the "delete_repo" scope.'); process.exit(1); }
   renameSync(root + "/" + a[2] + ".git", root + "/" + a[2] + ".deleted");
 }
-else process.exit(1);
+else if (what === "api users/tester/settings/billing/usage/summary" && existsSync(root + "/billing")) console.log(JSON.stringify({ usageItems: [
+  { product: "Actions", unitType: "Minutes", grossQuantity: 1000, grossAmount: 6, netAmount: 0 }, { product: "Actions", unitType: "GigabyteHours", grossQuantity: 5, grossAmount: 1, netAmount: 0 }] }));
+else { console.error('gh: Not Found (HTTP 404) This API operation needs the "user" scope.'); process.exit(1); }
 `);
+    // Vercel's tool, asked only what the account has used.
+    const vercelCli = path.join(tmp(), "vercel.mjs");
+    writeFileSync(vercelCli, `if (process.argv.slice(2, 5).join(" ") !== "billing usage --json" || !process.env.VERCEL_TOKEN) process.exit(1);
+console.log(JSON.stringify({ plan: "hobby", allowances: [{ name: "Fast Data Transfer", used: 95, limit: 100, unit: "GB", period: "rolling_30_days", overage: "blocked" }] }));`);
     // And for Fly.io's: it notes what it was given, and fails a deploy when told to.
     const flyctl = path.join(tmp(), "flyctl.mjs");
     writeFileSync(flyctl, `import { appendFileSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -79,7 +88,7 @@ else if (a[0] === "deploy") {
         ...process.env,
         LAUNCHPAD_MASTER_KEY: randomBytes(32).toString("hex"), LAUNCHPAD_PARENT: parent, LAUNCHPAD_PORT: String(PORT), LAUNCHPAD_NO_OPEN: "1", LAUNCHPAD_LIVE_SCHEME: "http",
         // Never the real ChatGPT sign-in: its limits are the person's own.
-        LAUNCHPAD_NO_CHATGPT: "1", LAUNCHPAD_GH: gh, LAUNCHPAD_FLYCTL: flyctl, LAUNCHPAD_FLY_URL: fake("fly"), LAUNCHPAD_FLY_HOST: `127.0.0.1:${app.services.port}`, LAUNCHPAD_VERCEL_AUTH: path.join(parent, "none.json"), ANTHROPIC_CONFIG_DIR: path.join(parent, "none"),
+        LAUNCHPAD_NO_CHATGPT: "1", LAUNCHPAD_GH: gh, LAUNCHPAD_VERCEL_CLI: vercelCli, LAUNCHPAD_FLYCTL: flyctl, LAUNCHPAD_FLY_URL: fake("fly"), LAUNCHPAD_FLY_HOST: `127.0.0.1:${app.services.port}`, LAUNCHPAD_VERCEL_AUTH: path.join(parent, "none.json"), ANTHROPIC_CONFIG_DIR: path.join(parent, "none"),
         LAUNCHPAD_ANTHROPIC_URL: fake("anthropic"), LAUNCHPAD_OPENAI_URL: fake("openai"), LAUNCHPAD_GEMINI_URL: fake("gemini"), LAUNCHPAD_VERCEL_URL: fake("vercel"), LAUNCHPAD_NEON_URL: fake("neon"),
         GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: `url.${remotes.replaceAll("\\", "/")}/.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/", GIT_CONFIG_KEY_1: "user.name", GIT_CONFIG_VALUE_1: "t", GIT_CONFIG_KEY_2: "user.email", GIT_CONFIG_VALUE_2: "t@example.com",
       },

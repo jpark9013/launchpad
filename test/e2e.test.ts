@@ -6,7 +6,7 @@ import path from "node:path";
 import { expect, test } from "vitest";
 import type { Run } from "../server/types.ts";
 import { launch } from "./harness.ts";
-import { gitRepo, put, slash } from "./helpers.ts";
+import { gitRepo, put, slash, patient } from "./helpers.ts";
 
 const app = launch();
 const { base, call, parent, remotes, runTo } = app;
@@ -27,7 +27,7 @@ test("nothing connected: a clear message instead of a crash", async () => {
   expect(run.error).toMatch(/No AI provider is connected/);
 });
 
-test("one prompt becomes a checked, private, deployed app with its own database", { timeout: 240_000 }, async () => {
+test("one prompt becomes a checked, private, deployed app with its own database", { timeout: patient(240_000) }, async () => {
   for (const s of ["claude", "vercel", "neon"]) expect((await call("PUT", `/api/connections/${s}`, { key: `fake-${s}-key-0123456789` })).status).toBe(200);
   app.plan = { name: 'Shared "List"', slug: "shared-list", description: "A list we share.", kind: "web", backend: true, access: "invite", secrets: [{ name: "WEATHER_KEY", why: "forecasts" }], brief: ["Items can be checked off"], level: 3, size: 3, parts: 1 };
   const page = (type: string) => `import { requireUser } from "@/lib/auth";\nexport const dynamic = "force-dynamic";\nexport default async function Home() {\n  const user = await requireUser();\n  const n: ${type} = 1;\n  return <main>{user.name} {n}</main>;\n}\n`;
@@ -78,7 +78,7 @@ test("one prompt becomes a checked, private, deployed app with its own database"
   expect(JSON.stringify((await call("GET", `/api/repos/${repoId}`)).json)).not.toContain(env.INVITE_CODE);
 });
 
-test("a follow-up edit ships itself, survives a failed Vercel build, and can be undone", { timeout: 240_000 }, async () => {
+test("a follow-up edit ships itself, survives a failed Vercel build, and can be undone", { timeout: patient(240_000) }, async () => {
   const repo = (await call("GET", "/api/state")).json.repos[0];
   const dir = repo.path;
   let step = 0;
@@ -102,7 +102,7 @@ test("a follow-up edit ships itself, survives a failed Vercel build, and can be 
   expect(execFileSync("git", ["log", "--format=%s", "-1"], { cwd: dir, encoding: "utf8" })).toBe("Undo: add a note\n");
 });
 
-test("AI on the owner's account goes back to be fixed, can't be saved as a secret, and never goes online", { timeout: 240_000 }, async () => {
+test("AI on the owner's account goes back to be fixed, can't be saved as a secret, and never goes online", { timeout: patient(240_000) }, async () => {
   const repo = (await call("GET", "/api/state")).json.repos[0];
   for (const [name, value] of [["OPENAI_API_KEY", "anything"], ["MY_KEY", "sk-ant-" + "a".repeat(30)]]) expect((await call("PUT", `/api/repos/${repo.id}/secrets/${name}`, { value })).json.error).toMatch(/AI key of yours/);
   let step = 0;
@@ -143,7 +143,7 @@ test("the preview says when a site can't be shown", async () => {
   app.services.seen.siteHeaders = { "content-type": "text/html" };
 });
 
-test("an app can be paused, resumed and removed everywhere, and removal has to be confirmed", { timeout: 60_000 }, async () => {
+test("an app can be paused, resumed and removed everywhere, and removal has to be confirmed", { timeout: patient(60_000) }, async () => {
   const { id, name, path: dir } = (await call("GET", "/api/state")).json.repos[0];
   const all = ["github", "vercel", "neon"];
   const change = async (action: string, services: string[], confirm?: string) => (await call("POST", `/api/repos/${id}/services`, { action, services, confirm })).json;
@@ -173,7 +173,7 @@ test("an app can be paused, resumed and removed everywhere, and removal has to b
   expect(existsSync(path.join(dir, "app/page.tsx"))).toBe(true);
 });
 
-test("a provider that fails hands over to another; OpenAI and Gemini tool loops work", { timeout: 60_000 }, async () => {
+test("a provider that fails hands over to another; OpenAI and Gemini tool loops work", { timeout: patient(60_000) }, async () => {
   const dir = gitRepo({ "a.txt": "one\n" });
   const { repos } = (await call("POST", "/api/repos", { paths: [dir] })).json;
   for (const s of ["openai", "gemini"]) expect((await call("PUT", `/api/connections/${s}`, { key: `fake-${s}-key-0123456789` })).json.error).toBeUndefined();
@@ -197,7 +197,7 @@ test("a provider that fails hands over to another; OpenAI and Gemini tool loops 
   expect(run.summary).toBe("Rescued.");
 });
 
-test("asking is read-only, and stop works", { timeout: 60_000 }, async () => {
+test("asking is read-only, and stop works", { timeout: patient(60_000) }, async () => {
   const repo = (await call("GET", "/api/state")).json.repos.find((r: { origin: string }) => r.origin === "imported");
   app.script = ({ body }) => (JSON.stringify(body).includes("There is no tool called") ? { text: "It says one." } : { calls: [{ name: "write_file", input: { path: "z.txt", content: "z" } }] });
   const asked = await runTo({ mode: "ask", repoId: repo.id, prompt: "what is a.txt?" });

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { scanFiles, scanText, type Finding } from "./scan.ts";
@@ -71,7 +71,13 @@ export async function snapshot(dir: string, ref: string) {
     const index = (await git(dir, ["rev-parse", "--git-path", "index"])).trim();
     const real = path.resolve(dir, index);
     const env = { GIT_INDEX_FILE: path.join(tmp, "index") };
-    if (existsSync(real)) copyFileSync(real, env.GIT_INDEX_FILE);
+    if (existsSync(real)) {
+      copyFileSync(real, env.GIT_INDEX_FILE);
+      // Git trusts a file's size and time only if they're older than the index. A copy looks new, so
+      // an edit made in the same instant as the last commit would go unnoticed.
+      const at = statSync(real).mtimeMs / 1000 - 1;
+      utimesSync(env.GIT_INDEX_FILE, at, at);
+    }
     await git(dir, ["add", "-A"], env);
     const tree = (await git(dir, ["write-tree"], env)).trim();
     const head = await git(dir, ["rev-parse", "--verify", "-q", "HEAD"]).then((s) => s.trim(), () => "");

@@ -5,11 +5,18 @@ import type { Stage, TeamMember } from "../server/types.ts";
 import { api, host, minutes, money, useAction, usePoll, useRunEvents, type LiveRepo, type Run, type RunEvent } from "./api.ts";
 import { go } from "./App.tsx";
 import { Dot, Err } from "./bits.tsx";
-import { RouteTable } from "./Composer.tsx";
+import { Composer, RouteTable } from "./Composer.tsx";
+import { Files } from "./PromptBox.tsx";
+import { Steer } from "./Steer.tsx";
 import { Share } from "./Share.tsx";
 
 const NAMES: Record<Stage, string> = { plan: "Plan", scaffold: "Set up", split: "Divide", team: "Team", build: "Build", check: "Check", commit: "Save to GitHub", database: "Database", hosting: "Hosting", deploy: "Deploy", live: "Live" };
 const VERBS: Record<string, string> = { list_files: "Listed files", read_file: "Read", search: "Searched", write_file: "Wrote", edit_file: "Edited", delete_file: "Deleted", run_command: "Ran", check: "Checked with" };
+
+/** Questions and plans don't build anything. */
+export const stageName = (run: Run, s: Stage) => (run.mode === "ask" && s === "build" ? (run.plan ? "Write the plan" : "Answer") : run.mode === "ask" && s === "plan" ? "Size it up" : NAMES[s]);
+/** One line for the latest thing a run did. */
+export const stepLine = (e: RunEvent | null) => (e?.type === "tool" ? `${VERBS[e.data.name] ?? e.data.name} ${e.data.detail}` : e?.type === "stage" ? (e.data.stage === "build" ? "Getting started" : (e.data.detail ?? "")) : e?.type === "note" ? "Read what you added" : "");
 
 type Block =
   | { kind: "text"; key: number; text: string }
@@ -36,7 +43,7 @@ function group(events: RunEvent[]) {
     else if (e.type === "thinking") last?.kind === "thinking" ? (last.text += `\n\n${e.data.text}`) : out.push({ kind: "thinking", key: e.seq, text: e.data.text });
     else if (e.type === "tool") last?.kind === "tools" ? last.items.push(e) : out.push({ kind: "tools", key: e.seq, items: [e] });
     else if (e.type === "stage" && e.data.stage === "team") out.push({ kind: "event", key: e.seq, event: e }, { kind: "team", key: e.seq + 0.5 });
-    else if (e.type === "notice" || e.type === "route" || (e.type === "stage" && e.data.detail)) out.push({ kind: "event", key: e.seq, event: e });
+    else if (e.type === "notice" || e.type === "note" || e.type === "route" || (e.type === "stage" && e.data.detail)) out.push({ kind: "event", key: e.seq, event: e });
   }
   return { lead, members };
 }
@@ -78,6 +85,7 @@ export function RunView({ id, repo, onChange }: { id: string; repo?: LiveRepo; o
       <header>
         {repo && <a href={`#/repo/${repo.id}`} className="link text-soft">{repo.name}</a>}
         <h1 className="mt-1 line-clamp-4 max-w-prose text-xl font-semibold whitespace-pre-wrap">{run.prompt || "Ship the current version"}</h1>
+        {run.files && run.files.length > 0 && <div className="mt-3"><Files files={run.files} /></div>}
       </header>
 
       <div className="sticky top-0 z-10 -mx-2 mt-3 border-b border-line bg-bg px-2 py-3">
@@ -89,7 +97,7 @@ export function RunView({ id, repo, onChange }: { id: string; repo?: LiveRepo; o
           return (
             <li key={s} aria-current={now ? "step" : undefined} className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-sm font-medium ${now ? "bg-go text-go-ink" : failed ? "bg-bad text-panel" : did ? "bg-sunk" : "text-soft"}`}>
               {now ? <span className="pulsing size-2 rounded-full bg-go-ink" /> : failed ? <X className="size-3.5" /> : did ? <Check className="size-3.5 text-ok" /> : null}
-              {NAMES[s]}
+              {stageName(run, s)}
             </li>
           );
         })}
@@ -138,8 +146,22 @@ export function RunView({ id, repo, onChange }: { id: string; repo?: LiveRepo; o
       {tab === "changes" ? <Diff id={id} version={run.after} /> : (
         <div className="mt-5 space-y-4" aria-live="off">
           <Blocks blocks={lead} team={<Team members={run.team ?? []} blocks={members} live={running} />} />
-          {running && run.stage !== "team" && <p className="flex items-center gap-2 text-soft"><span className="pulsing size-2 rounded-full bg-ink" />{NAMES[run.stage ?? "plan"]}…</p>}
+          {running && run.stage !== "team" && <p className="flex items-center gap-2 text-soft"><span className="pulsing size-2 rounded-full bg-ink" />{stageName(run, run.stage ?? "plan")}…</p>}
+          {!running && run.next && <p><a href={`#/run/${run.next}`} className="link font-medium">What you added near the end carried on as its own request</a></p>}
           <div ref={end} />
+        </div>
+      )}
+      {running && run.mode !== "ship" && <div className="mt-8"><Steer run={run} onChange={reload} /></div>}
+      {!running && repo && run.mode !== "ship" && !run.next && (
+        <div className="mt-8 border-t border-line pt-6">
+          {run.plan && run.state === "succeeded" && (
+            <p className="mb-5"><button className="btn-go" disabled={busy || repo.busy} onClick={() => void act(async () => {
+              const { run: next } = await api<{ run: Run }>("POST", "/api/runs", { mode: "edit", repoId: repo.id, prompt: run.prompt, files: run.files?.map((f) => f.id), follows: run.id });
+              onChange();
+              go(`/run/${next.id}`);
+            })}>Carry out this plan</button></p>
+          )}
+          <Composer mode="edit" repoId={repo.id} first={run.plan ? "plan" : run.mode === "ask" ? "ask" : "change"} follows={run.plan && run.summary ? run.id : undefined} placeholder={run.plan ? "Change something in the plan" : "Follow up"} disabled={repo.busy ? "Something else is running in this repo. You can send the next request when it finishes." : undefined} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
         </div>
       )}
     </article>
@@ -202,7 +224,14 @@ function Team({ members, blocks, live }: { members: TeamMember[]; blocks: Map<st
 
 function EventLine({ e }: { e: RunEvent }) {
   if (e.type === "route") return <Fold label={`Chose ${(e.data.agents ?? 1) > 1 ? `${e.data.agents} agents led by ` : ""}${e.data.chosen.label}, ${e.data.chosen.effort} effort. ${e.data.manual ? "" : "Why?"}`} tone="font-medium"><RouteTable route={e.data} /></Fold>;
-  if (e.type === "stage") return <h3 className="pt-2 font-semibold">{NAMES[e.data.stage]}: {e.data.stage === "live" ? host(e.data.detail!) : e.data.detail}</h3>;
+  if (e.type === "note") return (
+    <div className="max-w-prose space-y-2 rounded-md border border-ink/40 bg-panel px-4 py-2.5">
+      <p className="text-sm text-soft">{e.data.kind === "edit" ? "You changed the request" : "You added"}</p>
+      {e.data.text && <p className="break-words whitespace-pre-wrap">{e.data.text}</p>}
+      <Files files={e.data.files ?? []} />
+    </div>
+  );
+  if (e.type === "stage") return <h3 className="pt-2 font-semibold">{e.data.stage === "build" ? e.data.detail : `${NAMES[e.data.stage]}: ${e.data.stage === "live" ? host(e.data.detail!) : e.data.detail}`}</h3>;
   if (e.type === "notice") return <p className={`max-w-prose rounded-md border border-line bg-panel px-4 py-2.5 break-words whitespace-pre-wrap ${e.data.tone === "error" ? "font-medium text-bad" : ""}`}>{e.data.text}</p>;
   return null;
 }

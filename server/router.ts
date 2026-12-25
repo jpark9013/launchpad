@@ -1,4 +1,5 @@
 import { db } from "./db.ts";
+import { allFull, pressure } from "./limits.ts";
 import { MODELS, priceOf, type Model } from "./models.ts";
 import type { Candidate, Crew, Effort, Priority, Provider, Route } from "./types.ts";
 
@@ -9,7 +10,8 @@ import type { Candidate, Crew, Effort, Priority, Provider, Route } from "./types
  *
  * p is the chance one run succeeds. With independent retries a task takes 1/p runs and
  * (1 - p)/p extra prompts from you, so "smart", "cheap", "fast" and "few prompts" all land
- * in one unit. The presets only change what a minute and a follow-up are worth.
+ * in one unit. The presets only change what a minute and a follow-up are worth. An account that
+ * is running out faster than it refills has its dollars counted for more (see limits.ts).
  */
 export const PRESETS: Record<Priority, { minute: number; prompt: number; floor: number }> = {
   balanced: { minute: 0.03, prompt: 2, floor: 0.6 },
@@ -67,19 +69,22 @@ export function estimate(m: Model, effort: Effort, task: Task) {
   return { cost: perTurn * turns, minutes: (out / m.speed + turns * 5) / 60 };
 }
 
-export function rank(task: Task, providers: Provider[], priority: Priority, o: { cap?: number; exclude?: Set<string> } = {}): Candidate[] {
+export function rank(task: Task, providers: Provider[], priority: Priority, o: { cap?: number; exclude?: Set<string>; ignoreLimits?: boolean } = {}): Candidate[] {
   const w = PRESETS[priority];
   const all: Candidate[] = [];
+  const limits = new Map(providers.map((p) => [p, o.ignoreLimits ? { factor: 1, full: null } : pressure(p)]));
   for (const m of MODELS) {
-    if (!providers.includes(m.provider) || task.context * 2 > m.context) continue;
+    const limit = limits.get(m.provider);
+    if (!limit || limit.full || task.context * 2 > m.context) continue;
     for (const [e, ability] of Object.entries(m.ability)) {
       const effort = e as Effort;
       if (o.exclude?.has(`${m.id}:${effort}`)) continue;
       const success = learned(m.id, effort, task.difficulty, prior(ability, task.difficulty));
       const { cost: list, minutes } = estimate(m, effort, task);
       const cost = m.provider === "chatgpt" ? list * PLAN_WEIGHT : list;
+      const price = cost * limit.factor;
       const extraPrompts = (1 - success) / success;
-      all.push({ model: m.id, label: m.label, provider: m.provider, effort, success, cost, minutes, extraPrompts, score: (cost + minutes * w.minute) / success + extraPrompts * w.prompt });
+      all.push({ model: m.id, label: m.label, provider: m.provider, effort, success, cost, minutes, extraPrompts, price, score: (price + minutes * w.minute) / success + extraPrompts * w.prompt });
     }
   }
   const affordable = o.cap ? all.filter((c) => c.provider === "chatgpt" || c.cost <= o.cap!) : all;
@@ -121,20 +126,23 @@ export function crews(task: Task, parts: number, providers: Provider[], priority
     const guess = lead.success * (1 - (1 - worker.success) * (1 - lead.success)) ** n * 0.985 ** (n - 1);
     const success = learned("team", `x${n}`, task.difficulty, guess);
     const cost = lead.cost + n * worker.cost + join.cost;
+    const price = lead.price! + n * worker.price! + join.price!;
     if (o.cap && cost > o.cap && lead.provider !== "chatgpt") break;
     const minutes = lead.minutes + worker.minutes * 1.15 + join.minutes;
-    out.push({ agents: n, success, cost, minutes, score: (cost + minutes * w.minute) / success + ((1 - success) / success) * w.prompt });
+    out.push({ agents: n, success, cost, minutes, score: (price + minutes * w.minute) / success + ((1 - success) / success) * w.prompt });
   }
   return out;
 }
 
 export interface Manual { model: string; provider: Provider; effort?: Effort }
-const manualOptions = (task: Task, m: Manual) => rank(task, [m.provider], "balanced").filter((c) => c.model === m.model && (!m.effort || c.effort === m.effort));
+const manualOptions = (task: Task, m: Manual) => rank(task, [m.provider], "balanced", { ignoreLimits: true }).filter((c) => c.model === m.model && (!m.effort || c.effort === m.effort));
 
 const money = (n: number) => (n < 0.01 ? "under 1¢" : n < 1 ? `${Math.round(n * 100)}¢` : `$${n.toFixed(2)}`);
 
 export function choose(task: Task, providers: Provider[], priority: Priority, o: { cap?: number; exclude?: Set<string>; manual?: Manual } = {}): Route {
-  const ranked = rank(task, providers, priority, o);
+  const ranked = rank(task, providers, priority, { ...o, ignoreLimits: Boolean(o.manual) });
+  const full = ranked.length ? null : allFull(providers);
+  if (full) throw new Error(full);
   if (!ranked.length) throw new Error("No AI provider is connected. Add a key or sign in with ChatGPT in Settings.");
   if (o.manual) {
     const own = manualOptions(task, o.manual);

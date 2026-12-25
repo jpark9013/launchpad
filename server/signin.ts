@@ -45,7 +45,7 @@ export async function existingSession(s: SignInService): Promise<string | null> 
   return null;
 }
 
-export async function signIn(s: SignInService, finish: (s: SignInService) => Promise<void>): Promise<SignIn> {
+export async function signIn(s: SignInService, finish: (s: SignInService) => Promise<void>, usage = false): Promise<SignIn> {
   // Trying again after a failure means the saved session was no good, so start a new one.
   const retry = signInState(s).state === "failed";
   cancelSignIn(s);
@@ -55,7 +55,7 @@ export async function signIn(s: SignInService, finish: (s: SignInService) => Pro
   const settle = (state: SignIn) => void (current() && (entry.state = state));
   void (async () => {
     try {
-      if (retry || !(await existingSession(s))) await browser(s, entry, settle);
+      if (retry || !(await existingSession(s))) await browser(s, entry, settle, usage);
       if (!current()) return;
       await finish(s);
       settle({ state: "done" });
@@ -77,7 +77,10 @@ const COMMANDS: Record<Exclude<SignInService, "chatgpt">, { tool: ToolName; args
   claude: { tool: "ant", args: ["auth", "login", "--profile", "launchpad"], env: { ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "" } },
 };
 
-async function browser(s: SignInService, entry: { child?: ChildProcess; state: SignIn }, settle: (s: SignIn) => void) {
+/** Adds to the sign-in that's already there what reading the bill takes. */
+const GITHUB_USAGE: (typeof COMMANDS)["github"] = { tool: "gh", args: ["auth", "refresh", "--hostname", "github.com", "--scopes", "user"] };
+
+async function browser(s: SignInService, entry: { child?: ChildProcess; state: SignIn }, settle: (s: SignIn) => void, usage = false) {
   if (s === "chatgpt") {
     codexLogin();
     settle({ state: "waiting" });
@@ -88,7 +91,7 @@ async function browser(s: SignInService, entry: { child?: ChildProcess; state: S
     }
     throw new Error("The sign-in wasn't finished in time. Try again.");
   }
-  const c = COMMANDS[s];
+  const c = usage && s === "github" ? GITHUB_USAGE : COMMANDS[s];
   const [file, ...first] = await (s === "fly" ? flyctl() : tool(c.tool));
   if (live.get(s) !== entry) return;
   const env: NodeJS.ProcessEnv = s === "fly" ? flyEnv(LOGIN_DIR) : { ...process.env, ...c.env };

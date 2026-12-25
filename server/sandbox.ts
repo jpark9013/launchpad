@@ -236,8 +236,19 @@ export function codexPermissions(repo: { id: string; path: string }, o: { readOn
 export function sandboxHome(repoId: string) {
   const dir = path.join(DATA_DIR, "homes", repoId);
   mkdirSync(path.join(dir, "tmp"), { recursive: true, mode: 0o700 });
+  if (OS === "windows") writeFileSync(path.join(dir, "tmp", SHIM), shim);
   return real(dir);
 }
+
+/**
+ * The account Windows runs sandboxed programs under has no profile, so Node can't look it up:
+ * os.userInfo() throws, and with it every tool that asks who it is running as (drizzle-kit does).
+ */
+const SHIM = "userinfo.cjs";
+const shim = `const os = require("os"), real = os.userInfo;
+os.userInfo = (o) => { try { return real(o); } catch { return { uid: -1, gid: -1, username: "sandbox", homedir: os.homedir(), shell: null }; } };
+require("module").syncBuiltinESMExports();
+`;
 
 export function cleanEnv(dir: string): Record<string, string> {
   const tmp = path.join(dir, "tmp");
@@ -260,6 +271,7 @@ export function cleanEnv(dir: string): Record<string, string> {
       ? {
           ...Object.fromEntries(["SystemRoot", "SystemDrive", "ComSpec", "PATHEXT", "ProgramData", "ProgramFiles", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"].flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))),
           USERPROFILE: home, APPDATA: path.join(home, "AppData", "Roaming"), LOCALAPPDATA: path.join(home, "AppData", "Local"), TEMP: tmp, TMP: tmp,
+          ...(existsSync(path.join(tmp, SHIM)) ? { NODE_OPTIONS: `--require ${JSON.stringify(path.join(tmp, SHIM).replaceAll("\\", "/"))}` } : {}),
         }
       : {}),
   };

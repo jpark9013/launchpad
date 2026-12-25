@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
 import { launch } from "./harness.ts";
-import { gitRepo } from "./helpers.ts";
+import { gitRepo, patient } from "./helpers.ts";
 
 const app = launch();
 const { call, parent, remotes, runTo } = app;
@@ -18,7 +18,7 @@ start();
 `;
 let repoId = "";
 
-test("one prompt becomes a checked, running bot on Fly.io, once Fly.io is connected", { timeout: 240_000 }, async () => {
+test("one prompt becomes a checked, running bot on Fly.io, once Fly.io is connected", { timeout: patient(240_000) }, async () => {
   expect((await call("PUT", "/api/connections/claude", { key: "fake-claude-key-0123456789" })).status).toBe(200);
   app.plan = { kind: "service", name: "Taken", slug: "taken", description: "Plays chess on Lichess.", backend: true, access: "invite", secrets: [{ name: "LICHESS_TOKEN", why: "to play as the bot" }], brief: ["Accept rapid games"], level: 3, size: 3, parts: 1 };
   app.script = ({ n }) => [{ calls: [{ name: "write_file", input: { path: "src/main.ts", content: MAIN } }] }, { text: "The bot plays." }][n] ?? { text: "Extra." };
@@ -73,7 +73,7 @@ test("its log can be read without showing keys, and it can be stopped and starte
   expect(app.services.seen.fly.secrets).toEqual({ LICHESS_TOKEN: null });
 });
 
-test("a failed deploy goes back to be fixed, and an oversized machine is refused", { timeout: 120_000 }, async () => {
+test("a failed deploy goes back to be fixed, and an oversized machine is refused", { timeout: patient(120_000) }, async () => {
   const dir = path.join(parent, "taken");
   writeFileSync(path.join(remotes, "fly-fail"), "");
   let step = 0;
@@ -89,7 +89,7 @@ test("a failed deploy goes back to be fixed, and an oversized machine is refused
   expect(deploys()).toHaveLength(3);
 });
 
-test("an imported bot with no web address deploys without its folder being touched", { timeout: 60_000 }, async () => {
+test("an imported bot with no web address deploys without its folder being touched", { timeout: patient(60_000) }, async () => {
   const dir = gitRepo({ "requirements.txt": "discord.py\n", "bot.py": "print('hi')\n" });
   const [repo] = (await call("POST", "/api/repos", { paths: [dir] })).json.repos;
   expect(repo.analysis).toMatchObject({ target: "fly", automatic: true });

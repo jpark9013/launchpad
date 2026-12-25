@@ -43,6 +43,32 @@ Imported repos behave differently: changes wait in the folder for you to review 
 
 Once an app is online, its page shows it live on the right at phone size, unless the site refuses to be shown inside another page.
 
+## Writing a prompt
+
+The same box is on the home page, a repo's page and under every finished run.
+
+- **Pictures and files:** paste, drop or use the paperclip, up to 25 MB each. Models see pictures directly, and PDFs too except through a ChatGPT plan, where they can only be opened as files. Attachments sit in a folder git ignores while the run goes, so a model can put your logo in the app, and are cleared away after. `.env` files are refused.
+- **`@`** points at a file in the repo. A picture named this way is shown to the model.
+- **`/`** lists commands: `/plan`, `/ask`, `/review`, `/ship`, and any you've saved for Claude Code or Cursor in `.claude/commands` or `.cursor/commands`, in the repo or your home folder.
+- **Plan** gets you a plan to change or approve before any file is touched.
+- **Enter** sends, Shift+Enter starts a new line, and the up arrow brings back earlier prompts.
+
+**While it runs**, add to the request or edit it, on the run's page, the repo's page or **Running and limits**. The model reads it after its current step; until then you can change it or take it back. In a team, the lead hears it once the parts are back. Something added after the model has finished starts the next request by itself.
+
+## Running and limits
+
+One page shows everything running at once, with the limit of the account each is using, and below that how much is left everywhere:
+
+| Account | What it shows |
+|---|---|
+| ChatGPT plan | Its 5-hour and weekly allowances |
+| Claude, OpenAI API | Requests and tokens per minute, what Launchpad spent this month, and a monthly budget you can set |
+| Gemini | The month's spending and budget; Google doesn't report the rest |
+| Vercel | Every allowance on your plan |
+| Neon | Compute, storage and data sent for the fullest databases |
+| GitHub | This month's Actions credit, once you allow one extra permission |
+| Fly.io | An estimate from the machines Launchpad runs, since Fly.io doesn't share usage |
+
 ## Pausing and removing
 
 A repo's **Services** tab lists everything it uses outside this computer. **Pause** is immediate and keeps everything: Vercel shows visitors a paused page, Fly.io's machine stops, Neon refuses connections, and GitHub archives the repo. Nothing ships until you resume. **Remove** asks first, then deletes the project from that service for good. Your folder is never touched. Deleting a GitHub repo needs a permission the normal sign-in doesn't have, so Launchpad may point you to its settings page instead.
@@ -62,6 +88,8 @@ score = (API dollars + minutes x value of a minute) / p  +  value of a follow-up
 ```
 
 `p` is the chance of finishing in one run, from the model's ability against the task's difficulty. Balanced, Best result, Lowest cost and Fastest change only what a minute and a follow-up prompt are worth, and Auto picks among those four from the request: words like "quickly" or "carefully", whether it touches payments or sign-in, and how big it is. Results on your repos (checks passed, undo, thumbs, "it's still broken") update `p`. Any of it can be set by hand under the prompt box.
+
+**Limits.** An account that's being used up faster than it refills counts as dearer, steeply so in its last fifth, and one that has run out or turned a request away for its limits is left out until it refills. What's left on a plan about to refill counts as cheap. Choosing a model by hand ignores all this.
 
 **Teams.** When work splits into independent parts, a lead lays the groundwork and divides it, up to six agents build their parts at the same time in private copies of the repo, and the lead merges and finishes the result. If two change the same lines, the lead resolves it; if one fails, the lead does its part. The whole team shares one spending limit. Small or step-by-step work stays with one agent, since a team costs more and only sometimes saves time.
 

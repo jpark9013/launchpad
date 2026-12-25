@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
-import { AgentError, openSession, type Session } from "./agent/index.ts";
+import { AgentError, openSession, type Arrival, type Session } from "./agent/index.ts";
 import { analyze } from "./analyze.ts";
 import { DATA_DIR, endpoints } from "./config.ts";
 import { availableProviders } from "./connections.ts";
@@ -15,14 +15,16 @@ import * as vercel from "./deploy/vercel.ts";
 import { addCopy, changedSince, commitAll, createPrivateRemote, gh, git, githubAccount, initRepo, isIgnored, isRepo, mergeCopies, push, removeCopy, remoteOf, restore, snapshot, trackedAndNew, assertNoLeaks } from "./git.ts";
 import { isAiKey, ownerAi, refusal, repair, WHY } from "./guardrail.ts";
 import { cloneDir } from "./platform.ts";
-import { createPrompt, editPrompt, joinPrompt, repairPrompt, splitPrompt, systemFor, takeoverPrompt, workerPrompt } from "./prompts.ts";
+import { createPrompt, editPrompt, joinPrompt, repairPrompt, splitPrompt, systemFor, takeoverPrompt, withPlan, workerPrompt } from "./prompts.ts";
+import { clearFiles, describe, expand, findFiles, mediaOf, placeFiles } from "./files.ts";
+import { limitNotes, noteFailure, readPlan } from "./limits.ts";
 import { choose, crews, escalate, recordOutcome, shares, type Manual, type Task } from "./router.ts";
 import { runSandboxed, sandboxProblem } from "./sandbox.ts";
 import { installTemplate, restoreGate, writeTemplate } from "./scaffold.ts";
 import { redact } from "./scan.ts";
 import { refresh } from "./tracker.ts";
 import { planApp, settle, sizeEdit, toTask, type Size } from "./triage.ts";
-import type { Access, Analysis, Candidate, Choice, Kind, Mode, Priority, Provider, Repo, Route, Run, RunEvent, Stage, TeamMember } from "./types.ts";
+import type { Access, Analysis, Attached, Candidate, Choice, Kind, Mode, Note, Priority, Provider, Repo, Route, Run, RunEvent, Stage, TeamMember } from "./types.ts";
 import { vault } from "./vault.ts";
 import { z } from "zod";
 
@@ -33,6 +35,12 @@ export interface RunRequest {
   mode: Run["mode"];
   repoId?: string;
   prompt: string;
+  /** Ids of attachments. */
+  files?: string[];
+  /** Ask for a plan to approve instead of the work. */
+  plan?: boolean;
+  /** The run whose plan this carries out or revises. */
+  follows?: string;
   priority?: Choice;
   /** How many agents. Leave out to have it decided. */
   agents?: number;
@@ -64,6 +72,8 @@ export function staff(prompt: string, mode: Mode, size: Size, repoTokens: number
       : `This splits into about ${size.parts} independent parts, so ${agents} agents working side by side are ${odds}, in about ${mins(pair!.minutes)}. One agent would need about ${mins(solo.minutes)} at ${Math.round(solo.success * 100)}%.`;
     reason += ` ${lead.chosen.label} leads; each part gets the model that suits it.`;
   } else reason = `${base.reason} ${o.agents ? "You asked for a single agent." : pair ? "One agent is enough: splitting it up would add more work than it saves." : "It's one piece of work, so one agent does it."}`;
+  const held = manual ? "" : limitNotes(providers);
+  if (held) reason += ` ${held}`;
   return { task, route: { ...base, chosen: lead.chosen, ranked: base.ranked, reason, priority, priorityWhy: why, agents, crews: options } };
 }
 const mins = (m: number) => (m < 1 ? "a minute" : `${Math.round(m)} minutes`);
@@ -72,7 +82,10 @@ const mins = (m: number) => (m < 1 ? "a minute" : `${Math.round(m)} minutes`);
 export function recoverInterrupted() {
   rmSync(path.join(DATA_DIR, "teams"), { recursive: true, force: true });
   for (const r of runs.recent(500)) {
-    if (r.state === "running") runs.update(r.id, { state: "failed", finishedAt: Date.now(), error: "Launchpad was closed during this run. The files it had changed are still there." });
+    if (r.state !== "running") continue;
+    const repo = r.repoId ? repos.get(r.repoId) : undefined;
+    if (repo) clearFiles(repo.path);
+    runs.update(r.id, { state: "failed", finishedAt: Date.now(), error: "Launchpad was closed during this run. The files it had changed are still there." });
   }
 }
 
@@ -87,6 +100,33 @@ export async function stopAll() {
   for (const id of active.keys()) cancel(id);
   for (let i = 0; i < 50 && active.size; i++) await sleep(100);
 }
+
+/* ---------- Adding to a run while it works ---------- */
+
+const theRun = (id: string) => {
+  const run = runs.get(id);
+  if (!run || !active.has(id)) throw new Error("That run has finished. Send this as a new request.");
+  return run;
+};
+/** Waits for the model to look, which it does after every step. */
+export function addNote(id: string, text: string, files: string[] = [], kind: Note["kind"] = "add") {
+  const { notes = [], mode } = theRun(id);
+  if (mode === "ship") throw new Error("Nothing is being written in this run, so there's nobody to tell. Send it as a new request when it finishes.");
+  // Changing the request twice before the model looks leaves only the latest wording.
+  const kept = kind === "edit" ? notes.filter((n) => n.read || n.kind !== "edit") : notes;
+  if (kept.length >= 30) throw new Error("That's a lot of additions for one run. Send the rest as a new request.");
+  return runs.update(id, { notes: [...kept, { id: randomUUID().slice(0, 8), kind, text, files: findFiles(files), at: Date.now(), read: false }], ...(kind === "edit" ? { prompt: text } : {}) });
+}
+/** Changes or, with null, takes back something the model hasn't read yet. */
+export function editNote(id: string, note: string, text: string | null) {
+  const { notes = [] } = theRun(id);
+  const n = notes.find((x) => x.id === note && x.kind === "add");
+  if (!n) throw new Error("That addition no longer exists.");
+  if (text === "" && !n.files?.length) throw new Error("Write something, or remove it.");
+  if (n.read) throw new Error("The model has already read that. Add a correction instead.");
+  return runs.update(id, { notes: text === null ? notes.filter((x) => x !== n) : notes.map((x) => (x === n ? { ...n, text } : x)) });
+}
+const wording = (n: Note) => (n.kind === "edit" ? `The person changed their request. It now reads as follows, and replaces the earlier wording:\n<request>\n${n.text}\n</request>` : n.text ? `The person added this to their request:\n<added>\n${n.text}\n</added>` : "The person added the files below to their request.");
 
 const PLAN: Record<Run["mode"], Stage[]> = {
   create: ["plan", "scaffold", "build", "check", "commit", "hosting", "deploy", "live"],
@@ -104,9 +144,12 @@ export function start(req: RunRequest): Run {
     if (req.mode === "ship" && repo.paused?.length) throw new Error(`${repo.name} is paused. Resume it on its Services tab, then press Ship.`);
     if (req.mode !== "ask" && !isRepo(repo.path)) throw new Error("This folder isn't a git repo yet. Set up git first, so changes can be undone.");
   }
+  const files = findFiles(req.files);
+  const planned = req.follows ? runs.get(req.follows) : undefined;
+  if (req.follows && (!planned?.plan || !planned.summary || planned.repoId !== repo?.id)) throw new Error("That plan isn't there any more.");
   if (active.size >= 4) throw new Error("Four runs are already going. Wait for one to finish.");
   const run = runs.insert({
-    id: randomUUID().slice(0, 12), repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim(), state: "running", stage: null,
+    id: randomUUID().slice(0, 12), repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, plan: req.plan, follows: req.follows, state: "running", stage: null,
     stages: req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : PLAN[req.mode],
     route: null, startedAt: Date.now(), finishedAt: null, cost: 0, tokensIn: 0, tokensOut: 0, summary: null, error: null,
     snapshot: null, after: null, changed: [], undone: false, needs: [], feedback: null, url: null,
@@ -125,10 +168,15 @@ class Job {
   private text = new Map<string, string>();
   private timer: NodeJS.Timeout | undefined;
   private chosen: Priority = "balanced";
+  /** What the model is asked, with a saved command written out and any approved plan included. */
+  private request: string;
 
   constructor(id: string, req: RunRequest, signal: AbortSignal) {
     this.id = id;
-    this.req = req;
+    const repo = req.repoId ? repos.get(req.repoId) : undefined;
+    this.req = { ...req, prompt: expand(this.run.prompt, repo?.path) };
+    const planned = req.follows ? runs.get(req.follows) : undefined;
+    this.request = planned ? withPlan(this.req.prompt, planned, Boolean(req.plan)) : this.req.prompt;
     this.signal = signal;
   }
 
@@ -163,6 +211,23 @@ class Job {
     runs.update(this.id, { needs: [...new Set([...this.run.needs, what])] });
   }
 
+  private waiting = () => Boolean(this.run.notes?.some((n) => !n.read));
+  /** Hands over what the person added since the model last looked. */
+  private inbox = (): Arrival | null => {
+    const { notes = [] } = this.run;
+    const fresh = notes.filter((n) => !n.read);
+    if (!fresh.length) return null;
+    runs.update(this.id, { notes: notes.map((n) => ({ ...n, read: true })) });
+    for (const n of fresh) this.emit("note", { text: n.text, kind: n.kind, files: n.files });
+    const repo = this.run.repoId ? repos.get(this.run.repoId) : undefined;
+    if (repo) placeFiles(repo.path, this.files());
+    return { text: `${fresh.map(wording).join("\n\n")}\n\nThis arrived while you were working. Treat it as part of the request, and change what you've already done where it conflicts.`, files: fresh.flatMap((n) => n.files ?? []) };
+  };
+  /** Everything attached so far that the model has been told about. */
+  private files = (): Attached[] => [...(this.run.files ?? []), ...(this.run.notes ?? []).filter((n) => n.read).flatMap((n) => n.files ?? [])];
+  /** The request with everything added so far, for a model that wasn't there to hear it. */
+  private sofar = (prompt: string) => [prompt, ...(this.run.notes ?? []).filter((n) => n.read).map(wording)].join("\n\n");
+
   async execute() {
     let state: Run["state"] = "succeeded";
     try {
@@ -180,6 +245,7 @@ class Job {
     } finally {
       const { repoId, snapshot: before } = this.run;
       const repo = repoId ? repos.get(repoId) : undefined;
+      if (repo) clearFiles(repo.path);
       if (repo && before && !this.run.after) {
         await changedSince(repo.path, before, `${this.id}-after`).then((c) => runs.update(this.id, { after: c.now, changed: c.files }), () => {});
       }
@@ -187,6 +253,20 @@ class Job {
       active.delete(this.id);
       this.emit("done", { state });
       if (repo) refresh(repo.id).catch(() => {});
+      this.carryOn(state);
+    }
+  }
+
+  /** What was added after the model had finished becomes a request of its own. */
+  private carryOn(state: Run["state"]) {
+    const late = this.run.notes?.filter((n) => !n.read) ?? [];
+    if (state !== "succeeded" || !late.length || !this.run.repoId) return;
+    const prompt = late.map((n) => (n.kind === "edit" ? `The last request should have been: ${n.text}` : n.text)).filter(Boolean).join("\n\n");
+    try {
+      const next = start({ mode: this.req.mode === "ask" ? "ask" : "edit", repoId: this.run.repoId, prompt, files: late.flatMap((n) => n.files ?? []).map((f) => f.id), ...(this.req.plan ? { plan: true, follows: this.id } : {}), priority: this.req.priority, manual: this.req.manual, cap: this.req.cap });
+      runs.update(this.id, { next: next.id, notes: this.run.notes!.map((n) => ({ ...n, read: true })) });
+    } catch (e) {
+      console.warn(`Couldn't carry on from run ${this.id}:`, (e as Error).message);
     }
   }
 
@@ -195,7 +275,7 @@ class Job {
   private async create() {
     const providers = await this.providers();
     this.stage("plan", "Working out what to build");
-    const { plan, cost } = await planApp(this.req.prompt, providers, this.signal, this.req.kind);
+    const { plan, cost } = await planApp([this.request, describe(this.files(), undefined, false)].filter(Boolean).join("\n\n"), providers, this.signal, this.req.kind, mediaOf(this.files()));
     this.spend({ cost, input: 0, output: 0 });
     const owner = await githubAccount();
     let slug = plan.slug;
@@ -216,8 +296,9 @@ class Job {
     await initRepo(dir);
     await installTemplate(repo.id, dir, this.signal, this.log);
     await commitAll(repo, "Start from the Launchpad template");
+    placeFiles(dir, this.files());
 
-    await this.build(repo, plan, 6000, providers, createPrompt(this.req.prompt, plan));
+    await this.build(repo, plan, 6000, providers, createPrompt(this.request, plan));
     repos.update(repo.id, { analysis: await analyze(dir) });
     await this.ship(repo.id, `Build ${plan.name}`);
   }
@@ -232,13 +313,27 @@ class Job {
     const repoTokens = await estimateTokens(repo.path, files);
     const { size, cost } = await sizeEdit(this.req.prompt, files, repoTokens, providers, this.signal);
     this.spend({ cost, input: 0, output: 0 });
-    const prompt = editPrompt(this.req.prompt, history);
+    const prompt = editPrompt(this.request, history);
+    placeFiles(repo.path, this.files());
 
     if (this.req.mode === "ask") {
-      const first = await this.begin(repo, size, repoTokens, providers, prompt);
-      this.stage("build", first.candidate.label);
-      runs.update(this.id, { summary: redact(await first.session.send(first.message)) });
-      return;
+      const { task, ...first } = await this.begin(repo, size, repoTokens, providers, prompt);
+      let { candidate, session, message } = first;
+      for (let pool = providers; ; ) {
+        this.stage("build", candidate.label);
+        try {
+          return void runs.update(this.id, { summary: redact(await session.send(message)) });
+        } catch (e) {
+          this.signal.throwIfAborted();
+          await noteFailure(candidate.provider, e as Error);
+          pool = pool.filter((p) => p !== candidate.provider);
+          if (this.overCap() || this.req.manual || !pool.length) throw e;
+          this.notice(`${candidate.label} couldn't continue: ${redact((e as Error).message).slice(0, 300)}`, "warn");
+          candidate = this.route(task, pool);
+          session = this.session(repo, candidate);
+          message = this.sofar(prompt);
+        }
+      }
     }
     const wasDirty = (await git(repo.path, ["status", "--porcelain"])).trim() !== "";
     const passed = await this.build(repo, size, repoTokens, providers, prompt);
@@ -247,7 +342,7 @@ class Job {
     if (repo.paused?.length) return this.notice("This app is paused, so the change stays on this computer. Resume it on its Services tab, then press Ship.", "warn");
     if (!passed) return this.notice("The check is failing, so nothing was committed or shipped.", "warn");
     if (wasDirty && repo.origin === "imported") return this.notice("This repo had uncommitted changes before the run, so I didn't commit. Review the changes, then press Ship.", "warn");
-    await this.ship(repo.id, subject(this.req.prompt));
+    await this.ship(repo.id, subject(this.run.prompt));
   }
 
   /** Model works, gate runs, failures go back; stubborn ones move to a stronger model. */
@@ -265,6 +360,7 @@ class Job {
         reply = await session.send(message);
       } catch (e) {
         this.signal.throwIfAborted();
+        await noteFailure(candidate.provider, e as Error);
         // Out of quota, overloaded or declined: hand over to another provider if there is one.
         const others = providers.filter((p) => p !== candidate.provider);
         if (this.overCap() || this.req.manual || !others.length || handovers++ >= 2) throw e;
@@ -272,7 +368,7 @@ class Job {
         providers = others;
         candidate = this.route(task, providers);
         session = this.session(repo, candidate);
-        message = `${prompt}\n\nAnother model may have started on this. Look at what's already in the files before you begin.`;
+        message = `${this.sofar(prompt)}\n\nAnother model may have started on this. Look at what's already in the files before you begin.`;
         continue;
       }
       runs.update(this.id, { summary: redact(reply) });
@@ -286,7 +382,10 @@ class Job {
           recordOutcome(candidate.model, candidate.effort, task.difficulty, repairs === 0, repairs === 0 ? 1 : 0.5);
           if (team) recordOutcome("team", `x${team}`, task.difficulty, repairs === 0 && !handovers);
         }
-        return true;
+        if (!this.waiting()) return true;
+        message = "The check passes. The person added something while it ran."; // the session picks it up
+        repairs = 0;
+        continue;
       }
       if (repairs++ < 2) {
         this.notice("The check failed. Sending the output back to be fixed.", "warn");
@@ -309,14 +408,14 @@ class Job {
       this.emit("route", up.route);
       this.notice(`Moving to ${candidate.label}, a stronger model.`);
       session = this.session(repo, candidate);
-      message = takeoverPrompt(prompt, check.output);
+      message = takeoverPrompt(this.sofar(prompt), check.output);
       repairs = 0;
     }
   }
 
   /** Staffs the task. For a team this also does the split, the parallel work and the merge. */
   private async begin(repo: Repo, size: Size, repoTokens: number, providers: Provider[], prompt: string): Promise<{ task: Task; candidate: Candidate; session: Session; message: string; team: number }> {
-    const { task, route } = staff(this.req.prompt, this.req.mode, size, repoTokens, providers, { choice: this.req.priority ?? settings.get<Choice>("priority", "auto"), agents: this.req.agents, manual: this.req.manual, cap: this.cap() ?? undefined });
+    const { task, route } = staff(this.req.prompt, this.req.plan ? "edit" : this.req.mode, size, repoTokens, providers, { choice: this.req.priority ?? settings.get<Choice>("priority", "auto"), agents: this.req.plan ? 1 : this.req.agents, manual: this.req.manual, cap: this.cap() ?? undefined });
     this.chosen = route.priority!;
     runs.update(this.id, { route });
     this.emit("route", route);
@@ -327,12 +426,13 @@ class Job {
       return { task, candidate, session, ...(await this.team(repo, task, route.agents!, candidate, session, providers, prompt)) };
     } catch (e) {
       this.signal.throwIfAborted();
+      await noteFailure(candidate.provider, e as Error);
       // The lead ran out of quota or git refused: carry on with one agent on whatever is there.
       if (this.overCap() || this.req.manual) throw e;
       this.notice(`The team couldn't be used, so one agent is taking over: ${(e as Error).message.slice(0, 300)}`, "warn");
       const others = providers.filter((p) => p !== candidate.provider);
       const next = e instanceof GitError || !others.length ? candidate : this.route(task, others);
-      return { task, candidate: next, session: this.session(repo, next), message: `${prompt}\n\nSome of this may already be started. Look at what's in the files before you begin.`, team: 0 };
+      return { task, candidate: next, session: this.session(repo, next), message: `${this.sofar(prompt)}\n\nSome of this may already be started. Look at what's in the files before you begin.`, team: 0 };
     }
   }
 
@@ -374,6 +474,7 @@ class Job {
         for (const dir of copies) {
           await addCopy(repo.path, dir, base).catch((e) => Promise.reject(new GitError(e.message)));
           if (modules) cloneDir(path.join(repo.path, "node_modules"), path.join(dir, "node_modules"));
+          placeFiles(dir, this.files());
         }
       }
       const results = await Promise.all(members.map(async (m, i) => {
@@ -388,12 +489,13 @@ class Job {
           const pick = choose(own, pool, this.chosen, { cap: this.cap() ?? undefined, manual }).chosen;
           save(m, { model: `${pick.label}, ${pick.effort}` });
           try {
-            const reply = await this.session(mine, pick, m.id).send(workerPrompt(this.req.prompt, part, readOnly));
+            const reply = await this.session(mine, pick, m.id).send(workerPrompt(this.request, part, readOnly));
             const change = readOnly ? null : await changedSince(mine.path, base, `${this.id}-${m.id}`);
             save(m, { state: "done", summary: redact(reply), files: change?.files ?? [] });
             return change?.now ?? null;
           } catch (e) {
             this.signal.throwIfAborted();
+            await noteFailure(pick.provider, e as Error);
             const others = pool.filter((p) => p !== pick.provider);
             const why = redact((e as Error).message).slice(0, 300);
             if (attempt || this.overCap() || manual || !others.length) {
@@ -671,6 +773,7 @@ class Job {
   private async providers() {
     const p = await availableProviders();
     if (!p.length) throw new Error("No AI provider is connected. Add a key or sign in with ChatGPT in Settings.");
+    if (p.includes("chatgpt")) await readPlan();
     return p;
   }
 
@@ -694,10 +797,13 @@ class Job {
     if (this.overCap()) throw new AgentError(this.capMessage());
     return openSession(c, {
       repo,
-      system: systemFor(repo, this.req.mode),
+      system: systemFor(repo, this.req.mode, this.req.plan),
       readOnly: this.req.mode === "ask",
       signal: this.signal,
       onSpend: this.spend,
+      // In a team the lead hears it, since only the lead can move work between parts.
+      ...(agent ? {} : { waiting: this.waiting, inbox: this.inbox }),
+      files: this.files,
       onText: (text) => this.say(text, agent),
       onThinking: (text) => this.emit("thinking", agent ? { text, agent } : { text }),
       onTool: (e) => this.emit("tool", agent ? { ...e, agent } : e),

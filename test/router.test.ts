@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { allFull, limitNotes, pressure, recordSpending, setBudget, setWindows } from "../server/limits.ts";
 import { MODELS, priceOf, findModel } from "../server/models.ts";
 import { choose, difficultyOf, escalate, rank, recordOutcome, type Task } from "../server/router.ts";
 import { sizeByRules, toTask } from "../server/triage.ts";
@@ -61,4 +62,34 @@ test("prices: cache discount and long-context tier", () => {
 test("rules rank a typo below a concurrency bug", () => {
   expect(sizeByRules("fix the typo in the footer text", 5000).level).toBeLessThan(sizeByRules("users see stale data: find the race condition in the websocket sync and refactor it", 200_000).level);
   expect(toTask({ level: 5, size: 5 }, 1000).context).toBe(1000);
+});
+
+test("an account that's running out costs more to pick, and one that's out isn't picked", () => {
+  const both: Provider[] = ["claude", "chatgpt"];
+  const pick = () => choose(easy, both, "balanced").chosen.provider;
+  const week = (used: number, daysLeft: number) => setWindows("chatgpt", [{ name: "weekly allowance", used, minutes: 10_080, resetsAt: Date.now() + daysLeft * 86_400_000 }]);
+  week(20, 5);
+  const relaxed = pressure("chatgpt").factor;
+  expect(limitNotes(both)).toBe("");
+  // The same amount used, with longer to go, is scarcer. Nearly refilled, it's hardly scarce at all.
+  week(85, 5);
+  const early = pressure("chatgpt").factor;
+  week(85, 0.2);
+  const late = pressure("chatgpt").factor;
+  expect(early).toBeGreaterThan(4 * relaxed);
+  expect(late).toBeLessThan(1);
+  week(85, 5);
+  expect(limitNotes(both)).toMatch(/used 85% of its weekly allowance/);
+  week(100, 5);
+  expect(pick()).toBe("claude");
+  expect(allFull(both)).toBeNull();
+  // A monthly budget works the same way for accounts billed per use.
+  recordSpending("claude", 10, 1000);
+  setBudget("claude", 10);
+  expect(pressure("claude").full).toMatchObject({ name: "monthly budget" });
+  expect(allFull(both)).toMatch(/Claude is at its monthly budget until .* ChatGPT plan is at its limit/);
+  // Picking by hand still works.
+  expect(choose(easy, both, "balanced", { manual: { provider: "claude", model: "claude-sonnet-5-6" } }).chosen.provider).toBe("claude");
+  setBudget("claude", null);
+  setWindows("chatgpt", []);
 });

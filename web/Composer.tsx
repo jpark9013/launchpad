@@ -1,24 +1,43 @@
 import { ArrowUp, ChevronDown } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Choice, Effort, Mode, Provider } from "../server/types.ts";
 import { api, minutes, money, useAction, type ModelInfo, type Priority, type Route, type Run } from "./api.ts";
 import { Err } from "./bits.tsx";
+import { PromptBox, useDraft, type BuiltIn } from "./PromptBox.tsx";
 
 const PRIORITIES: [Choice, string][] = [["auto", "Auto"], ["balanced", "Balanced"], ["quality", "Best result"], ["cheap", "Lowest cost"], ["fast", "Fastest"]];
 const AIM: Record<Priority, string> = { balanced: "a balance of quality, cost and speed", quality: "the best result", cheap: "the lowest cost", fast: "speed" };
 
-export function Composer({ mode, repoId, disabled, onRun }: { mode: "create" | "edit"; repoId?: string; disabled?: string; onRun: (r: Run) => void }) {
-  const [prompt, setPrompt] = useState("");
-  const [ask, setAsk] = useState(false);
+type Doing = "change" | "plan" | "ask";
+const DOING: Record<Doing, { label: string; go: string; hint: string }> = {
+  change: { label: "Change", go: "Make the change", hint: "Add a dark mode toggle to the header" },
+  plan: { label: "Plan", go: "Make a plan", hint: "Let people share a list with a link. Plan it first." },
+  ask: { label: "Ask", go: "Ask", hint: "How does the scoring work?" },
+};
+const COMMANDS: BuiltIn[] = [
+  { name: "change", about: "Change the code" },
+  { name: "plan", about: "Get a plan to approve before anything changes" },
+  { name: "ask", about: "Ask a question; nothing changes" },
+  { name: "review", about: "Look for bugs in the changes that aren't committed yet" },
+  { name: "ship", about: "Push to GitHub and put it online" },
+];
+const REVIEW = "Review the changes in this repo that aren't committed yet, or the latest ones if everything is. Look for bugs, security problems and anything left unfinished. List what you find, worst first, with file and line. If it's sound, say so.";
+
+/** `follows` is the plan this continues; `first` is what it starts out set to. */
+export function Composer({ mode, repoId, disabled, onRun, first = "change", follows, placeholder }: { mode: "create" | "edit"; repoId?: string; disabled?: string; onRun: (r: Run) => void; first?: Doing; follows?: string; placeholder?: string }) {
+  const draft = useDraft();
+  const prompt = draft.text;
+  const [doing, setDoing] = useState<Doing>(first);
+  const sending = useRef(false);
   const [priority, setPriority] = useState<Choice>("auto");
   const [manual, setManual] = useState("");
   const [agents, setAgents] = useState("");
   const [access, setAccess] = useState("");
   const [kind, setKind] = useState("");
-  const [pick, setPick] = useState<{ route: Route | null; models: ModelInfo[] }>({ route: null, models: [] });
+  const [pick, setPick] = useState<{ route: Route | null; models: ModelInfo[]; problem?: string }>({ route: null, models: [] });
   const [open, setOpen] = useState(false);
   const { busy, error, act } = useAction();
-  const actual: Mode = mode === "create" ? "create" : ask ? "ask" : "edit";
+  const actual: Mode = mode === "create" ? "create" : doing === "ask" ? "ask" : "edit";
 
   useEffect(() => {
     api<{ priority: Choice }>("GET", "/api/prefs").then((p) => setPriority(p.priority), () => {});
@@ -35,37 +54,45 @@ export function Composer({ mode, repoId, disabled, onRun }: { mode: "create" | "
     return () => ((live = false), clearTimeout(t));
   }, [prompt, repoId, actual, priority, agents, manual]);
 
-  const send = () =>
-    act(async () => {
-      const { run } = await api<{ run: Run }>("POST", "/api/runs", {
-        mode: actual, repoId, prompt, ...chosen(), ...(mode === "create" && kind ? { kind } : {}), ...(mode === "create" && access && kind !== "service" ? { access } : {}),
+  const send = async () => {
+    if (!ready || sending.current) return;
+    sending.current = true; // a second Enter before the first one is answered
+    await act(async () => {
+      // A command typed out in full works the same as the buttons.
+      const [, name, rest = ""] = (mode === "edit" && /^\/(change|plan|ask|review|ship)(?:\s+([\s\S]*))?$/.exec(prompt.trim())) || [];
+      const now: Doing = name === "review" ? "ask" : name && name !== "ship" ? (name as Doing) : doing;
+      const words = name === "review" ? [REVIEW, rest].filter(Boolean).join("\n\n") : name ? rest : prompt;
+      if (name && name !== "review" && name !== "ship" && !rest.trim() && !draft.files.length) return setDoing(now), draft.setText("");
+      const { run } = await api<{ run: Run }>("POST", "/api/runs", name === "ship" ? { mode: "ship", repoId, prompt: "" } : {
+        mode: mode === "create" ? "create" : now === "change" ? "edit" : "ask", repoId, prompt: words, files: draft.ids, ...(now === "plan" && mode === "edit" ? { plan: true } : {}), ...(follows && now === "plan" ? { follows } : {}),
+        ...chosen(), ...(mode === "create" && kind ? { kind } : {}), ...(mode === "create" && access && kind !== "service" ? { access } : {}),
       });
-      setPrompt("");
+      draft.clear();
       onRun(run);
     });
+    sending.current = false;
+  };
 
   const route = pick.route;
   const best = route?.chosen;
   const crew = route?.crews?.find((c) => c.agents === route.agents);
   const custom = Boolean(manual || agents);
-  const ready = prompt.trim() && !busy && !disabled;
+  const ready = !draft.empty && !draft.uploading && !busy && !disabled;
   return (
     <div>
-      <div className="rounded-lg border border-line bg-panel focus-within:border-ink">
-        <textarea
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && ready && void send()}
-          rows={mode === "create" ? 4 : 3}
-          aria-label={mode === "create" ? "Describe the app" : "Describe the change or question"}
-          placeholder={mode === "create" ? "A shared grocery list for my apartment. Anyone with the invite can add items and check them off, and it remembers what we buy most." : ask ? "How does the scoring work?" : "Add a dark mode toggle to the header"}
-          className="block w-full resize-y bg-transparent px-4 pt-3.5 pb-2 text-base outline-none placeholder:text-soft"
-        />
-        <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
+      <PromptBox
+        draft={draft}
+        repoId={repoId}
+        onSend={() => void send()}
+        rows={mode === "create" ? 4 : 3}
+        builtIn={mode === "edit" ? COMMANDS : []}
+        label={mode === "create" ? "Describe the app" : "Describe the change or question"}
+        placeholder={placeholder ?? (mode === "create" ? "A shared grocery list for my apartment. Anyone with the invite can add items and check them off, and it remembers what we buy most." : DOING[doing].hint)}
+      >
           {mode === "edit" && (
             <div role="group" aria-label="What to do" className="flex rounded-md bg-sunk p-0.5">
-              {[false, true].map((a) => (
-                <button key={String(a)} aria-pressed={ask === a} onClick={() => setAsk(a)} className="min-h-8 rounded px-3 font-medium text-soft aria-pressed:bg-panel aria-pressed:text-ink">{a ? "Ask" : "Change"}</button>
+              {(Object.keys(DOING) as Doing[]).map((d) => (
+                <button key={d} aria-pressed={doing === d} onClick={() => setDoing(d)} className="min-h-8 rounded px-3 font-medium text-soft aria-pressed:bg-panel aria-pressed:text-ink">{DOING[d].label}</button>
               ))}
             </div>
           )}
@@ -87,12 +114,12 @@ export function Composer({ mode, repoId, disabled, onRun }: { mode: "create" | "
             </select>
           )}
           <button className="btn-go ml-auto" disabled={!ready} onClick={() => void send()}>
-            {mode === "create" ? "Build and launch" : ask ? "Ask" : "Make the change"} <ArrowUp className="size-4" />
+            {mode === "create" ? "Build and launch" : DOING[doing].go} <ArrowUp className="size-4" />
           </button>
-        </div>
-      </div>
+      </PromptBox>
       <div className="mt-2 space-y-1">
-        <Err>{error}</Err>
+        <Err>{error || draft.error}</Err>
+        {pick.problem && !disabled && <p className="max-w-prose">{pick.problem} <a href="#/running" className="link">See your limits</a></p>}
         {disabled ? (
           <p className="text-soft">{disabled}</p>
         ) : best && (

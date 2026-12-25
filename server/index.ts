@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
 import QRCode from "qrcode";
@@ -16,17 +16,20 @@ import { events, parentDir, repos, runs, settings } from "./db.ts";
 import * as fly from "./deploy/fly.ts";
 import * as vercel from "./deploy/vercel.ts";
 import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, trackedAndNew } from "./git.ts";
+import { commands, dataOf, findFile, MAX_FILE, saveFile, saveView, sweepFiles } from "./files.ts";
 import { isAiKey, WHY } from "./guardrail.ts";
 import { MODELS } from "./models.ts";
-import { bus, busy, cancel, estimateTokens, rate, recoverInterrupted, staff, start, stopAll, undo } from "./pipeline.ts";
+import { readPlan, setBudget, usage } from "./limits.ts";
+import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, recoverInterrupted, staff, start, stopAll, undo } from "./pipeline.ts";
 import { isInside, newer, openEditor, openWith, pickFolder, real } from "./platform.ts";
-import { prepareSandbox } from "./sandbox.ts";
+import { isEnv, prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
 import { change } from "./services.ts";
 import { preview, refresh, refreshAll, refreshNow, web } from "./tracker.ts";
 import { cancelSignIn, signIn, signInState } from "./signin.ts";
 import { sizeByRules } from "./triage.ts";
 import type { Choice, Repo } from "./types.ts";
+import { hostUsage } from "./usage.ts";
 import { vault } from "./vault.ts";
 
 /* ---------- Who may talk to this server ---------- */
@@ -105,7 +108,7 @@ app.delete("/api/connections/:service", async (c) => {
   disconnect(z.union([KeyService, BrowserService]).parse(c.req.param("service")));
   return c.json(await connections());
 });
-app.post("/api/signin/:service", async (c) => c.json(await signIn(BrowserService.parse(c.req.param("service")), finishSignIn)));
+app.post("/api/signin/:service", async (c) => c.json(await signIn(BrowserService.parse(c.req.param("service")), finishSignIn, c.req.query("usage") === "1")));
 app.get("/api/signin/:service", (c) => c.json(signInState(BrowserService.parse(c.req.param("service")))));
 app.delete("/api/signin/:service", (c) => (cancelSignIn(BrowserService.parse(c.req.param("service"))), c.json({ ok: true })));
 
@@ -149,7 +152,12 @@ app.post("/api/route", async (c) => {
   }
   const size = sizeByRules(b.prompt, tokens, b.mode === "create");
   const { priority, cap } = readPrefs();
-  return c.json({ route: staff(b.prompt, b.mode, size, tokens, providers, { choice: b.priority ?? priority, agents: b.agents, manual: b.manual, cap: cap ?? undefined }).route, models });
+  if (providers.includes("chatgpt")) void readPlan();
+  try {
+    return c.json({ route: staff(b.prompt, b.mode, size, tokens, providers, { choice: b.priority ?? priority, agents: b.agents, manual: b.manual, cap: cap ?? undefined }).route, models });
+  } catch (e) {
+    return c.json({ route: null, models, problem: (e as Error).message }); // every account is at its limit
+  }
 });
 
 /* ---------- Repos ---------- */
@@ -307,18 +315,67 @@ app.post("/api/repos/:id/open", async (c) => {
   return c.json({ ok: true });
 });
 
+/* ---------- What goes into a prompt ---------- */
+
+const upload = async (c: Context) => {
+  if (Number(c.req.header("content-length") ?? 0) > MAX_FILE) throw new Error("That file is over 25 MB.");
+  return Buffer.from(await c.req.arrayBuffer());
+};
+app.post("/api/files", async (c) => c.json({ file: saveFile(c.req.query("name") ?? "file", await upload(c)) }));
+/** A big picture's smaller version, made in the browser. */
+app.put("/api/files/:id/view", async (c) => (saveView(c.req.param("id"), await upload(c)), c.json({ ok: true })));
+app.get("/api/files/:id", (c) => {
+  const f = findFile(c.req.param("id"));
+  // Only plain pictures are shown. Anything else could be a page with scripts in it.
+  const picture = f.type.startsWith("image/");
+  return c.body(new Uint8Array(dataOf(f.id)), 200, { "content-type": picture ? f.type : "application/octet-stream", "content-disposition": `${picture ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(f.name)}`, "cache-control": "private, max-age=86400" });
+});
+/** For @ and / in the prompt box: the repo's files, and saved commands. */
+app.get("/api/repos/:id/mentions", async (c) => {
+  const repo = theRepo(c.req.param("id"));
+  const files = isRepo(repo.path) ? (await trackedAndNew(repo.path)).filter((f) => !f.split("/").some(isEnv)).slice(0, 20_000) : [];
+  return c.json({ files, commands: commands(repo.path) });
+});
+app.get("/api/commands", (c) => c.json({ files: [], commands: commands() }));
+
 /* ---------- Runs ---------- */
 
+const Files = z.array(z.string()).max(20);
 app.post("/api/runs", async (c) => {
   const req = await body(c, z.object({
-    mode: z.enum(["create", "edit", "ask", "ship"]), repoId: z.string().optional(), prompt: z.string().trim().max(100_000),
+    mode: z.enum(["create", "edit", "ask", "ship"]), repoId: z.string().optional(), prompt: z.string().trim().max(100_000), files: Files.optional(), plan: z.boolean().optional(), follows: z.string().optional(),
     priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional(), access: z.enum(["open", "invite"]).optional(), kind: z.enum(["web", "service"]).optional(),
   }));
-  if (!req.prompt && req.mode !== "ship") throw new Error("Write what you want first.");
+  if (req.plan && req.mode !== "ask") throw new Error("A plan is made without changing anything.");
+  if (!req.prompt && !req.files?.length && req.mode !== "ship") throw new Error("Write what you want first.");
   return c.json({ run: start(req) });
 });
 app.get("/api/runs/:id", (c) => c.json({ run: runs.get(c.req.param("id")) ?? null }));
 app.post("/api/runs/:id/stop", (c) => (cancel(c.req.param("id")), c.json({ ok: true })));
+/** Adding to a run, or changing it, while it works. */
+const Text = z.object({ text: z.string().trim().min(1).max(50_000) });
+app.post("/api/runs/:id/notes", async (c) => {
+  const { text, files } = await body(c, z.object({ text: z.string().trim().max(50_000), files: Files.optional() }));
+  if (!text && !files?.length) throw new Error("Write what to add first.");
+  return c.json({ run: addNote(c.req.param("id"), text, files) });
+});
+app.put("/api/runs/:id/notes/:note", async (c) => c.json({ run: editNote(c.req.param("id"), c.req.param("note"), (await body(c, Text)).text) }));
+app.delete("/api/runs/:id/notes/:note", (c) => c.json({ run: editNote(c.req.param("id"), c.req.param("note"), null) }));
+app.put("/api/runs/:id/prompt", async (c) => c.json({ run: addNote(c.req.param("id"), (await body(c, Text)).text, [], "edit") }));
+/** Everything running now, and how much of each AI account is left. */
+app.get("/api/running", async (c) => {
+  const providers = await availableProviders();
+  if (providers.includes("chatgpt")) void readPlan();
+  const going = runs.recent(100).filter((r) => r.state === "running");
+  return c.json({ runs: going.map((r) => ({ ...r, repoName: r.repoId ? (repos.get(r.repoId)?.name ?? null) : null, step: events.step(r.id) })), usage: usage(providers) });
+});
+/** The hosting accounts take a few seconds to answer, so they're asked separately and rarely. */
+app.get("/api/usage", async (c) => c.json({ hosts: await hostUsage(c.req.query("fresh") === "1") }));
+app.put("/api/budgets/:provider", async (c) => {
+  const { amount } = await body(c, z.object({ amount: z.number().min(1).max(100_000).nullable() }));
+  setBudget(z.enum(["claude", "openai", "gemini"]).parse(c.req.param("provider")), amount);
+  return c.json({ usage: usage(await availableProviders()) });
+});
 app.post("/api/runs/:id/undo", async (c) => c.json(await undo(c.req.param("id"))));
 app.post("/api/runs/:id/rate", async (c) => {
   rate(c.req.param("id"), (await body(c, z.object({ feedback: z.enum(["good", "bad"]) }))).feedback);
@@ -365,6 +422,7 @@ app.use("*", serveStatic({ root: path.relative(process.cwd(), dist) || "." }));
 app.get("*", (c) => c.html(readFileSync(path.join(dist, "index.html"), "utf8")));
 
 recoverInterrupted();
+sweepFiles();
 // Remember where a source checkout keeps its apps, so the desktop app uses the same folder.
 if (!DESKTOP && !process.env.LAUNCHPAD_PARENT && !settings.get("parent", null)) settings.set("parent", parentDir());
 const server = serve({ fetch: app.fetch, hostname: HOST, port: PORT }, () => {

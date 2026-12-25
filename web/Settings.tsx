@@ -99,7 +99,7 @@ function ServiceRow({ id, c, reload }: { id: Service; c: Connections; reload: ()
   );
 }
 
-function Waiting({ flow, name }: { flow: SignIn; name: string }) {
+export function Waiting({ flow, name }: { flow: SignIn; name: string }) {
   const [copied, setCopied] = useState(false);
   if (flow.state === "preparing") return <span className="block text-soft">Getting ready. The first time can take a minute while a sign-in tool downloads.</span>;
   return (

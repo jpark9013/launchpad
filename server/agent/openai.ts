@@ -2,14 +2,16 @@ import { randomUUID } from "node:crypto";
 import OpenAI from "openai";
 import { toResponseInputItems } from "openai/lib/responses/ResponseInputItems";
 import { endpoints } from "../config.ts";
+import { forOpenAI } from "../files.ts";
+import { watched } from "../limits.ts";
 import { vault } from "../vault.ts";
-import { AgentError, MAX_TURNS, type Session, type SessionOptions } from "./index.ts";
+import { AgentError, arrival, MAX_TURNS, opening, type Session, type SessionOptions } from "./index.ts";
 import { callTool, toolsFor } from "./tools.ts";
 
 export function openaiClient() {
   const apiKey = vault.get("provider", "OpenAI API key");
   if (!apiKey) throw new AgentError("Add an OpenAI API key in Settings.");
-  return new OpenAI({ apiKey, baseURL: endpoints.openai ?? "https://api.openai.com/v1", maxRetries: 4 });
+  return new OpenAI({ apiKey, baseURL: endpoints.openai ?? "https://api.openai.com/v1", maxRetries: 4, fetch: watched("openai") });
 }
 
 export class OpenAISession implements Session {
@@ -23,7 +25,7 @@ export class OpenAISession implements Session {
 
   async send(prompt: string) {
     const { o } = this;
-    this.input.push({ role: "user", content: prompt });
+    this.input.push({ role: "user", content: forOpenAI(opening(o, prompt, !this.input.length)) });
     for (let turn = 0; turn < MAX_TURNS; turn++) {
       const stream = await this.client.responses.create(
         {
@@ -56,7 +58,12 @@ export class OpenAISession implements Session {
       // store: false, so reasoning items travel with us and must go back unchanged.
       this.input.push(...toResponseInputItems(done.output));
       const calls = done.output.filter((i) => i.type === "function_call");
-      if (!calls.length) return done.output_text;
+      if (!calls.length) {
+        const more = arrival(o);
+        if (!more) return done.output_text;
+        this.input.push({ role: "user", content: forOpenAI(more) });
+        continue;
+      }
       for (const c of calls) {
         let args: unknown;
         try {
@@ -66,6 +73,8 @@ export class OpenAISession implements Session {
         }
         this.input.push({ type: "function_call_output", call_id: c.call_id, output: (await callTool(c.name, args, o)).text });
       }
+      const more = arrival(o);
+      if (more) this.input.push({ role: "user", content: forOpenAI(more) });
     }
     throw new AgentError(`Stopped after ${MAX_TURNS} steps without finishing.`);
   }

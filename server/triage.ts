@@ -6,14 +6,17 @@ import { claudeClient } from "./agent/claude.ts";
 import { codexJson } from "./agent/codex.ts";
 import { geminiClient } from "./agent/gemini.ts";
 import { openaiClient } from "./agent/openai.ts";
+import { forClaude, forGemini, forOpenAI, type Media } from "./files.ts";
+import { pressure, recordSpending } from "./limits.ts";
 import { findModel, priceOf, TRIAGE } from "./models.ts";
 import { difficultyOf, stretch, type Task } from "./router.ts";
 import type { Choice, Kind, Mode, Priority, Provider } from "./types.ts";
 
-export async function askJson<T>(schema: z.ZodType<T>, prompt: string, providers: Provider[], signal?: AbortSignal): Promise<{ value: T; cost: number } | null> {
+export async function askJson<T>(schema: z.ZodType<T>, prompt: string, providers: Provider[], signal?: AbortSignal, media: Media[] = []): Promise<{ value: T; cost: number } | null> {
+  const message = { text: prompt, media };
   const { $schema: _, ...json } = z.toJSONSchema(schema) as Record<string, unknown>;
   for (const { provider, id } of TRIAGE) {
-    if (!providers.includes(provider)) continue;
+    if (!providers.includes(provider) || pressure(provider).full) continue;
     const limit = AbortSignal.any([AbortSignal.timeout(provider === "chatgpt" ? 120_000 : 60_000), ...(signal ? [signal] : [])]);
     const model = findModel(provider, id);
     try {
@@ -21,23 +24,24 @@ export async function askJson<T>(schema: z.ZodType<T>, prompt: string, providers
       let cost = 0;
       if (provider === "claude") {
         const r = await claudeClient().messages.create(
-          { model: id, max_tokens: 16_000, messages: [{ role: "user", content: prompt }], output_config: { effort: "medium", format: jsonSchemaOutputFormat(json as never) } },
+          { model: id, max_tokens: 16_000, messages: [{ role: "user", content: forClaude(message) as Anthropic.ContentBlockParam[] }], output_config: { effort: "medium", format: jsonSchemaOutputFormat(json as never) } },
           { signal: limit },
         );
         if (r.stop_reason !== "end_turn") throw new Error(`stopped: ${r.stop_reason}`);
         text = r.content.filter((b): b is Anthropic.TextBlock => b.type === "text").map((b) => b.text).join("");
         cost = priceOf(model, { input: r.usage.input_tokens, cached: 0, output: r.usage.output_tokens });
       } else if (provider === "openai") {
-        const r = await openaiClient().responses.create({ model: id, input: prompt, store: false, text: { format: { type: "json_schema", name: "answer", schema: json, strict: true } } }, { signal: limit });
+        const r = await openaiClient().responses.create({ model: id, input: [{ role: "user", content: forOpenAI(message) }], store: false, text: { format: { type: "json_schema", name: "answer", schema: json, strict: true } } }, { signal: limit });
         text = r.output_text;
         cost = priceOf(model, { input: r.usage?.input_tokens ?? 0, cached: 0, output: r.usage?.output_tokens ?? 0 });
       } else if (provider === "gemini") {
-        const r = await geminiClient().models.generateContent({ model: id, contents: prompt, config: { responseMimeType: "application/json", responseJsonSchema: json, abortSignal: limit } });
+        const r = await geminiClient().models.generateContent({ model: id, contents: [{ role: "user", parts: forGemini(message) }], config: { responseMimeType: "application/json", responseJsonSchema: json, abortSignal: limit } });
         text = r.text ?? "";
         cost = priceOf(model, { input: r.usageMetadata?.promptTokenCount ?? 0, cached: 0, output: (r.usageMetadata?.candidatesTokenCount ?? 0) + (r.usageMetadata?.thoughtsTokenCount ?? 0) });
       } else {
-        text = await codexJson(id, prompt, json, limit);
+        text = await codexJson(id, prompt, json, media, limit);
       }
+      recordSpending(provider, cost, 0);
       return { value: schema.parse(JSON.parse(text)), cost };
     } catch (e) {
       if (signal?.aborted) throw e;
@@ -138,7 +142,7 @@ const Plan = z.object({
 });
 export type Plan = z.infer<typeof Plan>;
 
-export async function planApp(prompt: string, providers: Provider[], signal?: AbortSignal, kind?: Kind): Promise<{ plan: Plan; cost: number }> {
+export async function planApp(prompt: string, providers: Provider[], signal?: AbortSignal, kind?: Kind, media: Media[] = []): Promise<{ plan: Plan; cost: number }> {
   const r = await askJson(
     Plan,
     `Plan an app from this request.${kind ? ` The person has settled that kind is "${kind}".` : ""}
@@ -153,6 +157,7 @@ Request:
 ${prompt}`,
     providers,
     signal,
+    media,
   );
   if (r) {
     const secrets = r.value.secrets.filter((s) => /^[A-Z][A-Z0-9_]{2,60}$/.test(s.name) && !isAiKey(s.name));

@@ -45,3 +45,19 @@ export async function power(projectId: string, on: boolean) {
   for (const e of all) await call(`/projects/${projectId}/endpoints/${e.id}`, { method: "PATCH", body: { endpoint: { disabled: !on } } });
 }
 export const deleteProject = (projectId: string) => call(`/projects/${projectId}`, { method: "DELETE" });
+
+interface Project { id: string; name: string }
+interface Metered { compute_time_seconds?: number; data_transfer_bytes?: number; branch_logical_size_limit_bytes?: number; consumption_period_end?: string; owner?: { subscription_type?: string } }
+/** What each database has used in this billing period. */
+export async function projectUsage(limit = 20) {
+  const org = await orgId();
+  const { projects } = await call<{ projects: Project[] }>(`/projects?limit=100${org ? `&org_id=${encodeURIComponent(org)}` : ""}`);
+  const each = await Promise.all(projects.slice(0, limit).map(async (p) => {
+    const [{ project }, { branches }] = await Promise.all([call<{ project: Metered }>(`/projects/${p.id}`), call<{ branches: { logical_size?: number }[] }>(`/projects/${p.id}/branches`)]);
+    return {
+      name: p.name, compute: (project.compute_time_seconds ?? 0) / 3600, egress: (project.data_transfer_bytes ?? 0) / 1e9, storage: Math.max(0, ...branches.map((b) => b.logical_size ?? 0)) / 1e9,
+      storageLimit: project.branch_logical_size_limit_bytes ? project.branch_logical_size_limit_bytes / 1e9 : null, plan: project.owner?.subscription_type ?? null, resets: project.consumption_period_end ? Date.parse(project.consumption_period_end) : null,
+    };
+  }));
+  return { total: projects.length, each };
+}

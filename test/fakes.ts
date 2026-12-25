@@ -7,10 +7,10 @@ export interface Turn {
   calls?: { name: string; input: unknown }[];
   error?: number;
 }
-export type Script = (turn: { provider: string; model: string; body: any; n: number }) => Turn;
+export type Script = (turn: { provider: string; model: string; body: any; n: number }) => Turn | Promise<Turn>;
 
 export async function fakes(script: Script, plan: () => object) {
-  const seen = { requests: [] as { path: string; method: string; body: any }[], uploads: new Map<string, string>(), env: {} as Record<string, string>, fly: { apps: ["taken"], secrets: {} as Record<string, string | null>, state: "started", auth: new Set<string>() }, gone: [] as string[], power: [] as string[], siteHeaders: { "content-type": "text/html" } as Record<string, string>, envTargets: [] as any[], deploys: [] as any[], models: [] as string[] };
+  const seen = { requests: [] as { path: string; method: string; body: any }[], uploads: new Map<string, string>(), env: {} as Record<string, string>, fly: { apps: ["taken"], secrets: {} as Record<string, string | null>, state: "started", auth: new Set<string>() }, gone: [] as string[], power: [] as string[], limits: {} as Record<string, string>, siteHeaders: { "content-type": "text/html" } as Record<string, string>, envTargets: [] as any[], deploys: [] as any[], models: [] as string[] };
   let n = 0;
   let failBuilds = 0;
   const read = async (q: IncomingMessage) => {
@@ -24,6 +24,7 @@ export async function fakes(script: Script, plan: () => object) {
     let body: any = {};
     try { body = JSON.parse(raw.toString()); } catch { /* file upload */ }
     seen.requests.push({ path: url.pathname, method: q.method!, body });
+    for (const [k, v] of Object.entries(seen.limits)) s.setHeader(k, v);
     const json = (v: unknown, code = 200) => (s.writeHead(code, { "content-type": "application/json" }), s.end(JSON.stringify(v)));
     const sse = (events: [string | null, unknown][]) => {
       s.writeHead(200, { "content-type": "text/event-stream" });
@@ -36,7 +37,7 @@ export async function fakes(script: Script, plan: () => object) {
     if (p === "/anthropic/v1/models") return json({ data: [], has_more: false });
     if (p === "/anthropic/v1/messages") {
       if (body.output_config?.format) return json({ id: "m", type: "message", role: "assistant", model: body.model, content: [{ type: "text", text: JSON.stringify(plan()) }], stop_reason: "end_turn", usage: { input_tokens: 500, output_tokens: 300 } });
-      const t = next("claude", body.model);
+      const t = await next("claude", body.model);
       if (t.error) return json({ type: "error", error: { type: "authentication_error", message: "bad key" } }, t.error);
       const blocks: any[] = [...(t.text ? [{ type: "text", text: t.text }] : []), ...(t.calls ?? []).map((c, i) => ({ type: "tool_use", id: `toolu_${n}_${i}`, name: c.name, input: c.input }))];
       const ev: [string, unknown][] = [["message_start", { type: "message_start", message: { id: "m", type: "message", role: "assistant", model: body.model, content: [], stop_reason: null, usage: { input_tokens: 1000, output_tokens: 1, cache_read_input_tokens: 4000, cache_creation_input_tokens: 0 } } }]];
@@ -50,7 +51,7 @@ export async function fakes(script: Script, plan: () => object) {
     }
     if (p === "/openai/models") return json({ object: "list", data: [] });
     if (p === "/openai/responses") {
-      const t = body.stream ? next("openai", body.model) : { text: JSON.stringify(plan()) };
+      const t = body.stream ? await next("openai", body.model) : { text: JSON.stringify(plan()) };
       const output = [
         { type: "reasoning", id: `rs_${n}`, summary: [], encrypted_content: "opaque" },
         ...(t.text ? [{ type: "message", id: `msg_${n}`, role: "assistant", status: "completed", content: [{ type: "output_text", text: t.text, annotations: [] }] }] : []),
@@ -62,7 +63,7 @@ export async function fakes(script: Script, plan: () => object) {
     }
     if (/^\/gemini\/v1(beta)?\/models$/.test(p)) return json({ models: [] });
     if (/^\/gemini\/v1(beta)?\/models\/.*:streamGenerateContent$/.test(p)) {
-      const t = next("gemini", p.split("/").at(-1)!.split(":")[0]);
+      const t = await next("gemini", p.split("/").at(-1)!.split(":")[0]);
       const parts = [...(t.text ? [{ text: t.text }] : []), ...(t.calls ?? []).map((c) => ({ functionCall: { name: c.name, args: c.input }, thoughtSignature: "c2ln" }))];
       return sse([[null, { candidates: [{ content: { role: "model", parts }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 5000, cachedContentTokenCount: 4000, candidatesTokenCount: 200 } }]]);
     }
@@ -70,7 +71,9 @@ export async function fakes(script: Script, plan: () => object) {
 
     if (p === "/neon/users/me/organizations") return json({ organizations: [{ id: "org-1", name: "me" }] });
     if (p === "/neon/users/me") return json({ email: "tester" });
-    if (p === "/neon/projects" && q.method === "GET") return json({ projects: [] });
+    if (p === "/neon/projects" && q.method === "GET") return json({ projects: [{ id: "neon-1", name: "shop" }] });
+    if (p === "/neon/projects/neon-1" && q.method === "GET") return json({ project: { compute_time_seconds: 180_000, data_transfer_bytes: 1e9, branch_logical_size_limit_bytes: 1e9, consumption_period_end: "2027-01-01T00:00:00Z", owner: { subscription_type: "free_v3" } } });
+    if (p === "/neon/projects/neon-1/branches") return json({ branches: [{ logical_size: 9e8 }] });
     if (p === "/neon/projects") return json({ project: { id: "neon-1" }, connection_uris: [{ connection_uri: "postgresql://owner:npg_generatedpassword@ep-x.neon.tech/neondb", connection_parameters: { host: "ep-x.neon.tech", pooler_host: "ep-x-pooler.neon.tech" } }] }, 201);
     if (p === "/neon/projects/neon-1/endpoints") return json({ endpoints: [{ id: "ep-x" }] });
     if (p === "/neon/projects/neon-1/endpoints/ep-x") return seen.power.push(`neon ${body.endpoint.disabled ? "off" : "on"}`), json({});
