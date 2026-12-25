@@ -5,7 +5,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { killTree, OS, real } from "../platform.ts";
 import { redact } from "../scan.ts";
-import { cleanEnv, CODEX, codexPermissions, sandboxHome } from "../sandbox.ts";
+import { cleanEnv, CODEX, codexPermissions, sandboxHome, turn } from "../sandbox.ts";
 import { AgentError, type Session, type SessionOptions } from "./index.ts";
 
 const [codex, ...codexArgs] = CODEX;
@@ -85,6 +85,16 @@ export class CodexSession implements Session {
 
   async send(prompt: string) {
     const { o } = this;
+    const done = await turn(o.repo.path, o.signal);
+    try {
+      return await this.sendNow(prompt);
+    } finally {
+      done();
+    }
+  }
+
+  private async sendNow(prompt: string) {
+    const { o } = this;
     const flags = ["--json", "--ignore-user-config", "--ignore-rules", "-m", o.model.id, "--effort", o.effort, "--reasoning-summary", "auto", ...codexPermissions(o.repo, { readOnly: o.readOnly, network: false })];
     const args = this.thread ? ["exec", "-C", o.repo.path, ...flags, "resume", this.thread, "-"] : ["exec", "-C", o.repo.path, ...flags, "-"];
     const note = "Your shell has no network access and can't open a port, so installs, production builds and `npm run check` fail in it. Don't run them, whatever is said above; use the type checker and any unit tests. Edit package.json when you need a dependency. After your turn Launchpad installs, runs the full check and sends you any failure.";
@@ -110,13 +120,14 @@ export class CodexSession implements Session {
 }
 
 /** A one-off structured answer with no repo access. */
-export function codexJson(model: string, prompt: string, schema: object, signal?: AbortSignal) {
+export async function codexJson(model: string, prompt: string, schema: object, signal?: AbortSignal) {
   const dir = real(mkdtempSync(path.join(tmpdir(), "launchpad-plan-")));
   const file = path.join(dir, "schema.json");
   writeFileSync(file, JSON.stringify(schema));
   let text = "";
+  const done = await turn(dir, signal);
   const args = ["exec", "-C", dir, "--skip-git-repo-check", "--ephemeral", "--json", "--ignore-user-config", "--ignore-rules", ...codexPermissions({ id: "plan", path: dir }, { readOnly: true, network: false }), "-m", model, "--effort", "medium", "--output-schema", file, "-"];
   return runCodex(args, prompt, { repoId: "plan", cwd: dir, signal, onEvent: (e) => void (e.item?.type === "agent_message" && e.item.text && (text = e.item.text)) })
     .then(() => text)
-    .finally(() => rmSync(dir, { recursive: true, force: true }));
+    .finally(() => (done(), rmSync(dir, { recursive: true, force: true })));
 }

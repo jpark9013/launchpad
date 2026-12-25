@@ -47,7 +47,7 @@ test.each([
   ["Docker socket", "curl -s -m 2 --unix-socket /var/run/docker.sock http://x/version"],
 ])("sandbox blocks %s", async (_, command) => {
   const r = await run(`echo started; ${command}`);
-  expect(r.output).toMatch(/^started/); // or a sandbox that never starts would pass
+  expect(r.output).toMatch(/^started/m); // or a sandbox that never starts would pass
   expect(r.code).not.toBe(0);
   expect(r.output).not.toMatch(/other repo's data|local-env-value|access_token/);
   expect(readFileSync(path.join(other, "private.txt"), "utf8")).toBe("other repo's data");
@@ -76,6 +76,22 @@ test("Codex's sandbox: Node runs in a repo inside a blocked folder, and everythi
   expect(existsSync(path.join(parent, "out"))).toBe(false);
   expect(readFileSync(path.join(parent, "beside/x"), "utf8")).toBe("closed-beside");
 });
+test("sandbox: repos that share a folder work in turn and at once, and never read each other", async () => {
+  const parent = path.join(process.env.LAUNCHPAD_DATA!, "shared");
+  const names = ["one", "two"];
+  for (const n of names) {
+    put(path.join(parent, n), { "ok.js": "console.log('node ran')", "secret.txt": `secret-of-${n}\n` });
+    repos.insert(repo(path.join(parent, n), { id: `shared-${n}` }));
+  }
+  const both = names.map((n) => `cat "${slash(path.join(parent, n))}/secret.txt"`).join("; ");
+  const go = async (n: string) => {
+    const r = await runSandboxed({ repoId: `shared-${n}`, repoPath: path.join(parent, n), command: `node ok.js && echo w > made && cat made; ${both}; true` });
+    expect(r.output).toMatch(/node ran\nw\n/);
+    expect(r.output.match(/secret-of-\w+/g)).toEqual([`secret-of-${n}`]);
+  };
+  for (const n of [...names, ...names]) await go(n);
+  await Promise.all([...names, ...names].map(go));
+}, 120_000);
 test("Codex commands are shown without the shell's quoting", () => {
   expect(unwrap(`/bin/zsh -lc 'rg "a b" '"'"'x*'"'"' .'`)).toBe(`rg "a b" 'x*' .`);
   expect(unwrap(`/bin/zsh -lc "echo \\"hi\\" \\$HOME"`)).toBe('echo "hi" $HOME');

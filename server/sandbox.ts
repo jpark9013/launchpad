@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { APP_DIR, DATA_DIR, PORT } from "./config.ts";
@@ -55,23 +55,40 @@ ${readEnv ? "" : `(deny file-read-data file-write* (require-all (subpath ${quote
  * Codex's "deny" on a folder also blocks lstat on it, and Node calls lstat on every parent of
  * a script, so denying the home folder would stop Node running in any repo inside it. Deny
  * everything beside the kept paths instead. That leaves the names in a parent folder visible.
+ * `apart` are paths that need a rule of their own: on Windows a rule on a folder loses to the
+ * access a repo inside it was given for its own runs.
  */
-function denyAround(dir: string, keep: string[], rules: Record<string, unknown>) {
+function denyAround(dir: string, keep: string[], rules: Record<string, unknown>, apart: string[] = []) {
   if (!existsSync(dir) || keep.includes(dir)) return;
-  if (keep.some((k) => isInside(k, dir))) {
+  if (OS !== "mac" && lstatSync(dir).isSymbolicLink()) {
+    // bubblewrap can't cover a link, and Windows would put the rule on what it points to, which can be
+    // a folder above the repo (AppData\Local links to itself). So deny the target, if nothing needs it.
+    let target: string;
+    try {
+      target = real(dir);
+    } catch {
+      return; // points nowhere
+    }
+    if (isInside(target, path.dirname(homedir())) || [...SYSTEM, ...keep].some((p) => isInside(p, target) || isInside(target, p))) return;
+    return denyAround(target, keep, rules, apart);
+  }
+  if (keep.some((k) => isInside(k, dir)) || apart.some((k) => k !== dir && isInside(k, dir))) {
     let names: string[] | undefined;
     try {
       names = readdirSync(dir);
     } catch {
       // can't list it: deny all of it below
     }
-    if (names) return names.forEach((n) => denyAround(path.join(dir, n), keep, rules));
+    if (names) return names.forEach((n) => denyAround(path.join(dir, n), keep, rules, apart));
   }
   if (!/[*?[\]{}]/.test(dir)) return void (rules[dir] = "deny");
   // Codex would read these characters as a pattern, so match each with a wildcard.
   const glob = dir.replace(/[*?[\]{}]/g, "?");
   rules[glob] = rules[`${glob}/**`] = "deny";
 }
+
+/** Folders every program needs. They hold no one's private files. */
+const SYSTEM = OS === "windows" ? ["SystemRoot", "ProgramData", "ProgramFiles", "ProgramFiles(x86)"].flatMap((k) => process.env[k] ?? []) : ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/opt", "/nix", "/snap", "/var/lib", "/proc", "/sys", "/dev"];
 
 /** Places outside the home folder that hold other people's files or a way out of the sandbox. */
 const OUTSIDE = {
@@ -80,7 +97,7 @@ const OUTSIDE = {
   windows: [],
 }[OS];
 
-/** Codex starts itself again inside the sandbox, so its own program has to stay readable. */
+/** On Linux, Codex starts itself again inside the sandbox, so its own program has to stay readable. */
 const CODEX_FILES = process.env.LAUNCHPAD_CODEX ? path.dirname(process.env.LAUNCHPAD_CODEX) : real(path.join(APP_DIR, "node_modules", "@openai"));
 
 /** Files that hold a person's local secrets. */
@@ -110,7 +127,8 @@ let windowsMode: "mxc" | "elevated" = "elevated";
 /**
  * Two things Codex leaves out in its administrator-approved mode. A file inside the repo stays
  * readable even when denied, so each .env gets a rule of its own. And Node looks up every folder
- * above a script, so those may be looked at (not listed or read).
+ * above a script, so those may be looked at (not listed or read). Its rules also stay on the
+ * folders after a run, so one that an earlier run put on a parent of this repo is taken off.
  */
 const seen = new Set<string>();
 function windowsAccess(root: string, home: string, env: string[], hide: boolean) {
@@ -118,13 +136,53 @@ function windowsAccess(root: string, home: string, env: string[], hide: boolean)
   const group = "CodexSandboxUsers";
   const set = (...args: string[]) => execFileSync("icacls.exe", args, { stdio: "ignore", windowsHide: true });
   for (const f of env) hide ? set(f, "/deny", `${group}:(R)`) : set(f, "/remove:d", group);
-  for (const start of [root, home, nodeDir()]) {
+  for (const start of [root, path.join(home, "tmp"), nodeDir()]) {
     for (let dir = path.dirname(start); dir !== path.dirname(dir); dir = path.dirname(dir)) {
       if (seen.has(dir) || !isInside(dir, path.dirname(homedir()))) continue;
       seen.add(dir);
+      set(dir, "/remove:d", group);
       set(dir, "/grant", `${group}:(X,RA)`);
     }
   }
+}
+
+/** Agents of one team work on copies of the same repo, so to each other they count as one place. */
+const teamOf = (root: string) => {
+  const teams = path.join(real(DATA_DIR), "teams");
+  return isInside(root, teams) && root !== teams ? path.join(teams, path.relative(teams, root).split(path.sep)[0]) : root;
+};
+
+/**
+ * That Windows sandbox runs everything as the same restricted accounts, with the rules kept on the
+ * folders. Two repos at once would undo each other's, so there they take turns. Call the result when done.
+ */
+const turns = { holder: "", count: 0, waiting: [] as { place: string; go: () => void }[] };
+export async function turn(repoPath: string, signal?: AbortSignal): Promise<() => void> {
+  if (OS !== "windows" || windowsMode !== "elevated") return () => {};
+  const place = teamOf(real(repoPath)).toLowerCase();
+  if (turns.count && turns.holder !== place) {
+    await new Promise<void>((resolve, reject) => {
+      const entry = { place, go: () => (signal?.removeEventListener("abort", stop), resolve()) };
+      const stop = () => (turns.waiting.splice(turns.waiting.indexOf(entry), 1), reject(signal!.reason));
+      if (signal?.aborted) return reject(signal.reason);
+      signal?.addEventListener("abort", stop, { once: true });
+      turns.waiting.push(entry);
+    });
+  } else {
+    turns.holder = place;
+    turns.count++;
+  }
+  let over = false;
+  return () => {
+    if (over) return;
+    over = true;
+    if (--turns.count || !turns.waiting.length) return;
+    turns.holder = turns.waiting[0].place;
+    const next = turns.waiting.filter((w) => w.place === turns.holder);
+    turns.waiting = turns.waiting.filter((w) => w.place !== turns.holder);
+    turns.count = next.length;
+    for (const w of next) w.go();
+  };
 }
 
 /** The same limits as the Seatbelt profile, as settings for Codex's own sandbox. */
@@ -134,10 +192,12 @@ export function codexPermissions(repo: { id: string; path: string }, o: { readOn
   const fsRules: Record<string, unknown> = {};
   const others = repos.all().map((r) => r.path).filter((p) => !isInside(root, p));
   const users = OS === "mac" ? [] : [path.dirname(homedir())].filter((p) => p !== path.parse(p).root);
-  for (const dir of [...users, homedir(), real(DATA_DIR), ...OUTSIDE, ...others]) denyAround(dir, [root, home, nodeDir(), CODEX_FILES], fsRules);
+  const keep = [OS === "windows" ? teamOf(root) : root, home, nodeDir(), ...(OS === "linux" ? [CODEX_FILES] : [])];
+  for (const dir of [...users, homedir(), real(DATA_DIR), ...OUTSIDE, ...others]) if (existsSync(dir)) denyAround(OS === "linux" ? real(dir) : dir, keep, fsRules, OS === "windows" ? others : []);
   fsRules[home] = "write";
   const hidden = envFiles(root);
   if (OS === "windows") windowsAccess(root, home, hidden, !o.readEnv);
+  for (const dir of Object.keys(fsRules)) seen.delete(dir);
   if (!o.readEnv) for (const f of hidden) fsRules[f] = "deny";
   const env = Object.fromEntries(["", ".local", ".*.local", ".production", ".development"].map((e) => [`**/.env${e}`, "deny"]));
   fsRules[":workspace_roots"] = { ".": o.readOnly ? "read" : "write", ...(o.readEnv ? {} : env) };
@@ -161,8 +221,10 @@ export function sandboxHome(repoId: string) {
   return real(dir);
 }
 
-export function cleanEnv(home: string): Record<string, string> {
-  const tmp = path.join(home, "tmp");
+export function cleanEnv(dir: string): Record<string, string> {
+  const tmp = path.join(dir, "tmp");
+  // Codex on Windows opens only the repo and the temp folder for writing, whatever else is listed.
+  const home = OS === "windows" ? tmp : dir;
   return {
     // Git for Windows puts git on the PATH but not always the bash beside it.
     PATH: toolPath([path.dirname(process.execPath), ...(OS === "windows" ? [path.dirname(bash()), process.env.PATH ?? ""] : [])].join(path.delimiter)),
@@ -209,6 +271,15 @@ export async function runSandboxed(o: {
   readEnv?: boolean;
   onOutput?: (chunk: string) => void;
 }): Promise<CommandResult> {
+  const done = await turn(o.repoPath, o.signal);
+  try {
+    return await runNow(o);
+  } finally {
+    done();
+  }
+}
+
+function runNow(o: Parameters<typeof runSandboxed>[0]) {
   const repo = real(o.repoPath);
   const home = sandboxHome(o.repoId);
   let file = "/usr/bin/sandbox-exec";
