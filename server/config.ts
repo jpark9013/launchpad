@@ -17,6 +17,8 @@ export const endpoints = {
   openai: process.env.LAUNCHPAD_OPENAI_URL,
   gemini: process.env.LAUNCHPAD_GEMINI_URL,
   vercel: process.env.LAUNCHPAD_VERCEL_URL ?? "https://api.vercel.com",
+  fly: process.env.LAUNCHPAD_FLY_URL ?? "https://api.machines.dev",
+  flyHost: (app: string) => process.env.LAUNCHPAD_FLY_HOST ?? `${app}.fly.dev`,
   liveScheme: process.env.LAUNCHPAD_LIVE_SCHEME ?? "https",
   neon: process.env.LAUNCHPAD_NEON_URL ?? "https://console.neon.tech/api/v2",
 };

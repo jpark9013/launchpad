@@ -35,6 +35,19 @@ const RELEASES = {
       "win32-arm64": ["gh_2.108.0_windows_arm64.zip", "b5c83ab9c836e89ebbe779902495565903b9eddf98688c7bf4af8898693c087e"],
     },
   },
+  flyctl: {
+    // Always this one: older versions can't sign in from an app.
+    own: true,
+    url: (f: string) => `https://github.com/superfly/flyctl/releases/download/v0.5.42/${f}`,
+    files: {
+      "linux-x64": ["flyctl_0.5.42_Linux_x86_64.tar.gz", "d6f84b79fc986403c0f569b55164e59348d80d2a6645ca618a507b7e3c658493"],
+      "linux-arm64": ["flyctl_0.5.42_Linux_arm64.tar.gz", "5051072d31c00eca513ede9fb9ec78b5de8c2c1e8ffba0755e19d5abe8a67e27"],
+      "darwin-x64": ["flyctl_0.5.42_macOS_x86_64.tar.gz", "65bd7faa3f14ad390e0bb6291fc4865cf5b76ff98bb20c800e0410163af41212"],
+      "darwin-arm64": ["flyctl_0.5.42_macOS_arm64.tar.gz", "ba3534b08c9479bb2f543f391e9cc5b35f8a73eefc634585146b5b63d938b87a"],
+      "win32-x64": ["flyctl_0.5.42_Windows_x86_64.zip", "64a3599dcc64ca2d3eb464c5591581390c7662bbc0e2798842f1750db182abc9"],
+      "win32-arm64": ["flyctl_0.5.42_Windows_arm64.zip", "c7f1ef8993a25898d0b69b91f1c30d092aeaa2c9c5783f20d9578e4138856716"],
+    },
+  },
 } as const;
 const PACKAGES = { vercel: "vercel@69.10.0", neon: "neon@9.23.0" } as const;
 export type ToolName = keyof typeof RELEASES | keyof typeof PACKAGES;
@@ -44,7 +57,11 @@ const busy = new Map<string, Promise<[string, ...string[]]>>();
 
 /** The command to start a tool, downloading it first if this computer doesn't have it. */
 export function tool(name: ToolName): Promise<[string, ...string[]]> {
-  if (hasTool(name)) return Promise.resolve([name]);
+  const own = name in RELEASES && "own" in RELEASES[name as keyof typeof RELEASES];
+  if (own) {
+    const here = path.join(TOOLS_DIR, "flyctl-0.5.42", exe(name));
+    if (existsSync(here)) return Promise.resolve([here]);
+  } else if (hasTool(name)) return Promise.resolve([name]);
   const going = busy.get(name) ?? (name in PACKAGES ? fromNpm(name as keyof typeof PACKAGES) : fromRelease(name as keyof typeof RELEASES));
   busy.set(name, going);
   return going.finally(() => busy.delete(name));
@@ -68,11 +85,12 @@ async function fromRelease(name: keyof typeof RELEASES): Promise<[string, ...str
   const work = mkdtempSync(path.join(DATA_DIR, "unpack-"));
   try {
     writeFileSync(path.join(work, file), data);
-    if (OS === "mac") await run("/usr/bin/unzip", ["-q", file], { cwd: work });
+    if (OS === "mac" && file.endsWith(".zip")) await run("/usr/bin/unzip", ["-q", file], { cwd: work });
     else await run(OS === "windows" ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar", ["-xf", file], { cwd: work });
     const found = readdirSync(work, { recursive: true, encoding: "utf8" }).find((f) => path.basename(f) === exe(name));
     if (!found) throw new Error(`The ${name} download was missing its program.`);
-    const to = path.join(TOOLS_DIR, exe(name));
+    const to = "own" in RELEASES[name] ? path.join(TOOLS_DIR, "flyctl-0.5.42", exe(name)) : path.join(TOOLS_DIR, exe(name));
+    mkdirSync(path.dirname(to), { recursive: true });
     renameSync(path.join(work, found), to);
     chmodSync(to, 0o755);
     return [to];

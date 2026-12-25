@@ -68,7 +68,7 @@ test("Codex's sandbox: Node runs in a repo inside a blocked folder, and everythi
   // Windows doesn't allow the other characters in names.
   const [odd, quoted] = WINDOWS ? ["odd [1]", "q'uote"] : ["odd [1]*", 'q"uote'];
   put(parent, { "app/ok.js": "console.log('node ran')", "app/.env": "closed-env", "app/pkg/.env.staging": "closed-staging", "beside/x": "closed-beside", [`${odd}/x`]: "closed-odd", [`${quoted}/x`]: "closed-quote", loose: "closed-loose" });
-  const script = `node ok.js; echo w > made && cat made; cat .env pkg/.env.staging ../beside/x "../${odd}/x" ${WINDOWS ? `"../${quoted}/x"` : `'../${quoted}/x'`} ../loose ../../launchpad.db ${slash(other)}/private.txt ${home}/.codex/auth.json; echo x > ../out; echo x > ../beside/x; curl -s -m 2 --unix-socket /var/run/docker.sock http://x/version; true`;
+  const script = `node ok.js | cat; echo w > made && cat made; cat .env pkg/.env.staging ../beside/x "../${odd}/x" ${WINDOWS ? `"../${quoted}/x"` : `'../${quoted}/x'`} ../loose ../../launchpad.db ${slash(other)}/private.txt ${home}/.codex/auth.json; echo x > ../out; echo x > ../beside/x; curl -s -m 2 --unix-socket /var/run/docker.sock http://x/version; true`;
   const file = path.join(codexTmp("r8"), "script.sh");
   writeFileSync(file, script);
   const out = execFileSync(CODEX[0], [...CODEX.slice(1), "sandbox", ...codexPermissions({ id: "r8", path: app }, { readOnly: false, network: false }), "--", bash(), file], { cwd: app, env: { ...process.env, CODEX_HOME: sandboxHome("codex"), TMPDIR: codexTmp("r8") }, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
@@ -76,6 +76,13 @@ test("Codex's sandbox: Node runs in a repo inside a blocked folder, and everythi
   expect(existsSync(path.join(parent, "out"))).toBe(false);
   expect(readFileSync(path.join(parent, "beside/x"), "utf8")).toBe("closed-beside");
 });
+test("sandbox: a folder closed off by one repo's run opens again for a repo inside it", async () => {
+  const dir = path.join(process.env.LAUNCHPAD_DATA!, "later", "app");
+  put(dir, { "ok.js": "console.log('node ran')" });
+  await run("true");
+  repos.insert(repo(dir, { id: "later" }));
+  for (let i = 0; i < 2; i++) expect((await runSandboxed({ repoId: "later", repoPath: dir, command: "node ok.js" })).output).toContain("node ran");
+}, 60_000);
 test("sandbox: repos that share a folder work in turn and at once, and never read each other", async () => {
   const parent = path.join(process.env.LAUNCHPAD_DATA!, "shared");
   const names = ["one", "two"];

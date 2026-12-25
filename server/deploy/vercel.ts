@@ -49,6 +49,10 @@ export async function createProject(slug: string, o: { framework: string | null;
 
 export const getProject = (id: string) => call<Project>(`/v9/projects/${encodeURIComponent(id)}`);
 
+/** While paused, visitors get Vercel's "paused" page. */
+export const power = (id: string, on: boolean) => call(`/v1/projects/${encodeURIComponent(id)}/${on ? "unpause" : "pause"}`, { method: "POST" });
+export const deleteProject = (id: string) => call(`/v9/projects/${encodeURIComponent(id)}`, { method: "DELETE" });
+
 export async function findProjectFor(github: string): Promise<Project | null> {
   const r = await call<{ projects: Project[] }>(`/v9/projects?limit=5&repoUrl=${encodeURIComponent(`https://github.com/${github}`)}`);
   return r.projects.find((p) => `${p.link?.org}/${p.link?.repo}`.toLowerCase() === github.toLowerCase()) ?? null;

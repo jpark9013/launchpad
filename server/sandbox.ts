@@ -185,6 +185,22 @@ export async function turn(repoPath: string, signal?: AbortSignal): Promise<() =
   };
 }
 
+/**
+ * When that Windows sandbox drops a rule left by another repo's run, it also drops the access given
+ * above on the same folder. So after a change of repo it first runs nothing, to get that over with.
+ */
+const settled = new Map<string, string>();
+export async function settle(repo: { id: string; path: string }, codexHome: string) {
+  if (OS !== "windows" || windowsMode !== "elevated") return;
+  const place = teamOf(real(repo.path));
+  if (settled.get(codexHome) === place) return;
+  const [file, ...first] = CODEX;
+  const args = [...first, "sandbox", ...codexPermissions(repo, { readOnly: false, network: true }), "-P", "launchpad", "-C", repo.path, "--", "cmd.exe", "/d", "/c", "exit"];
+  await new Promise<void>((done) => execFile(file, args, { cwd: repo.path, env: { ...cleanEnv(sandboxHome(repo.id)), CODEX_HOME: codexHome }, timeout: 60_000, windowsHide: true }, () => done()));
+  seen.clear();
+  settled.set(codexHome, place);
+}
+
 /** The same limits as the Seatbelt profile, as settings for Codex's own sandbox. */
 export function codexPermissions(repo: { id: string; path: string }, o: { readOnly: boolean; network: boolean; readEnv?: boolean }) {
   const home = sandboxHome(repo.id);
@@ -194,6 +210,8 @@ export function codexPermissions(repo: { id: string; path: string }, o: { readOn
   const users = OS === "mac" ? [] : [path.dirname(homedir())].filter((p) => p !== path.parse(p).root);
   const keep = [OS === "windows" ? teamOf(root) : root, home, nodeDir(), ...(OS === "linux" ? [CODEX_FILES] : [])];
   for (const dir of [...users, homedir(), real(DATA_DIR), ...OUTSIDE, ...others]) if (existsSync(dir)) denyAround(OS === "linux" ? real(dir) : dir, keep, fsRules, OS === "windows" ? others : []);
+  // Codex opens /tmp for writing unless told otherwise. Commands get a temp folder of their own.
+  if (OS === "linux" && !fsRules["/tmp"]) fsRules[":slash_tmp"] = "read";
   fsRules[home] = "write";
   const hidden = envFiles(root);
   if (OS === "windows") windowsAccess(root, home, hidden, !o.readEnv);
@@ -273,6 +291,7 @@ export async function runSandboxed(o: {
 }): Promise<CommandResult> {
   const done = await turn(o.repoPath, o.signal);
   try {
+    await settle({ id: o.repoId, path: real(o.repoPath) }, sandboxHome("codex"));
     return await runNow(o);
   } finally {
     done();

@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { codexLogin, codexStatus } from "./agent/codex.ts";
 import { DATA_DIR } from "./config.ts";
 import { settings } from "./db.ts";
+import { flyctl, flyEnv, LOGIN_DIR } from "./deploy/fly.ts";
 import { killTree, openWith, OS } from "./platform.ts";
 import { claudeProfile } from "./profile.ts";
 import { redact } from "./scan.ts";
@@ -18,7 +19,7 @@ import { vault } from "./vault.ts";
  * never sees a password. OpenAI's API and Gemini aren't here: neither lets another app sign
  * in for API use (Google suspends accounts for it), so those take a key.
  */
-export type SignInService = "github" | "vercel" | "neon" | "claude" | "chatgpt";
+export type SignInService = "github" | "vercel" | "neon" | "claude" | "chatgpt" | "fly";
 const run = promisify(execFile);
 const live = new Map<SignInService, { state: SignIn; child?: ChildProcess }>();
 
@@ -70,6 +71,8 @@ const COMMANDS: Record<Exclude<SignInService, "chatgpt">, { tool: ToolName; args
   vercel: { tool: "vercel", args: ["login"] },
   // A key made for Launchpad alone, so it can be revoked in Neon without touching anything else.
   neon: { tool: "neon", args: ["profile", "create", "launchpad", "--mint", "--no-analytics", "--config-dir", path.join(DATA_DIR, "neon-login")] },
+  // Signs in to a folder of Launchpad's own; finishSignIn trades that for a narrower token.
+  fly: { tool: "flyctl", args: ["auth", "login"] },
   // A profile of its own: the default one is also read by Claude Code and other tools.
   claude: { tool: "ant", args: ["auth", "login", "--profile", "launchpad"], env: { ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "" } },
 };
@@ -86,9 +89,9 @@ async function browser(s: SignInService, entry: { child?: ChildProcess; state: S
     throw new Error("The sign-in wasn't finished in time. Try again.");
   }
   const c = COMMANDS[s];
-  const [file, ...first] = await tool(c.tool);
+  const [file, ...first] = await (s === "fly" ? flyctl() : tool(c.tool));
   if (live.get(s) !== entry) return;
-  const env = { ...process.env, ...c.env };
+  const env: NodeJS.ProcessEnv = s === "fly" ? flyEnv(LOGIN_DIR) : { ...process.env, ...c.env };
   if (c.env) for (const k of Object.keys(c.env)) if (!c.env[k]) delete env[k];
   // stdin stays open and silent: `ant` gives up when it closes.
   const child = spawn(file, [...first, ...c.args], { env, detached: OS !== "windows", stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
@@ -115,7 +118,7 @@ async function browser(s: SignInService, entry: { child?: ChildProcess; state: S
 
 /** The address and any code to type, from a tool's output. Only the service's own site counts. */
 export function parseSignIn(s: SignInService, out: string): { url: string; code?: string } | null {
-  const site = { github: /https:\/\/github\.com\/login\/device\S*/, vercel: /https:\/\/vercel\.com\/\S+/, neon: /https:\/\/oauth2\.neon\.tech\/\S+(?=\s)/, claude: /https:\/\/platform\.claude\.com\/\S+(?=\s)/, chatgpt: /$^/ }[s];
+  const site = { github: /https:\/\/github\.com\/login\/device\S*/, vercel: /https:\/\/vercel\.com\/\S+/, neon: /https:\/\/oauth2\.neon\.tech\/\S+(?=\s)/, claude: /https:\/\/platform\.claude\.com\/\S+(?=\s)/, fly: /https:\/\/fly\.io\/app\/auth\/\S+(?=\s)/, chatgpt: /$^/ }[s];
   const url = site.exec(out)?.[0];
   if (!url) return null;
   const code = s === "github" ? /\b[0-9A-F]{4}-[0-9A-F]{4}\b/.exec(out)?.[0] : s === "vercel" ? /user_code=([A-Z0-9-]+)/.exec(url)?.[1] : undefined;

@@ -1,8 +1,9 @@
 import { existsSync } from "node:fs";
 import { repos } from "./db.ts";
+import * as fly from "./deploy/fly.ts";
 import { findProjectFor, listDeployments, productionDomain } from "./deploy/vercel.ts";
 import { gh, git, isRepo, remoteOf } from "./git.ts";
-import type { Deployment, Repo, RepoStatus } from "./types.ts";
+import type { Deployment, Preview, Repo, RepoStatus } from "./types.ts";
 import { vault } from "./vault.ts";
 
 async function gitStatus(dir: string) {
@@ -53,6 +54,24 @@ export async function checkHealth(url: string): Promise<RepoStatus["health"]> {
   }
 }
 
+/** Looks at the site the way a browser would, to say whether it can be shown beside its page. */
+export async function preview(url: string | null, viewer: string): Promise<Preview> {
+  if (!url) return { url, page: false, allowed: false };
+  try {
+    const r = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(15_000), headers: { accept: "text/html", "user-agent": "launchpad-preview" } });
+    await r.body?.cancel();
+    return { url, page: r.ok && Boolean(r.headers.get("content-type")?.includes("text/html")), allowed: framable(r.headers, viewer) };
+  } catch {
+    return { url, page: false, allowed: false };
+  }
+}
+export function framable(h: Headers, viewer: string) {
+  // Several policies can arrive joined by commas, and every one of them has to agree.
+  const rules = [...(h.get("content-security-policy") ?? "").matchAll(/frame-ancestors\s+([^;,]*)/gi)].map((m) => m[1].trim().toLowerCase().split(/\s+/));
+  if (rules.length) return rules.every((r) => r.some((s) => ["*", "http:", viewer, "http://127.0.0.1:*"].includes(s)));
+  return !/deny|sameorigin/i.test(h.get("x-frame-options") ?? "");
+}
+
 const inFlight = new Map<string, Promise<Repo>>();
 
 export function refresh(id: string): Promise<Repo> {
@@ -61,6 +80,12 @@ export function refresh(id: string): Promise<Repo> {
   const p = work(id).finally(() => inFlight.delete(id));
   inFlight.set(id, p);
   return p;
+}
+
+/** A look that starts now, for after something changed: one already under way may have missed it. */
+export async function refreshNow(id: string): Promise<Repo> {
+  await inFlight.get(id)?.catch(() => {});
+  return refresh(id);
 }
 
 async function work(id: string): Promise<Repo> {
@@ -77,7 +102,13 @@ async function work(id: string): Promise<Repo> {
   const github = await remoteOf(repo.path);
   let { vercelProjectId, liveUrl } = repo;
   let deployments: Deployment[] = [];
-  if (vault.has("provider", "Vercel token")) {
+  let flyApp = repo.flyApp ?? null;
+  if (vault.has("provider", "Fly.io token")) {
+    const named = flyApp ? null : fly.namedApp(repo.path);
+    if (named && (await attempt("Fly.io", fly.appExists(named), false))) flyApp = named;
+    if (flyApp) deployments = await attempt("Fly.io", fly.listMachines(flyApp), []);
+  }
+  if (!flyApp && vault.has("provider", "Vercel token")) {
     if (!vercelProjectId && github) vercelProjectId = (await attempt("Vercel", findProjectFor(github), null))?.id ?? null;
     if (vercelProjectId) {
       deployments = await attempt("Vercel", listDeployments(vercelProjectId), []);
@@ -91,11 +122,17 @@ async function work(id: string): Promise<Repo> {
     deployments = await attempt("GitHub", githubDeployments(github), []);
     if (!liveUrl) {
       const home = await gh(["api", `repos/${github}`, "-q", ".homepage // \"\""]).then((s) => web(s.trim()), () => null);
-      liveUrl = home ?? deployments.find((d) => d.state === "ready" && d.url && /prod|pages/i.test(d.environment))?.url ?? null;
+      const found = home ?? deployments.find((d) => d.state === "ready" && d.url && /prod|pages/i.test(d.environment))?.url ?? null;
+      // GitHub also remembers sites that have since been deleted.
+      if (found && (await checkHealth(found))?.ok) liveUrl = found;
     }
   }
-  const health = liveUrl ? await checkHealth(liveUrl) : null;
-  return repos.update(id, { github, vercelProjectId, liveUrl, status: { ...blank, isGit: true, ...local, health, deployments, problem: problems[0] ?? null } });
+  // A paused site is meant to be down.
+  const paused = repo.paused?.some((s) => s === "vercel" || s === "fly");
+  const health = liveUrl && !paused ? await checkHealth(liveUrl) : null;
+  // Only what this look found out: a service removed meanwhile must not come back.
+  const found = Object.fromEntries(Object.entries({ github, vercelProjectId, flyApp, liveUrl }).filter(([k, v]) => v !== (repo[k as "github"] ?? null)));
+  return repos.update(id, { ...found, status: { ...blank, isGit: true, ...local, health, deployments, problem: problems[0] ?? null } });
 }
 
 export async function refreshAll(maxAgeMs: number) {

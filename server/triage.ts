@@ -1,13 +1,14 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
 import { z } from "zod";
+import { isAiKey } from "./guardrail.ts";
 import { claudeClient } from "./agent/claude.ts";
 import { codexJson } from "./agent/codex.ts";
 import { geminiClient } from "./agent/gemini.ts";
 import { openaiClient } from "./agent/openai.ts";
 import { findModel, priceOf, TRIAGE } from "./models.ts";
 import { difficultyOf, stretch, type Task } from "./router.ts";
-import type { Choice, Mode, Priority, Provider } from "./types.ts";
+import type { Choice, Kind, Mode, Priority, Provider } from "./types.ts";
 
 export async function askJson<T>(schema: z.ZodType<T>, prompt: string, providers: Provider[], signal?: AbortSignal): Promise<{ value: T; cost: number } | null> {
   const { $schema: _, ...json } = z.toJSONSchema(schema) as Record<string, unknown>;
@@ -126,9 +127,10 @@ const Plan = z.object({
   name: z.string().describe("Short product name, 1 to 3 words"),
   slug: z.string().describe("Lowercase words joined by hyphens, for the repo and URL"),
   description: z.string().describe("One plain sentence"),
+  kind: z.enum(["web", "service"]).describe("service for a program that keeps running by itself with nobody looking at it: a game or chat bot, scraper, price watcher, monitor, scheduled job or queue worker. web when people mainly use it through its screens, even if it also stores data"),
   backend: z.boolean().describe("True when data must be saved on a server, shared between devices or people, or tied to an account"),
   access: z.enum(["open", "invite"]).describe("open only when the request clearly wants anyone to be able to sign up; otherwise invite"),
-  secrets: z.array(z.object({ name: z.string().describe("ENV_VAR_NAME"), why: z.string() })).describe("Third-party keys the request truly cannot work without. Usually empty. Never list the database or sign-in secrets."),
+  secrets: z.array(z.object({ name: z.string().describe("ENV_VAR_NAME"), why: z.string() })).describe("Third-party keys the request truly cannot work without. Usually empty. Never list the database, sign-in or AI keys."),
   brief: z.array(z.string()).describe("5 to 10 concrete requirements that fill in what the request leaves open, without adding features it doesn't imply"),
   level: z.int().min(1).max(5),
   size: z.int().min(1).max(5),
@@ -136,12 +138,15 @@ const Plan = z.object({
 });
 export type Plan = z.infer<typeof Plan>;
 
-export async function planApp(prompt: string, providers: Provider[], signal?: AbortSignal): Promise<{ plan: Plan; cost: number }> {
+export async function planApp(prompt: string, providers: Provider[], signal?: AbortSignal, kind?: Kind): Promise<{ plan: Plan; cost: number }> {
   const r = await askJson(
     Plan,
-    `Plan a web app from this request. It will be a Next.js app on Vercel, used mostly from a phone. If backend is true it gets Postgres plus ready-made email and password accounts.
+    `Plan an app from this request.${kind ? ` The person has settled that kind is "${kind}".` : ""}
+kind web: a Next.js app on Vercel, used mostly from a phone. If backend is true it gets Postgres plus ready-made email and password accounts.
+kind service: one always-on Node program on Fly.io with a small disk for SQLite and a public page showing whether it works. backend is false. List the account keys it can't work without, such as a bot token, under secrets.
 Prefer no backend when the app works from public data or can keep its state in the browser on one device. "View it from my phone" alone does not need a backend.
 Prefer free data sources that need no key.
+AI features run on each visitor's own AI account, which the web template already handles, so they need no key and no backend. A service can't have people sign in, so anything whose AI people use is kind web.
 ${SCALE}
 
 Request:
@@ -150,16 +155,22 @@ ${prompt}`,
     signal,
   );
   if (r) {
-    const secrets = r.value.secrets.filter((s) => /^[A-Z][A-Z0-9_]{2,60}$/.test(s.name));
-    return { plan: { ...r.value, slug: slugify(r.value.slug || r.value.name), secrets }, cost: r.cost };
+    const secrets = r.value.secrets.filter((s) => /^[A-Z][A-Z0-9_]{2,60}$/.test(s.name) && !isAiKey(s.name));
+    const settled = kind ?? r.value.kind;
+    return { plan: { ...r.value, kind: settled, backend: r.value.backend && settled === "web", slug: slugify(r.value.slug || r.value.name), secrets }, cost: r.cost };
   }
   const words = prompt.replace(/[^a-z0-9 ]/gi, " ").split(/\s+/).filter((w) => w.length > 2 && !/^(the|and|for|that|with|want|make|build|create|app|application|website|please|can|you|lets?|let|which|where)$/i.test(w));
   const name = words.slice(0, 3).map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(" ") || "New App";
   const s = sizeByRules(prompt, 0, true);
+  const guess = kind ?? guessKind(prompt);
   return {
-    plan: { name, slug: slugify(name), description: prompt.split("\n")[0].slice(0, 160), backend: /\b(account|log ?in|sign ?(in|up)|user|save|database|share|friends?|team|sync|history|store|post)s?\b/i.test(prompt), access: "invite", secrets: [], brief: [], level: Math.round(s.level), size: Math.round(s.size), parts: s.parts },
+    plan: { kind: guess, name, slug: slugify(name), description: prompt.split("\n")[0].slice(0, 160), backend: guess === "web" && /\b(account|log ?in|sign ?(in|up)|user|save|database|share|friends?|team|sync|history|store|post)s?\b/i.test(prompt), access: "invite", secrets: [], brief: [], level: Math.round(s.level), size: Math.round(s.size), parts: s.parts },
     cost: 0,
   };
 }
+
+/** Without a model to ask: words for things that run by themselves, unless it's plainly a site. */
+export const guessKind = (prompt: string): Kind =>
+  /\b(bot|scrap(e|er|es|ing)|crawl(er|s|ing)?|worker|daemon|cron|background (job|service|program)|monitors?|watch(es|er) for|every (\d+ )?(minutes?|hours?|day|night|morning)|24\/7|always[- ]on|backend[- ]only)\b/i.test(prompt) && !/\b(web ?(app|site|page)|site|dashboard|landing page|chat ?bot (page|site))\b/i.test(prompt) ? "service" : "web";
 
 export const slugify = (s: string) => s.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "") || "app";

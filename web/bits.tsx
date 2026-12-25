@@ -13,10 +13,13 @@ export function repoState(r: LiveRepo): { tone: Tone; label: string } {
   const latest = s?.deployments.find((d) => d.environment !== "preview") ?? s?.deployments[0];
   if (r.busy) return { tone: "busy", label: "Working" };
   if (s && !s.exists) return { tone: "bad", label: "Folder missing" };
+  if (r.paused?.some((p) => p === "vercel" || p === "fly")) return { tone: "idle", label: "Paused" };
   if (latest?.state === "building") return { tone: "busy", label: "Deploying" };
+  if (latest?.source === "fly" && latest.state === "canceled") return { tone: "idle", label: "Stopped" };
   if (r.liveUrl && s?.health) return s.health.ok ? { tone: "ok", label: "Live" } : { tone: "bad", label: s.health.status ? `Down (${s.health.status})` : "Not responding" };
   if (latest?.state === "error") return { tone: "bad", label: "Deploy failed" };
   if (r.liveUrl) return { tone: "ok", label: "Live" };
+  if (latest?.source === "fly" && latest.state === "ready") return { tone: "ok", label: "Running" };
   return { tone: "idle", label: "Not deployed" };
 }
 

@@ -71,6 +71,12 @@ try {
   if (home.status >= 400) throw new Error(`GET / returned ${home.status}`);
   if (!home.headers.get("content-security-policy")) throw new Error("security headers are missing");
 
+  const signIn = await get("/api/ai/connect?back=//elsewhere.example");
+  const to = signIn.headers.get("location") ?? "";
+  if (!to.startsWith("https://openrouter.ai/auth?") || !to.includes("code_challenge_method=S256") || !/httponly/i.test(signIn.headers.get("set-cookie") ?? "")) {
+    throw new Error("/api/ai/connect must send visitors to sign in with their own AI account. Leave app/api/ai as it was.");
+  }
+
   if (fullstack) {
     const signUp = (code) =>
       get("/api/auth/sign-up/email", {

@@ -12,6 +12,7 @@ const SERVICES: Record<Service, Info> = {
   gemini: { name: "Gemini", about: "Google doesn't let other apps sign in for this, so it needs a key.", key: "https://aistudio.google.com/apikey" },
   github: { name: "GitHub", about: "Keeps each app's code in a private repo." },
   vercel: { name: "Vercel", about: "Hosts the apps.", key: "https://vercel.com/account/settings/tokens" },
+  fly: { name: "Fly.io", about: "Keeps bots, scrapers and other always-on programs running, for about $2 to $4 a month each. The free plan covers the first $5 once you add a card there.", key: "https://fly.io/tokens/create" },
   neon: { name: "Neon", about: "Gives each app that stores data its own Postgres database.", key: "https://console.neon.tech/app/settings/api-keys" },
 };
 
@@ -26,7 +27,7 @@ export function SettingsPage({ connections: c, reload }: { connections: Connecti
       <h1 className="mb-6 text-2xl font-semibold tracking-tight">Settings</h1>
       <SandboxWarning c={c} reload={reload} />
       <Section title="AI models" note="Connect at least one. With more than one, Launchpad picks per request and can switch if a provider is down.">{list(["chatgpt", "claude", "openai", "gemini"])}</Section>
-      <Section title="Getting online" note="These three take an app from this computer to a public address.">{list(["github", "vercel", "neon"])}</Section>
+      <Section title="Getting online" note="GitHub and Vercel take an app from this computer to a public address. The other two are only for apps that need them.">{list(["github", "vercel", "neon", "fly"])}</Section>
       <Prefs />
     </div>
   );
@@ -123,7 +124,7 @@ function KeyForm({ id, name, url, done }: { id: Service; name: string; url: stri
   const paste = () =>
     act(async () => {
       const text = (await navigator.clipboard.readText().catch(() => Promise.reject(new Error("The browser didn't allow reading the clipboard. Paste into the box instead.")))).trim();
-      if (text.length < 10 || text.length > 500 || /\s/.test(text)) throw new Error("What you copied doesn't look like a key.");
+      if (text.length < 10 || text.length > 5000 || /\s/.test(text.replace(/^FlyV1 /, ""))) throw new Error("What you copied doesn't look like a key.");
       await api("PUT", `/api/connections/${id}`, { key: text });
       done();
     });

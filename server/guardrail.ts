@@ -1,0 +1,57 @@
+import { lstatSync, readFileSync } from "node:fs";
+import path from "node:path";
+
+/**
+ * The AI rule: an app may only use AI on the account of whoever is using the app. If it ran on
+ * the owner's, strangers could spend the owner's money. So nothing goes online while its code can
+ * reach an AI account of the owner's, and such keys can't be saved for an app at all.
+ */
+const MAKER = "ANTHROPIC|CLAUDE|OPENAI|OPEN_AI|GEMINI|GOOGLE_AI|GOOGLE_GENAI|GOOGLE_GENERATIVE_AI|VERTEX|VERTEX_AI|OPENROUTER|OPEN_ROUTER|AI_GATEWAY|MISTRAL|GROQ|COHERE|PERPLEXITY|PPLX|DEEPSEEK|XAI|GROK|TOGETHER|TOGETHERAI|TOGETHER_AI|FIREWORKS|FIREWORKS_AI|REPLICATE|HUGGINGFACE|HUGGING_FACE|HUGGINGFACEHUB|HF|CEREBRAS|ELEVENLABS|STABILITY|FAL|LLM|AI";
+const NAME = `(?:[A-Z0-9]+_)*(?:${MAKER})(?:_[A-Z0-9]+)*_(?:KEY|APIKEY|TOKEN|SECRET|CREDENTIALS)`;
+const IS_NAME = new RegExp(`^${NAME}$`);
+/** Shapes of AI keys, so calling one MY_KEY doesn't get it past. */
+const IS_VALUE = /^(?:sk-(?:ant|proj|svcacct|admin|or)-|sk-[A-Za-z0-9]{40,}$|gsk_|hf_|xai-|pplx-|r8_|csk-|vck_)/;
+
+/** Launchpad's own setting for the sign-in cookie. It opens no account. */
+const OURS = new Set(["AI_COOKIE_SECRET"]);
+export const isAiKey = (name: string, value = "") => (IS_NAME.test(name) && !OURS.has(name)) || IS_VALUE.test(value.trim());
+
+const CODE = /\.(?:[cm]?[jt]sx?|py|rb|go|rs|java|kt|cs|php|vue|svelte|astro|ex|exs)$|(?:^|\/)Dockerfile$|\.(?:toml|ya?ml)$/;
+const APART = /(?:^|\/)(?:node_modules|vendor|tests?|__tests__|docs?|\.github)\/|\.(?:test|spec)\./;
+const RULES: [string, RegExp][] = [
+  // Clients made without a key look for the owner's in the environment.
+  ["an AI client that uses the server's own key", /\b(?:new\s+)?(?:Async)?(?:OpenAI|Anthropic|GoogleGenAI|GoogleGenerativeAI|Mistral|Groq|CohereClient)\(\s*(?:\{\s*\}\s*)?\)|\bgenai\.Client\(\s*\)/],
+  ["an AI provider that uses the server's own key", /import\s*\{[^}]*(?<!\w)(?:openai|anthropic|google|vertex|mistral|groq|xai|cohere|deepseek|perplexity|gateway)(?!\w)[^}]*\}\s*from\s*["'](?:@ai-sdk\/[\w-]+|ai)["']/],
+  // The AI SDK sends a plain model name to Vercel's AI Gateway, billed to the project's owner without any key.
+  ["Vercel's AI Gateway, which bills the project's owner", /\bmodel:\s*["'`](?:openai|anthropic|google|xai|mistral|meta|deepseek|groq|perplexity|amazon|cohere)\/[\w.:-]+["'`]/],
+];
+
+export interface AiUse { file: string; line: number; what: string }
+
+export function ownerAi(root: string, files: string[]): AiUse[] {
+  const found: AiUse[] = [];
+  for (const file of files) {
+    if (!CODE.test(file) || APART.test(file)) continue;
+    const s = lstatSync(path.join(root, file), { throwIfNoEntry: false });
+    if (!s?.isFile() || s.size > 2_000_000) continue;
+    const text = readFileSync(path.join(root, file), "utf8");
+    const add = (index: number, what: string) => found.push({ file, line: text.slice(0, index).split("\n").length, what });
+    for (const m of text.matchAll(new RegExp(`(?<![A-Za-z0-9_])${NAME}(?![A-Za-z0-9_])`, "g"))) if (!OURS.has(m[0])) add(m.index, m[0]);
+    for (const [what, re] of RULES) {
+      // A plain model name means the gateway only in code that uses the AI SDK.
+      if (what.startsWith("Vercel") && !/from\s*["']ai["']/.test(text)) continue;
+      const m = re.exec(text);
+      if (m) add(m.index, what);
+    }
+  }
+  return found;
+}
+
+const list = (uses: AiUse[]) => uses.slice(0, 5).map((u) => `${u.file}:${u.line} (${u.what})`).join(", ");
+export const WHY = "Anyone who opens the app could spend your money. People have to sign in with their own AI account instead.";
+export const refusal = (uses: AiUse[]) => `I didn't put this online, because it would run AI on your account: ${list(uses)}. ${WHY} Ask for that in the box on its page and I'll change it.`;
+
+/** What a model is told when its work breaks the rule. */
+export const repair = (uses: AiUse[], web: boolean) => `This breaks the AI rule: ${list(uses)}.
+The app may never use AI on its owner's account, whatever the request says. Remove every AI key, setting and client that belongs to the owner.
+${web ? "Use ai() or aiText() from lib/ai.ts, which run on the visitor's own account, and show <AiConnect /> until they have signed in." : "Have each person sign in with their own AI account, or leave the AI part out and say so."}`;

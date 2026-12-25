@@ -5,7 +5,7 @@ import path from "node:path";
 import { createInterface } from "node:readline";
 import { killTree, OS, real } from "../platform.ts";
 import { redact } from "../scan.ts";
-import { cleanEnv, CODEX, codexPermissions, sandboxHome, turn } from "../sandbox.ts";
+import { cleanEnv, CODEX, codexPermissions, sandboxHome, settle, turn } from "../sandbox.ts";
 import { AgentError, type Session, type SessionOptions } from "./index.ts";
 
 const [codex, ...codexArgs] = CODEX;
@@ -87,6 +87,7 @@ export class CodexSession implements Session {
     const { o } = this;
     const done = await turn(o.repo.path, o.signal);
     try {
+      await settle(o.repo, process.env.CODEX_HOME ?? path.join(homedir(), ".codex"));
       return await this.sendNow(prompt);
     } finally {
       done();

@@ -5,6 +5,7 @@ export const patterns: [string, RegExp][] = [
   ["Google API key", /AIza[A-Za-z0-9_-]{35}/],
   ["GitHub token", /(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,})/],
   ["Vercel token", /vc[a-z]_[A-Za-z0-9]{24,}/],
+  ["Fly.io token", /\bfm(?:1[ar]|2)_[A-Za-z0-9+/=_-]{40,}/],
   ["Neon key", /napi_[a-z0-9]{40,}/],
   ["Supabase secret", /(?:sbp_[a-f0-9]{40}|sb_secret_[A-Za-z0-9_-]{20,})/],
   ["AWS access key", /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/],

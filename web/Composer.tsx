@@ -14,6 +14,7 @@ export function Composer({ mode, repoId, disabled, onRun }: { mode: "create" | "
   const [manual, setManual] = useState("");
   const [agents, setAgents] = useState("");
   const [access, setAccess] = useState("");
+  const [kind, setKind] = useState("");
   const [pick, setPick] = useState<{ route: Route | null; models: ModelInfo[] }>({ route: null, models: [] });
   const [open, setOpen] = useState(false);
   const { busy, error, act } = useAction();
@@ -37,7 +38,7 @@ export function Composer({ mode, repoId, disabled, onRun }: { mode: "create" | "
   const send = () =>
     act(async () => {
       const { run } = await api<{ run: Run }>("POST", "/api/runs", {
-        mode: actual, repoId, prompt, ...chosen(), ...(mode === "create" && access ? { access } : {}),
+        mode: actual, repoId, prompt, ...chosen(), ...(mode === "create" && kind ? { kind } : {}), ...(mode === "create" && access && kind !== "service" ? { access } : {}),
       });
       setPrompt("");
       onRun(run);
@@ -72,6 +73,13 @@ export function Composer({ mode, repoId, disabled, onRun }: { mode: "create" | "
             {PRIORITIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
           {mode === "create" && (
+            <select aria-label="What to build" title="An always-on program is a bot, scraper or scheduled job. It runs on Fly.io." value={kind} onChange={(e) => setKind(e.target.value)} className="min-h-9 rounded-md bg-sunk px-2 font-medium">
+              <option value="">Kind: decide for me</option>
+              <option value="web">Kind: website or app</option>
+              <option value="service">Kind: always-on program</option>
+            </select>
+          )}
+          {mode === "create" && kind !== "service" && (
             <select aria-label="Who can create an account" value={access} onChange={(e) => setAccess(e.target.value)} className="min-h-9 rounded-md bg-sunk px-2 font-medium">
               <option value="">Sign-ups: decide for me</option>
               <option value="invite">Sign-ups: invite only</option>

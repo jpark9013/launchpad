@@ -7,10 +7,12 @@ export type Priority = "balanced" | "quality" | "cheap" | "fast";
 /** What the composer sends: "auto" lets Launchpad read the priority from the request. */
 export type Choice = Priority | "auto";
 export type Access = "open" | "invite";
+/** A site or app people open, or a program that keeps running by itself. */
+export type Kind = "web" | "service";
 
 export interface Analysis {
   stack: string[];
-  target: "vercel" | "vercel-neon" | "vercel-supabase" | "container" | "streamlit" | "none";
+  target: "vercel" | "vercel-neon" | "vercel-supabase" | "fly" | "container" | "streamlit" | "none";
   title: string;
   why: string;
   steps: string[];
@@ -24,7 +26,7 @@ export interface Analysis {
 
 export interface Deployment {
   id: string;
-  source: "vercel" | "github";
+  source: "vercel" | "github" | "fly";
   state: "ready" | "building" | "error" | "canceled";
   environment: string;
   url: string | null;
@@ -32,6 +34,12 @@ export interface Deployment {
   commit: string | null;
   createdAt: number;
 }
+
+/** The outside services a repo can live on, each of which can be paused or removed. */
+export type HostedService = "github" | "vercel" | "neon" | "fly";
+
+/** Whether an app has something to look at, and whether it lets another page show it. */
+export interface Preview { url: string | null; page: boolean; allowed: boolean }
 
 export interface RepoStatus {
   checkedAt: number;
@@ -56,11 +64,16 @@ export interface Repo {
   createdAt: number;
   github: string | null;
   autoShip: boolean;
-  template: "base" | "fullstack" | null;
+  template: "base" | "fullstack" | "service" | null;
   access: Access | null;
   vercelProjectId: string | null;
   neonProjectId: string | null;
+  flyApp?: string | null;
+  /** Where the person wants it to run, when that isn't the recommendation. */
+  host?: "vercel" | "fly" | null;
   liveUrl: string | null;
+  /** Nothing ships while any of these is paused. */
+  paused?: HostedService[];
   checkCommand: string | null;
   neededSecrets: { name: string; why: string }[];
   analysis: Analysis | null;
@@ -164,7 +177,7 @@ export interface Connection {
   /** An account this computer is already signed in to, usable with one click. */
   ready: string | null;
 }
-export type Service = "github" | "claude" | "chatgpt" | "openai" | "gemini" | "vercel" | "neon";
+export type Service = "github" | "claude" | "chatgpt" | "openai" | "gemini" | "vercel" | "neon" | "fly";
 export type Connections = Record<Service, Connection> & {
   /** Why model-written commands can't run on this computer, if they can't. */
   sandbox: string | null;

@@ -1,5 +1,6 @@
 import { codexStatus } from "./agent/codex.ts";
 import { settings } from "./db.ts";
+import { flyAccount, mintToken } from "./deploy/fly.ts";
 import { neonAccount } from "./deploy/neon.ts";
 import { vercelAccount } from "./deploy/vercel.ts";
 import { claudeClient } from "./agent/claude.ts";
@@ -18,6 +19,7 @@ export const KEYS = {
   gemini: "Gemini API key",
   vercel: "Vercel token",
   neon: "Neon API key",
+  fly: "Fly.io token",
 } as const;
 
 let codex = { signedIn: false, at: 0 };
@@ -42,6 +44,7 @@ export async function connections(): Promise<Connections> {
     gemini: key("gemini"),
     vercel: { ...key("vercel"), via: has("vercel") ? via("vercel") : null, ready: vercel },
     neon: key("neon"),
+    fly: key("fly"),
     sandbox: sandbox.problem,
     sandboxFixable: sandbox.fixable,
   };
@@ -63,6 +66,7 @@ export async function finishSignIn(s: SignInService) {
     if (!(await chatgptSignedIn(true))) throw new Error("ChatGPT didn't confirm the sign-in. Try again.");
     settings.set("chatgpt", true);
   } else if (s === "neon") await connect("neon", takeNeonKey());
+  else if (s === "fly") await connect("fly", await mintToken());
   else {
     const before = via(s);
     settings.set(`${s}Via`, "browser");
@@ -91,8 +95,8 @@ export async function connect(service: keyof typeof KEYS, key: string) {
   const previous = vault.get("provider", name);
   const claudeWas = via("claude");
   try {
-    if (service === "vercel" || service === "neon") {
-      const account = await (service === "vercel" ? vercelAccount : neonAccount)(key);
+    if (service === "vercel" || service === "neon" || service === "fly") {
+      const account = await { vercel: vercelAccount, neon: neonAccount, fly: flyAccount }[service](key);
       remember(service, account);
       vault.set("provider", name, key);
       if (service === "vercel") settings.set("vercelVia", "key");

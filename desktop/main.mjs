@@ -51,7 +51,8 @@ async function start() {
   // The page may use the clipboard for keys and codes, and nothing else.
   const allowed = new Set(["clipboard-read", "clipboard-sanitized-write"]);
   const ours = (/** @type {string | undefined} */ url) => Boolean(url) && URL.canParse(/** @type {string} */ (url)) && new URL(/** @type {string} */ (url)).origin === origin;
-  session.defaultSession.setPermissionRequestHandler((contents, permission, done) => done(allowed.has(permission) && ours(contents.getURL())));
+  // By who is asking, not by window: an app shown in the preview gets none of this.
+  session.defaultSession.setPermissionRequestHandler((_, permission, done, details) => done(allowed.has(permission) && ours(details.requestingUrl)));
   session.defaultSession.setPermissionCheckHandler((_, permission, from) => allowed.has(permission) && ours(from));
   open(link);
 }

@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, type Dirent } from "node:fs";
 import path from "node:path";
+import { recipe } from "./deploy/recipe.ts";
 import { trackedAndNew, isRepo } from "./git.ts";
 import type { Analysis } from "./types.ts";
 
@@ -24,7 +25,9 @@ const FRAMEWORKS: [dep: string, preset: string, label: string][] = [
 ];
 
 const DATABASES = /^(pg|postgres|mysql2?|mongoose|mongodb|better-sqlite3|sqlite3|@prisma\/client|prisma|drizzle-orm|typeorm|sequelize|@neondatabase\/serverless|knex|psycopg2?(-binary)?|sqlalchemy|asyncpg|pymongo|django)$/i;
-const LONG_LIVED = /^(socket\.io|ws|bullmq|bull|agenda|node-cron|discord\.js|telegraf|discord\.py|discord|celery|apscheduler|python-telegram-bot|websockets)$/i;
+const LONG_LIVED = /^(socket\.io|ws|bullmq|bull|agenda|node-cron|discord\.js|telegraf|discord\.py|discord|slack-bolt|@slack\/bolt|celery|apscheduler|python-telegram-bot|websockets)$/i;
+/** Scrapers and bots: always-on only when the code also loops. */
+const ALWAYS_ON = /^(berserk|scrapy|playwright|puppeteer|selenium|beautifulsoup4|bs4|schedule|croner|praw|tweepy|ccxt)$/i;
 const WEB_PY = /^(flask|fastapi|django|starlette|tornado|aiohttp|quart)$/i;
 
 const SKIP = /^(node_modules|\.git|\.venv|venv|dist|build|\.next|__pycache__|target|vendor)$/;
@@ -104,21 +107,32 @@ export async function analyze(root: string): Promise<Analysis> {
   if (pyDeps.has("streamlit")) {
     return set({ target: "streamlit", title: "Streamlit Community Cloud", why: "Streamlit apps need a live Python process with an open connection, which Vercel's functions don't give you. Streamlit's own hosting is free and reads straight from GitHub.", steps: ["Push the repo to GitHub.", "At share.streamlit.io choose New app and pick this repo.", "Paste any secrets into its Secrets box."] });
   }
-  if (longLived && (nodeServer || pyWeb || !framework)) {
-    return set({ target: "container", title: "Railway or Fly.io", why: `${longLived} needs a process that stays running. Vercel's functions stop between requests, so connections and jobs would drop.`, steps: ["Push the repo to GitHub.", "In Railway choose Deploy from GitHub repo.", "Add your variables, then Generate Domain."] });
-  }
+  /** Fly.io, by itself when the files say how to start the program. */
+  const fly = (why: string) => {
+    const how = recipe(root, files, { server: Boolean(nodeServer || pyWeb || framework) });
+    const forgets = deps.some((d) => /^(better-)?sqlite3$/.test(d)) && !/\[\[mounts\]\]/.test(read(root, "fly.toml"));
+    const extra = `${database && !/sqlite/.test(database) ? " Its database is separate: add the connection string under Secrets." : ""}${forgets ? " Its SQLite file would be lost on each deploy unless fly.toml gives it a volume." : ""}`;
+    return set({
+      target: "fly", title: "Fly.io", why: `${why} It costs about $2 to $4 a month while it runs; Fly.io's free plan covers the first $5 once you add a card.${extra}`, automatic: how !== null,
+      steps: how ? ["Connect Fly.io in Settings.", "Press Ship."] : ["Launchpad can't tell how this program starts. Ask for a Dockerfile in the box above.", "Press Ship."],
+    });
+  };
+  if (has("fly.toml")) return fly("It already has a fly.toml, so it's set up for Fly.io.");
+  if (longLived && (nodeServer || pyWeb || !framework)) return fly(`${longLived} needs a program that stays running. Vercel's functions stop between requests, so connections and jobs would drop.`);
   if (framework) {
     if (supabase) return set({ target: "vercel-supabase", title: "Vercel, keeping Supabase", why: "The app already uses Supabase, so its data and sign-in should stay there. Vercel runs the front end.", automatic: true, framework: framework[1], steps: ["Add the Supabase URL and keys under Secrets.", "Press Ship."] });
     const server = pyWeb ?? (["nextjs", "nuxtjs", "sveltekit-1", "remix"].includes(framework[1]) ? undefined : nodeServer);
     if (server) {
-      return set({ target: "container", title: "Vercel for the site, Railway for the API", why: `The ${framework[2]} front end and the ${server} server are separate programs. Vercel alone would put up a page whose requests go nowhere.`, framework: framework[1], steps: ["Deploy the server folder on Railway and copy its address.", "Set that address as the front end's API variable.", "Deploy the front end on Vercel."] });
+      return set({ target: "container", title: "Vercel for the site, Fly.io for the API", why: `The ${framework[2]} front end and the ${server} server are separate programs. Vercel alone would put up a page whose requests go nowhere.`, framework: framework[1], steps: ["Import the server's folder here as its own repo, press Ship, and copy its Fly.io address.", "Set that address as the front end's API variable.", "Import the front end's folder too, and press Ship to put it on Vercel."] });
     }
     if (database) return set({ target: "vercel-neon", title: "Vercel with Neon Postgres", why: `It's a ${framework[2]} app that stores data on a server (${database}). Neon gives each app its own free Postgres that sleeps when idle; Supabase's free plan stops at two projects.`, automatic: true, framework: framework[1], steps: ["Check that the app speaks Postgres; other databases need a change first.", "Add its connection string under Secrets.", "Press Ship."] });
     return set({ target: "vercel", title: "Vercel", why: `It's a ${framework[2]} app with no server-side storage. Vercel's free plan covers it.`, automatic: true, framework: framework[1], steps: ["Press Ship."] });
   }
   if (pyWeb || nodeServer || has("Dockerfile")) {
-    return set({ target: "container", title: "Railway or Fly.io", why: `This is a ${pyWeb ?? nodeServer ?? "containerised"} server. It runs best as one long-lived process next to its database.`, steps: ["Push the repo to GitHub.", "In Railway choose Deploy from GitHub repo.", "Add a Postgres service if it needs one, then Generate Domain."] });
+    return fly(`This is a ${pyWeb ?? nodeServer ?? "containerised"} server. It runs best as one program that stays up.`);
   }
+  const loop = deps.find((d) => ALWAYS_ON.test(d));
+  if (loop && /while True|setInterval\(|schedule\.|new Cron|polling/.test(files.filter((f) => /\.(py|[jt]s|mjs)$/.test(f)).slice(0, 60).map((f) => read(root, f)).join("\n"))) return fly(`It uses ${loop} and keeps going by itself, so it needs a program that stays running rather than a website host.`);
   const extension = files.find((f) => /(^|\/)manifest\.json$/.test(f) && /"manifest_version"/.test(read(root, f)));
   if (extension) return set({ title: "Browser extension stores", why: "This is a browser extension. People install it from the Chrome Web Store or Firefox Add-ons, so there's no site to host.", steps: ["Zip the extension's folder.", "Upload it in the store's developer dashboard."] });
   if (has("index.html")) return set({ target: "vercel", title: "Vercel", why: "It's a static site: plain files with nothing to run on a server.", automatic: true, steps: ["Press Ship."] });

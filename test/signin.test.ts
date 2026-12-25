@@ -5,13 +5,14 @@ import { expect, test } from "vitest";
 import { readParts } from "../server/pipeline.ts";
 import { crews, difficultyOf, type Task } from "../server/router.ts";
 import { parseSignIn, takeNeonKey } from "../server/signin.ts";
-import { readPriority, sizeByRules } from "../server/triage.ts";
+import { guessKind, readPriority, sizeByRules } from "../server/triage.ts";
 
 test("sign-in pages and codes are read from each tool's output", () => {
   expect(parseSignIn("github", "! First copy your one-time code: AB12-CD34\nOpen this URL to continue in your web browser: https://github.com/login/device\n")).toEqual({ url: "https://github.com/login/device", code: "AB12-CD34" });
   expect(parseSignIn("vercel", "  Visit https://vercel.com/oauth/device?user_code=ABCD-EFGH\n")).toMatchObject({ url: "https://vercel.com/oauth/device?user_code=ABCD-EFGH", code: "ABCD-EFGH" });
   expect(parseSignIn("neon", "Auth Url: https://oauth2.neon.tech/oauth2/auth?client_id=x\n")?.url).toBe("https://oauth2.neon.tech/oauth2/auth?client_id=x");
   expect(parseSignIn("claude", "https://platform.claude.com/oauth/authorize?code=true\n")?.url).toContain("platform.claude.com");
+  expect(parseSignIn("fly", "Open this URL:\n\n    https://fly.io/app/auth/cli/abc123\n\n")?.url).toBe("https://fly.io/app/auth/cli/abc123");
   // Half an address isn't offered, and neither is any other site.
   expect(parseSignIn("claude", "https://platform.claude.com/oauth/auth")).toBeNull();
   expect(parseSignIn("vercel", "https://vercel.com.evil.example/x")).toBeNull();
@@ -42,6 +43,11 @@ test("Auto reads what matters from the request", () => {
   expect(of("add a budget tracker page to the app with charts for each month and category")).not.toBe("cheap");
   expect(of("add password reset with email")).toBe("quality");
   expect(of("what does this repo do?", "ask")).toBe("fast");
+});
+
+test("bots and scrapers are recognised as always-on programs, sites aren't", () => {
+  for (const p of ["an online chess bot that plays on lichess", "scrape apartment listings every 10 minutes and message me new ones", "a discord bot for my server", "a backend only service that watches for restocks"]) expect(guessKind(p), p).toBe("service");
+  for (const p of ["a shared grocery list", "a dashboard that monitors my spending", "a chess game I can play with friends", "a website for my robotics club"]) expect(guessKind(p), p).toBe("web");
 });
 
 test("the instant estimate sees separate features as separable, and one long request as one", () => {

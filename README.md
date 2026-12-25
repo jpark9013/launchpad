@@ -28,17 +28,30 @@ In **Settings**. Each sign-in opens the service's own page in your browser; if t
 | GitHub | Private repos | Sign in |
 | Vercel | Going online | Sign in, or a token |
 | Neon | Apps with accounts or saved data | Sign in, or a key |
+| Fly.io | Programs that keep running, such as a bot or scraper | Sign in, or a token |
 
 ## What happens on "Build and launch"
 
 1. **Plan.** A small model names the app and decides whether it needs a backend and who may sign up.
-2. **Set up.** Copies `templates/base` (Next.js), plus `templates/fullstack` (accounts, Postgres, rate limits) when there's a backend.
+2. **Set up.** Copies `templates/base` (Next.js), plus `templates/fullstack` (accounts, Postgres, rate limits) when there's a backend. A program that runs by itself, such as a chess bot or a scraper, gets `templates/service` instead.
 3. **Build.** The chosen model writes the app.
 4. **Check.** Production build, types, a real boot, and for apps with accounts a refused and an accepted sign-up. Failures go back to the model twice, then to a stronger one. Nothing ships until this passes.
-5. **Ship.** Secret scan, private GitHub repo, its own Neon database, Vercel. A failed Vercel build goes back to be fixed.
+5. **Ship.** Secret scan, private GitHub repo, its own Neon database, Vercel. Always-on programs go to one small machine on Fly.io, about $2 a month. A failed deploy goes back to be fixed.
 6. **Live.** Opens the public address the way a stranger's phone would before calling it done.
 
 Imported repos behave differently: changes wait in the folder for you to review unless you turn on "Ship changes automatically".
+
+Once an app is online, its page shows it live on the right at phone size, unless the site refuses to be shown inside another page.
+
+## Pausing and removing
+
+A repo's **Services** tab lists everything it uses outside this computer. **Pause** is immediate and keeps everything: Vercel shows visitors a paused page, Fly.io's machine stops, Neon refuses connections, and GitHub archives the repo. Nothing ships until you resume. **Remove** asks first, then deletes the project from that service for good. Your folder is never touched. Deleting a GitHub repo needs a permission the normal sign-in doesn't have, so Launchpad may point you to its settings page instead.
+
+## AI inside your apps
+
+An app never uses AI on your account, because then strangers could spend your money. Generated web apps have a ready-made sign-in (`lib/ai.ts`) where each visitor connects their own [OpenRouter](https://openrouter.ai) account, which covers Claude, OpenAI and Gemini models. Claude and Gemini don't let other sites use a visitor's subscription, and OpenAI does so for hosted sites only with its approval.
+
+`server/guardrail.ts` enforces it for every repo, imported ones too: Launchpad won't store an AI key for an app, sends a model's work back if it uses one, and won't deploy code that reads one or relies on Vercel's AI Gateway. It works by recognising names, key formats and common libraries, so code that hides a key on purpose could get past it.
 
 ## How Auto decides
 
@@ -60,6 +73,7 @@ Ability scores in `server/models.ts` start from published index results where th
 - **Model commands and builds** run in a sandbox (Seatbelt on a Mac, Codex's own on Windows and Linux; if it can't start, nothing runs): writes only inside the repo; no reading your home folder, other tracked repos, `.env` files or the Keychain; no changing `.git`; no Docker or ssh-agent. They do have internet access (Codex's don't, and they can see the names, not the contents, of files in the folders above the repo).
 - **Before any push or upload**, changed files and unpushed commits are searched for every stored secret and for common key formats.
 - **The local server** listens on 127.0.0.1 and needs a cookie, the exact host and origin, and a custom header.
+- **On Windows** the sandbox works by changing folder permissions, so runs in different repos take turns. The first run asks an administrator to approve setting it up.
 - **Sign-ins** go through each service's own command-line tool, downloaded at a fixed version and checked against a known hash if you don't have it. Launchpad never sees a password.
 - **Generated apps** share the same sign-in code but not data: each has its own users, database and keys. They come with security headers, rate-limited sign-in and sign-up, a honeypot, and invite-only sign-up by default.
 
@@ -68,7 +82,7 @@ Limits: there's no email service, so generated apps can't verify addresses or re
 ## Development
 
 ```sh
-npm test            # about 40 s; every outside service is faked
+npm test            # about a minute; every outside service is faked
 npm run typecheck
 npm run package     # installers for this system, in release/
 ```

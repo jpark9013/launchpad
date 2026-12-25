@@ -6,10 +6,12 @@ import { go } from "./App.tsx";
 import { Dot, Err, gitLine, repoState, Section, type Tone } from "./bits.tsx";
 import { Composer } from "./Composer.tsx";
 import { hasModel } from "./Home.tsx";
+import { AppPreview } from "./Preview.tsx";
+import { Services } from "./Services.tsx";
 import { Share } from "./Share.tsx";
 
 interface Data { repo: LiveRepo; runs: Run[]; secrets: string[] }
-const TABS = ["Activity", "Deploy", "Secrets", "Options"] as const;
+const TABS = ["Activity", "Deploy", "Secrets", "Services", "Options"] as const;
 
 export function RepoPage({ id, connections, onChange }: { id: string; connections: Connections; onChange: () => void }) {
   const { data, error: loadError, reload } = usePoll<Data>(`/api/repos/${id}`, 4000);
@@ -22,14 +24,16 @@ export function RepoPage({ id, connections, onChange }: { id: string; connection
   const again = async () => (await reload(), onChange());
   const ship = () =>
     act(async () => {
-      if (repo.origin === "imported" && s?.dirty && !confirm(`Commit ${s.dirty} changed ${s.dirty === 1 ? "file" : "files"} in ${repo.name}, push to GitHub${repo.analysis?.automatic ? " and deploy" : ""}?`)) return;
+      if (repo.origin === "imported" && s?.dirty && !confirm(`Commit ${s.dirty} changed ${s.dirty === 1 ? "file" : "files"} in ${repo.name}, push to GitHub${repo.analysis?.automatic || repo.host ? " and deploy" : ""}?`)) return;
       const { run } = await api<{ run: Run }>("POST", "/api/runs", { mode: "ship", repoId: id, prompt: "" });
       onChange();
       go(`/run/${run.id}`);
     });
 
+  const latest = s?.deployments.find((d) => d.state === "ready" && d.environment !== "preview");
   return (
-    <div className="mx-auto max-w-4xl p-5 md:p-8">
+    <div className="mx-auto flex max-w-[84rem] flex-col gap-10 p-5 md:p-8 min-[72rem]:flex-row">
+    <div className="mx-auto w-full max-w-4xl min-w-0 flex-1">
       <header className="flex flex-wrap items-start gap-x-6 gap-y-3">
         <div className="min-w-0 flex-1 basis-72">
           <h1 className="text-2xl font-semibold tracking-tight">{repo.name}</h1>
@@ -60,15 +64,18 @@ export function RepoPage({ id, connections, onChange }: { id: string; connection
         )}
       </div>
 
-      <div className="mt-8 flex gap-6 border-b border-line" role="tablist">
+      <div className="mt-8 flex gap-4 overflow-x-auto overflow-y-hidden border-b border-line sm:gap-6" role="tablist">
         {TABS.map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className="-mb-px border-b-2 border-transparent pb-2 font-medium text-soft aria-selected:border-ink aria-selected:text-ink">{t}</button>)}
       </div>
       <div className="pt-6">
         {tab === "Activity" && <Activity runs={runs} />}
         {tab === "Deploy" && <Deploy repo={repo} again={again} />}
         {tab === "Secrets" && <Secrets repo={repo} names={secrets} again={again} />}
+        {tab === "Services" && <Services repo={repo} again={again} />}
         {tab === "Options" && <Options repo={repo} again={again} onChange={onChange} />}
       </div>
+    </div>
+    {repo.liveUrl && state.label !== "Paused" && <AppPreview repo={repo} version={latest?.id ?? ""} />}
     </div>
   );
 }
@@ -95,6 +102,25 @@ function Activity({ runs }: { runs: Run[] }) {
 }
 
 const DEPLOY: Record<string, [Tone, string]> = { ready: ["ok", "Ready"], building: ["busy", "Building"], error: ["bad", "Failed"], canceled: ["idle", "Canceled"] };
+
+const MACHINE: typeof DEPLOY = { ready: ["ok", "Running"], building: ["busy", "Starting"], error: ["bad", "Failed"], canceled: ["idle", "Stopped"] };
+
+/** Programs on Fly.io cost money while they run and explain themselves in a log. */
+function FlyControls({ repo }: { repo: LiveRepo }) {
+  const [logs, setLogs] = useState<string | null>(null);
+  const { busy, error, act } = useAction();
+  const machines = repo.status?.deployments.filter((d) => d.source === "fly") ?? [];
+  const on = machines.some((d) => d.state !== "canceled");
+  return (
+    <Section title={`Running on Fly.io as ${repo.flyApp}`} note={on ? "It runs, and is charged for, all the time. Pause it under Services." : machines.length ? "It's stopped. Only its storage is charged for." : undefined}>
+      <div className="flex flex-wrap gap-2">
+        <button className="btn" disabled={busy} onClick={() => void act(async () => setLogs((await api<{ logs: string }>("GET", `/api/repos/${repo.id}/logs`)).logs))}>{logs === null ? "Show its log" : "Refresh the log"}</button>
+      </div>
+      {logs !== null && <pre tabIndex={0} aria-label="Log" className="mt-3 max-h-96 overflow-auto rounded-md bg-sunk p-3 font-mono text-xs whitespace-pre-wrap">{logs.trim() || "Nothing logged recently."}</pre>}
+      <div className="mt-2"><Err>{error}</Err></div>
+    </Section>
+  );
+}
 
 function Deploy({ repo, again }: { repo: LiveRepo; again: () => Promise<void> }) {
   const { busy, error, act } = useAction();
@@ -129,18 +155,19 @@ function Deploy({ repo, again }: { repo: LiveRepo; again: () => Promise<void> })
         <button className="btn mt-4" disabled={busy} onClick={() => void act(async () => (await api("POST", `/api/repos/${repo.id}/analyze`), await again()))}>Analyze again</button>
         <div className="mt-2"><Err>{error}</Err></div>
       </Section>
-      <Section title="Deployments">
-        {list.length === 0 ? <p className="text-soft">None found on {repo.vercelProjectId ? "Vercel" : "GitHub"}. If this is hosted somewhere else, add its address under Options and Launchpad will watch it.</p> : (
+      {repo.flyApp && <FlyControls repo={repo} />}
+      <Section title={repo.flyApp ? "Machines" : "Deployments"}>
+        {list.length === 0 ? <p className="text-soft">None found on {repo.flyApp ? "Fly.io" : repo.vercelProjectId ? "Vercel" : "GitHub"}. If this is hosted somewhere else, add its address under Options and Launchpad will watch it.</p> : (
           <div className="overflow-x-auto">
             <table className="w-full min-w-[32rem] text-left">
               <tbody>
                 {list.map((d) => (
                   <tr key={d.id} className="border-t border-line first:border-0 [&>td]:py-2 [&>td]:pr-4">
-                    <td><span className="flex items-center gap-2"><Dot state={DEPLOY[d.state][0]} />{DEPLOY[d.state][1]}</span></td>
+                    <td><span className="flex items-center gap-2"><Dot state={DEPLOY[d.state][0]} />{(d.source === "fly" ? MACHINE : DEPLOY)[d.state][1]}</span></td>
                     <td>{d.environment}</td>
                     <td className="font-mono text-sm">{d.commit ?? ""}</td>
                     <td className="text-soft">{ago(d.createdAt)}</td>
-                    <td className="text-right">{d.inspect ? <a className="link" href={d.inspect} target="_blank" rel="noreferrer">Build log</a> : d.url && <a className="link" href={d.url} target="_blank" rel="noreferrer">Open</a>}</td>
+                    <td className="text-right">{d.inspect ? <a className="link" href={d.inspect} target="_blank" rel="noreferrer">{d.source === "fly" ? "Open on Fly.io" : "Build log"}</a> : d.url && <a className="link" href={d.url} target="_blank" rel="noreferrer">Open</a>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -152,7 +179,7 @@ function Deploy({ repo, again }: { repo: LiveRepo; again: () => Promise<void> })
   );
 }
 
-const MANAGED = new Set(["DATABASE_URL", "DATABASE_URL_UNPOOLED", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "ACCESS_MODE", "INVITE_CODE"]);
+const MANAGED = new Set(["DATABASE_URL", "DATABASE_URL_UNPOOLED", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "ACCESS_MODE", "INVITE_CODE", "AI_COOKIE_SECRET"]);
 
 function Secrets({ repo, names, again }: { repo: LiveRepo; names: string[]; again: () => Promise<void> }) {
   const [name, setName] = useState("");
@@ -208,6 +235,16 @@ function Options({ repo, again, onChange }: { repo: LiveRepo; again: () => Promi
           <span className="mt-1 block font-normal text-soft">Takes effect the next time you press Ship.</span>
         </label>
       )}
+      {!repo.template && (
+        <label className="block font-medium">Where it runs
+          <select className="field mt-1 font-normal" value={repo.host ?? ""} disabled={busy} onChange={(e) => void save({ host: (e.target.value || null) as Repo["host"] })}>
+            <option value="">Decide for me{repo.analysis ? ` (${repo.analysis.title})` : ""}</option>
+            <option value="vercel">Vercel, for websites</option>
+            <option value="fly">Fly.io, for programs that keep running</option>
+          </select>
+          <span className="mt-1 block font-normal text-soft">Takes effect the next time you press Ship.</span>
+        </label>
+      )}
       <form className="space-y-4" onSubmit={(e) => (e.preventDefault(), void save({ name, liveUrl: url || null, checkCommand: check || null }).then(onChange))}>
         <label className="block font-medium">Name<input className="field mt-1 font-normal" value={name} onChange={(e) => setName(e.target.value)} /></label>
         <label className="block font-medium">Live address<input className="field mt-1 font-normal" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com" /></label>
@@ -216,7 +253,7 @@ function Options({ repo, again, onChange }: { repo: LiveRepo; again: () => Promi
       </form>
       <Err>{error}</Err>
       <div className="border-t border-line pt-5">
-        <button className="btn" disabled={busy || repo.busy} onClick={() => confirm(`Stop tracking ${repo.name}? Its folder, GitHub repo and live site stay as they are. Its run history and saved secrets are deleted from Launchpad.`) && void act(async () => (await api("DELETE", `/api/repos/${repo.id}`), onChange(), go("/")))}>Stop tracking this repo</button>
+        <button className="btn" disabled={busy || repo.busy} onClick={() => confirm(`Stop tracking ${repo.name}? Its folder, GitHub repo and live site stay as they are; to delete those, use Services first. Its run history and saved secrets are deleted from Launchpad.`) && void act(async () => (await api("DELETE", `/api/repos/${repo.id}`), onChange(), go("/")))}>Stop tracking this repo</button>
       </div>
     </div>
   );

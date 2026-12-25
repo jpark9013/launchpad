@@ -13,14 +13,17 @@ import { analyze } from "./analyze.ts";
 import { APP_DIR, DATA_DIR, DESKTOP, HOST, PORT } from "./config.ts";
 import { availableProviders, connect, connections, disconnect, finishSignIn, KEYS } from "./connections.ts";
 import { events, parentDir, repos, runs, settings } from "./db.ts";
+import * as fly from "./deploy/fly.ts";
 import * as vercel from "./deploy/vercel.ts";
 import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, trackedAndNew } from "./git.ts";
+import { isAiKey, WHY } from "./guardrail.ts";
 import { MODELS } from "./models.ts";
 import { bus, busy, cancel, estimateTokens, rate, recoverInterrupted, staff, start, stopAll, undo } from "./pipeline.ts";
 import { isInside, newer, openEditor, openWith, pickFolder, real } from "./platform.ts";
 import { prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
-import { refresh, refreshAll, web } from "./tracker.ts";
+import { change } from "./services.ts";
+import { preview, refresh, refreshAll, refreshNow, web } from "./tracker.ts";
 import { cancelSignIn, signIn, signInState } from "./signin.ts";
 import { sizeByRules } from "./triage.ts";
 import type { Choice, Repo } from "./types.ts";
@@ -47,7 +50,7 @@ app.use(async (c, next) => {
   const from = c.req.header("origin");
   if (from && from !== origin) return c.text("Wrong origin.", 403);
   if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("x-launchpad") !== "1") return c.text("Missing header.", 403);
-  c.header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  c.header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src https: http:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   c.header("X-Content-Type-Options", "nosniff");
   c.header("Referrer-Policy", "no-referrer");
 
@@ -92,9 +95,9 @@ app.get("/api/version", async (c) => {
 });
 
 const KeyService = z.enum(Object.keys(KEYS) as [keyof typeof KEYS, ...(keyof typeof KEYS)[]]);
-const BrowserService = z.enum(["github", "vercel", "neon", "claude", "chatgpt"]);
+const BrowserService = z.enum(["github", "vercel", "neon", "fly", "claude", "chatgpt"]);
 app.put("/api/connections/:service", async (c) => {
-  const { key } = await body(c, z.object({ key: z.string().trim().min(10).max(500) }));
+  const { key } = await body(c, z.object({ key: z.string().trim().min(10).max(5000) }));
   await connect(KeyService.parse(c.req.param("service")), key);
   return c.json(await connections());
 });
@@ -161,7 +164,7 @@ async function track(dir: string): Promise<Repo> {
   const github = isRepo(full) ? await remoteOf(full) : null;
   const repo = repos.insert({
     id: randomUUID().slice(0, 8), name: path.basename(full), path: full, origin: "imported", description: "", createdAt: Date.now(), github, autoShip: false, template: null, access: null,
-    vercelProjectId: vercelLink(full), neonProjectId: null, liveUrl: null, checkCommand: analysis.checkCommand, neededSecrets: [], analysis, status: null, acceptedFindings: [],
+    vercelProjectId: vercelLink(full), neonProjectId: null, flyApp: null, host: null, liveUrl: null, checkCommand: analysis.checkCommand, neededSecrets: [], analysis, status: null, acceptedFindings: [],
   });
   return refresh(repo.id);
 }
@@ -220,7 +223,7 @@ app.get("/api/repos/:id", async (c) => {
   return c.json({ repo: { ...repo, busy: busy(repo.id) }, runs: runs.forRepo(repo.id), secrets: vault.names(`repo:${repo.id}`) });
 });
 app.patch("/api/repos/:id", async (c) => {
-  const patch = await body(c, z.object({ name: z.string().trim().min(1).max(60), autoShip: z.boolean(), liveUrl: z.string().trim().max(500).nullable(), checkCommand: z.string().trim().max(500).nullable(), access: z.enum(["open", "invite"]) }).partial().strict());
+  const patch = await body(c, z.object({ name: z.string().trim().min(1).max(60), autoShip: z.boolean(), liveUrl: z.string().trim().max(500).nullable(), checkCommand: z.string().trim().max(500).nullable(), access: z.enum(["open", "invite"]), host: z.enum(["vercel", "fly"]).nullable() }).partial().strict());
   if (patch.liveUrl && !web(patch.liveUrl)) throw new Error("The address must start with https:// or http://");
   if (patch.liveUrl === "") patch.liveUrl = null;
   if (patch.checkCommand === "") patch.checkCommand = null;
@@ -261,6 +264,7 @@ const SecretName = z.string().regex(/^[A-Z][A-Z0-9_]{1,80}$/, "Use capitals, dig
 app.put("/api/repos/:id/secrets/:name", async (c) => {
   const repo = theRepo(c.req.param("id"));
   const { value } = await body(c, z.object({ value: z.string().min(1).max(20_000) }));
+  if (isAiKey(c.req.param("name"), value)) throw new Error(`Launchpad doesn't give apps an AI key of yours. ${WHY} Ask for that in the box above.`);
   vault.set(`repo:${repo.id}`, SecretName.parse(c.req.param("name")), value);
   return c.json({ secrets: vault.names(`repo:${repo.id}`) });
 });
@@ -268,8 +272,25 @@ app.delete("/api/repos/:id/secrets/:name", async (c) => {
   const repo = theRepo(c.req.param("id"));
   const name = SecretName.parse(c.req.param("name"));
   if (repo.vercelProjectId && vault.has("provider", KEYS.vercel)) await vercel.removeEnv(repo.vercelProjectId, name);
+  if (repo.flyApp && vault.has("provider", KEYS.fly)) await fly.setSecrets(repo.flyApp, { [name]: null });
   vault.delete(`repo:${repo.id}`, name);
   return c.json({ secrets: vault.names(`repo:${repo.id}`) });
+});
+const flyApp = (id: string) => {
+  const { flyApp } = theRepo(id);
+  if (!flyApp) throw new Error("This isn't running on Fly.io.");
+  return flyApp;
+};
+app.get("/api/repos/:id/logs", async (c) => c.json({ logs: redact(await fly.logs(flyApp(c.req.param("id")))).slice(-60_000) }));
+app.get("/api/repos/:id/preview", async (c) => c.json(await preview(theRepo(c.req.param("id")).liveUrl, origin)));
+/** Pausing keeps everything. Removing deletes it for good, so the caller has to name the repo. */
+app.post("/api/repos/:id/services", async (c) => {
+  const { action, services, confirm } = await body(c, z.object({ action: z.enum(["pause", "resume", "remove"]), services: z.array(z.enum(["github", "vercel", "neon", "fly"])).min(1), confirm: z.string().optional() }));
+  const repo = theRepo(c.req.param("id"));
+  if (busy(repo.id)) throw new Error("Wait for the current run to finish first.");
+  if (action === "remove" && confirm !== repo.name) throw new Error("Removing needs the repo's name as confirmation.");
+  const failed = await change(repo.id, action, services);
+  return c.json({ repo: await refreshNow(repo.id), failed: failed.map((f) => ({ ...f, error: redact(f.error) })) });
 });
 /** Address and QR code for a phone. Invite-only apps get a link that fills in the code. */
 app.get("/api/repos/:id/share", async (c) => {
@@ -291,7 +312,7 @@ app.post("/api/repos/:id/open", async (c) => {
 app.post("/api/runs", async (c) => {
   const req = await body(c, z.object({
     mode: z.enum(["create", "edit", "ask", "ship"]), repoId: z.string().optional(), prompt: z.string().trim().max(100_000),
-    priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional(), access: z.enum(["open", "invite"]).optional(),
+    priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional(), access: z.enum(["open", "invite"]).optional(), kind: z.enum(["web", "service"]).optional(),
   }));
   if (!req.prompt && req.mode !== "ship") throw new Error("Write what you want first.");
   return c.json({ run: start(req) });

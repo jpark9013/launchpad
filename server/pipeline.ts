@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { AgentError, openSession, type Session } from "./agent/index.ts";
 import { analyze } from "./analyze.ts";
@@ -8,9 +8,12 @@ import { DATA_DIR, endpoints } from "./config.ts";
 import { availableProviders } from "./connections.ts";
 import { events, parentDir, repos, runs, settings } from "./db.ts";
 import { sleep } from "./deploy/http.ts";
+import * as fly from "./deploy/fly.ts";
 import { createDatabase } from "./deploy/neon.ts";
+import { recipe, tooBig } from "./deploy/recipe.ts";
 import * as vercel from "./deploy/vercel.ts";
 import { addCopy, changedSince, commitAll, createPrivateRemote, gh, git, githubAccount, initRepo, isIgnored, isRepo, mergeCopies, push, removeCopy, remoteOf, restore, snapshot, trackedAndNew, assertNoLeaks } from "./git.ts";
+import { isAiKey, ownerAi, refusal, repair, WHY } from "./guardrail.ts";
 import { cloneDir } from "./platform.ts";
 import { createPrompt, editPrompt, joinPrompt, repairPrompt, splitPrompt, systemFor, takeoverPrompt, workerPrompt } from "./prompts.ts";
 import { choose, crews, escalate, recordOutcome, shares, type Manual, type Task } from "./router.ts";
@@ -19,7 +22,7 @@ import { installTemplate, restoreGate, writeTemplate } from "./scaffold.ts";
 import { redact } from "./scan.ts";
 import { refresh } from "./tracker.ts";
 import { planApp, settle, sizeEdit, toTask, type Size } from "./triage.ts";
-import type { Access, Candidate, Choice, Mode, Priority, Provider, Repo, Route, Run, RunEvent, Stage, TeamMember } from "./types.ts";
+import type { Access, Analysis, Candidate, Choice, Kind, Mode, Priority, Provider, Repo, Route, Run, RunEvent, Stage, TeamMember } from "./types.ts";
 import { vault } from "./vault.ts";
 import { z } from "zod";
 
@@ -36,6 +39,8 @@ export interface RunRequest {
   cap?: number | null;
   manual?: Manual;
   access?: Access;
+  /** For a new app. Leave out to have it decided. */
+  kind?: Kind;
 }
 
 /** Every setting for a request, decided in one place: what to optimise for, which model, how hard it thinks, how many agents. */
@@ -96,6 +101,7 @@ export function start(req: RunRequest): Run {
     if (!repo) throw new Error("Pick a repo first.");
     if (busy(repo.id)) throw new Error(`${repo.name} already has a run in progress. Wait for it, or stop it.`);
     if (!existsSync(repo.path)) throw new Error("The folder has moved or been deleted.");
+    if (req.mode === "ship" && repo.paused?.length) throw new Error(`${repo.name} is paused. Resume it on its Services tab, then press Ship.`);
     if (req.mode !== "ask" && !isRepo(repo.path)) throw new Error("This folder isn't a git repo yet. Set up git first, so changes can be undone.");
   }
   if (active.size >= 4) throw new Error("Four runs are already going. Wait for one to finish.");
@@ -189,7 +195,7 @@ class Job {
   private async create() {
     const providers = await this.providers();
     this.stage("plan", "Working out what to build");
-    const { plan, cost } = await planApp(this.req.prompt, providers, this.signal);
+    const { plan, cost } = await planApp(this.req.prompt, providers, this.signal, this.req.kind);
     this.spend({ cost, input: 0, output: 0 });
     const owner = await githubAccount();
     let slug = plan.slug;
@@ -197,12 +203,12 @@ class Job {
     plan.slug = slug;
     const access = plan.backend ? (this.req.access ?? plan.access) : null;
 
-    this.stage("scaffold", `${plan.name}, ${plan.backend ? "with accounts and a database" : "front end only"}`);
+    this.stage("scaffold", `${plan.name}, ${plan.kind === "service" ? "an always-on program" : plan.backend ? "with accounts and a database" : "front end only"}`);
     const dir = path.join(parentDir(), slug);
     writeTemplate(dir, plan);
     const repo = repos.insert({
       id: randomUUID().slice(0, 8), name: plan.name, path: dir, origin: "created", description: plan.description, createdAt: Date.now(), github: null, autoShip: true,
-      template: plan.backend ? "fullstack" : "base", access, vercelProjectId: null, neonProjectId: null, liveUrl: null, checkCommand: "npm run check",
+      template: plan.kind === "service" ? "service" : plan.backend ? "fullstack" : "base", access, vercelProjectId: null, neonProjectId: null, flyApp: null, host: null, liveUrl: null, checkCommand: "npm run check",
       neededSecrets: plan.secrets, analysis: null, status: null, acceptedFindings: [],
     });
     active.get(this.id)!.repoId = repo.id;
@@ -238,6 +244,7 @@ class Job {
     const passed = await this.build(repo, size, repoTokens, providers, prompt);
     if (!this.run.changed.length) return this.notice("No files changed.");
     if (!repo.autoShip) return;
+    if (repo.paused?.length) return this.notice("This app is paused, so the change stays on this computer. Resume it on its Services tab, then press Ship.", "warn");
     if (!passed) return this.notice("The check is failing, so nothing was committed or shipped.", "warn");
     if (wasDirty && repo.origin === "imported") return this.notice("This repo had uncommitted changes before the run, so I didn't commit. Review the changes, then press Ship.", "warn");
     await this.ship(repo.id, subject(this.req.prompt));
@@ -413,8 +420,14 @@ class Job {
   }
 
   private async check(repo: Repo): Promise<{ ok: boolean; skipped?: boolean; output: string }> {
+    // In someone's own repo only what this run touched: the rest is dealt with when it ships.
+    const uses = ownerAi(repo.path, repo.template ? await trackedAndNew(repo.path) : this.run.changed);
+    if (uses.length) {
+      this.emit("tool", { name: "check", detail: "AI runs on the visitor's account", ok: false, output: uses.map((u) => `${u.file}:${u.line} ${u.what}`).join("\n") });
+      return { ok: false, output: repair(uses, repo.template !== "service") };
+    }
     if (repo.template) {
-      restoreGate(repo.path);
+      restoreGate(repo.path, repo);
       const install = await runSandboxed({ repoId: repo.id, repoPath: repo.path, command: "npm install --prefer-offline", signal: this.signal, timeoutMs: 300_000 });
       if (install.code !== 0) return { ok: false, output: install.output };
     }
@@ -435,6 +448,8 @@ class Job {
     let repo = repos.get(repoId)!;
     this.stage("commit");
     if (await commitAll(repo, message)) this.log(`Committed: ${message}`);
+    // A host that watches GitHub deploys on push, so for anything already online this comes first.
+    if (repo.template || repo.vercelProjectId || repo.flyApp || repo.liveUrl) await this.visitorsPay(repo);
     let github = await remoteOf(repo.path);
     const foreignRemote = !github && (await git(repo.path, ["remote"])).trim() !== "";
     if (!github && !foreignRemote) {
@@ -450,8 +465,12 @@ class Job {
     if (github || foreignRemote) await push(repo);
     repo = repos.update(repo.id, { github });
 
-    const plan = repo.analysis ?? (await analyze(repo.path));
-    if (!repo.template && !plan.automatic) {
+    let plan = repo.analysis;
+    // "container" is what older versions said before Fly.io was built in.
+    if (!plan || (plan.target === "container" && !repo.template)) repo = repos.update(repo.id, { analysis: (plan = await analyze(repo.path)) });
+    if (hostOf(repo, plan) === "fly" || repo.template || plan.automatic || repo.host) await this.visitorsPay(repo);
+    if (hostOf(repo, plan) === "fly") return this.shipToFly(repo, github);
+    if (!repo.template && !plan.automatic && repo.host !== "vercel") {
       this.need("manual-host");
       if (github) this.notice(plan.target === "none" ? "Pushed to GitHub. There's nothing in this repo to put online." : `Pushed to GitHub. ${plan.title} is the right host for this one, and that part is by hand: see the Deploy tab.`);
       return;
@@ -465,6 +484,14 @@ class Job {
       return this.notice("This app needs a database. Connect Neon in Settings, then press Ship to put it online.", "warn");
     }
     await this.deploy(repo, plan.framework ?? (repo.template ? "nextjs" : null), plan.rootDirectory, github);
+  }
+
+  /** Stops anything that would let strangers use AI on the owner's account. */
+  private async visitorsPay(repo: Repo) {
+    const uses = ownerAi(repo.path, await trackedAndNew(repo.path));
+    if (uses.length) throw new Error(refusal(uses));
+    const saved = vault.names(`repo:${repo.id}`).filter((n) => isAiKey(n, vault.get(`repo:${repo.id}`, n) ?? ""));
+    if (saved.length) throw new Error(`I didn't put this online, because ${saved.join(" and ")} under Secrets would run AI on your account. ${WHY} Delete ${saved.length > 1 ? "them" : "it"} there, then press Ship.`);
   }
 
   private async deploy(repo: Repo, framework: string | null, rootDirectory: string | null, github: string | null) {
@@ -491,38 +518,116 @@ class Job {
       const domain = await vercel.productionDomain(project.id);
       if (domain) vault.set(scope, "BETTER_AUTH_URL", `${endpoints.liveScheme}://${domain}`);
     }
+    if (repo.template && !vault.has(scope, "AI_COOKIE_SECRET")) vault.set(scope, "AI_COOKIE_SECRET", randomBytes(32).toString("hex"));
     // Only this repo's scope is read here; provider keys and other repos' secrets have no path to Vercel.
     const names = vault.names(scope);
     await vercel.setEnv(project.id, Object.fromEntries(names.map((n) => [n, vault.get(scope, n)!])));
-    const missing = repo.neededSecrets.filter((s) => !names.includes(s.name));
-    if (missing.length) {
-      this.need("secrets");
-      this.notice(`The app is missing ${missing.map((s) => s.name).join(", ")}. Add ${missing.length > 1 ? "them" : "it"} under Secrets, then press Ship.`, "warn");
-    }
+    this.missingSecrets(repo, names);
 
-    for (let attempt = 1; ; attempt++) {
-      this.stage("deploy");
-      const files = (await git(repo.path, ["ls-files", "-z"])).split("\0").filter(Boolean);
-      assertNoLeaks(repo, files);
+    await this.publish(repo, "Vercel", github, async (files) => {
       const commit = (await git(repo.path, ["rev-parse", "HEAD"])).trim();
       const d = await vercel.upload(project.id, project.name, repo.path, files, framework, commit, this.signal);
       const result = await vercel.waitUntilLive((d.id ?? d.uid)!, this.log, this.signal);
       if (result.ok) {
         const domain = (await vercel.productionDomain(project.id)) ?? result.aliases.sort((a, b) => a.length - b.length)[0] ?? d.url;
-        return this.confirmLive(repo, `${endpoints.liveScheme}://${domain}`, github);
+        await this.confirmLive(repo, `${endpoints.liveScheme}://${domain}`, github);
       }
-      if (attempt >= 3 || !repo.template) throw new Error(`Vercel couldn't build it:\n${redact(result.log).slice(-1500)}`);
-      this.notice("Vercel's build failed. Sending its log back to be fixed.", "warn");
+      return result;
+    });
+  }
+
+  /** For programs that have to keep running: one small machine on Fly.io, with the repo's own secrets and nothing else. */
+  private async shipToFly(repo: Repo, github: string | null) {
+    if (!vault.has("provider", "Fly.io token")) {
+      this.need("fly");
+      return this.notice("The code is ready. Connect Fly.io in Settings, then press Ship to put it online.", "warn");
+    }
+    const tracked = async () => (await git(repo.path, ["ls-files", "-z"])).split("\0").filter(Boolean);
+    const plan = async (files: string[]) => {
+      const how = recipe(repo.path, files, { server: Boolean(repo.analysis?.framework || repo.analysis?.stack.some((s) => /^(Express|Fastify|Koa|Hono|NestJS|Apollo-server|FastAPI|Flask|Django|Starlette|Tornado|Aiohttp|Quart)$/.test(s))) });
+      if (!how) throw new Error("I can't tell how this program starts. Ask for a Dockerfile in the box on its page, then press Ship.");
+      const big = repo.template && tooBig(readFileSync(path.join(repo.path, "fly.toml"), "utf8"));
+      if (big) throw new Error(`fly.toml asks for ${big}, which costs a lot more each month than these programs normally need, so I didn't deploy it. Ask for something smaller, or deploy it yourself with fly deploy.`);
+      return how;
+    };
+    await plan(await tracked());
+
+    this.stage("hosting");
+    let app = repo.flyApp ?? null;
+    if (!app && !repo.template) {
+      const named = fly.namedApp(repo.path);
+      if (named && (await fly.appExists(named))) app = named;
+    }
+    app ??= await fly.createApp(slugOf(repo));
+    repo = repos.update(repo.id, { flyApp: app });
+    const scope = `repo:${repo.id}` as const;
+    const names = vault.names(scope);
+    await fly.setSecrets(app, Object.fromEntries(names.map((n) => [n, vault.get(scope, n)!])));
+    this.missingSecrets(repo, names);
+
+    await this.publish(repo, "Fly.io", github, async (files) => {
+      const how = await plan(files);
+      const dir = fly.exportFiles(repo.path, files, how);
+      try {
+        const result = await fly.deploy(app, dir, this.log, this.signal);
+        // The program's own words say more about a crash than the deploy does.
+        if (!result.ok) return { ok: false, log: `${result.log}\n${await fly.logs(app).then((l) => `The program's log:\n${l.slice(-6000)}`, () => "")}` };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+      await fly.power(app, true).catch(() => {}); // it may have been stopped by hand
+      if (how.web) await this.confirmLive(repo, `${endpoints.liveScheme}://${endpoints.flyHost(app)}`, github);
+      else {
+        const steady = await this.confirmRunning(app);
+        if (steady !== null) return { ok: false, log: steady };
+      }
+      const cost = await fly.monthlyCost(app).catch(() => null);
+      if (cost) this.notice(`It runs all the time and costs about $${cost.toFixed(2)} a month on Fly.io, plus 15 cents per GB of storage. You can pause it on its Services tab.`);
+      return { ok: true, log: "" };
+    });
+  }
+
+  /** With no web address to try, "running" means it is still up after a while. Null when it is, else its log. */
+  private async confirmRunning(app: string): Promise<string | null> {
+    this.stage("live", "Fly.io");
+    let good = 0;
+    for (let i = 0; i < 24; i++) {
+      await sleep(endpoints.liveScheme === "http" ? 50 : 5000, this.signal);
+      const all = await fly.listMachines(app);
+      good = all.some((m) => m.state === "ready") ? good + 1 : 0;
+      if (good === 4) return this.notice("It's running on Fly.io."), null;
+    }
+    return `The program keeps stopping.\n${await fly.logs(app).catch(() => "")}`;
+  }
+
+  private missingSecrets(repo: Repo, names: string[]) {
+    const missing = repo.neededSecrets.filter((s) => !names.includes(s.name));
+    if (!missing.length) return;
+    this.need("secrets");
+    this.notice(`The app is missing ${missing.map((s) => s.name).join(", ")}. Add ${missing.length > 1 ? "them" : "it"} under Secrets, then press Ship.`, "warn");
+  }
+
+  /** Scans, uploads and, for apps made here, sends a failed build back to be fixed. */
+  private async publish(repo: Repo, host: string, github: string | null, send: (files: string[]) => Promise<{ ok: boolean; log: string }>) {
+    for (let attempt = 1; ; attempt++) {
+      this.stage("deploy");
+      const files = (await git(repo.path, ["ls-files", "-z"])).split("\0").filter(Boolean);
+      assertNoLeaks(repo, files);
+      await this.visitorsPay(repo);
+      const result = await send(files);
+      if (result.ok) return;
+      if (attempt >= 3 || !repo.template) throw new Error(`${host} couldn't build or start it:\n${redact(result.log).slice(-1500)}`);
+      this.notice(`The ${host} deploy failed. Sending its log back to be fixed.`, "warn");
       const providers = await this.providers();
       const task = toTask({ level: 3, size: 1 }, 20_000);
       const route = this.route(task, providers);
       this.stage("build", route.label);
-      await this.session(repo, route).send(`This app passes its local check, but the build on Vercel fails.\n\n${repairPrompt("The Vercel build", redact(result.log))}`);
+      await this.session(repo, route).send(`This app passes its local check, but deploying it to ${host} fails.\n\n${repairPrompt(`The ${host} deploy`, redact(result.log))}`);
       this.stage("check");
       const check = await this.check(repo);
-      if (!check.ok) throw new Error("The fix for the Vercel build broke the local check. Send a follow-up prompt to keep going.");
+      if (!check.ok) throw new Error(`The fix for the ${host} deploy broke the local check. Send a follow-up prompt to keep going.`);
       this.stage("commit");
-      if (!(await commitAll(repo, "Fix the Vercel build"))) throw new Error(`Vercel couldn't build it:\n${redact(result.log).slice(-1500)}`);
+      if (!(await commitAll(repo, `Fix the ${host} deploy`))) throw new Error(`${host} couldn't build or start it:\n${redact(result.log).slice(-1500)}`);
       if (github) await push(repo);
     }
   }
@@ -536,7 +641,8 @@ class Job {
       try {
         const get = (p: string, init?: RequestInit) => fetch(url + p, { redirect: "manual", signal: AbortSignal.timeout(20_000), ...init });
         const home = await get("/");
-        if (home.status >= 400) throw new Error(`the home page returned ${home.status}`);
+        // An imported server may have nothing at "/", which is fine as long as it answers.
+        if (home.status >= (repo.template || !repo.flyApp ? 400 : 500)) throw new Error(`the home page returned ${home.status}`);
         if (/vercel\.com\/(sso|login)/.test(home.headers.get("location") ?? "")) throw new Error("Vercel is asking visitors to log in");
         if (repo.template === "fullstack") {
           const r = await get("/api/auth/sign-in/email", { method: "POST", headers: { "content-type": "application/json", origin: url }, body: JSON.stringify({ email: "nobody@example.com", password: randomBytes(8).toString("hex") }) });
@@ -607,6 +713,9 @@ class Job {
   }
 }
 
+/** The person's choice first, then the template's own, then what the files call for. */
+const hostOf = (repo: Repo, plan: Analysis): "fly" | "vercel" => (repo.template ? (repo.template === "service" ? "fly" : "vercel") : (repo.host ?? (plan.target === "fly" && plan.automatic ? "fly" : "vercel")));
+
 class GitError extends Error {}
 
 const Part = z.object({ name: z.string().min(1).transform((s) => s.slice(0, 60)), task: z.string().min(1), files: z.array(z.string()).default([]), level: z.number().catch(3).transform((n) => Math.max(1, Math.min(5, n))), size: z.number().catch(3).transform((n) => Math.max(1, Math.min(5, n))) });
@@ -649,7 +758,7 @@ export async function undo(runId: string) {
   runs.update(runId, { undone: true });
   if (run.route) recordOutcome(run.route.chosen.model, run.route.chosen.effort, run.route.difficulty, false);
   // If the change was already shipped, ship its reversal too.
-  const shipped = repo.autoShip && run.state === "succeeded" && files.length > 0;
+  const shipped = repo.autoShip && !repo.paused?.length && run.state === "succeeded" && files.length > 0;
   return { files, run: shipped ? start({ mode: "ship", repoId: repo.id, prompt: `Undo: ${subject(run.prompt)}` }) : null };
 }
 

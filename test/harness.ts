@@ -42,13 +42,35 @@ export function launch() {
     // A stand-in for `gh`: one account, repos that are plain folders, no network.
     const gh = path.join(tmp(), "gh.mjs");
     writeFileSync(gh, `import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, renameSync } from "node:fs";
 const a = process.argv.slice(2), root = ${JSON.stringify(remotes)};
 const what = a.slice(0, 2).join(" ");
 if (what === "api user") console.log("tester");
 else if (what.startsWith("api repos/")) process.exit(existsSync(root + "/" + a[1].slice(6) + ".git") ? 0 : 1);
 else if (what === "repo create") { appendFileSync(root + "/created", a.join(" ") + "\\n"); execFileSync("git", ["init", "-q", "--bare", root + "/" + a[2] + ".git"]); }
+else if (["repo archive", "repo unarchive", "repo edit"].includes(what)) appendFileSync(root + "/changed", a.join(" ") + "\\n");
+else if (what === "repo delete") {
+  if (existsSync(root + "/no-delete")) { console.error('HTTP 403: Must have admin rights to Repository. This API operation needs the "delete_repo" scope.'); process.exit(1); }
+  renameSync(root + "/" + a[2] + ".git", root + "/" + a[2] + ".deleted");
+}
 else process.exit(1);
+`);
+    // And for Fly.io's: it notes what it was given, and fails a deploy when told to.
+    const flyctl = path.join(tmp(), "flyctl.mjs");
+    writeFileSync(flyctl, `import { appendFileSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+const a = process.argv.slice(2), root = ${JSON.stringify(remotes)};
+const what = a.slice(0, 2).join(" ");
+const token = process.env.FLY_API_TOKEN;
+if (what === "auth login") { console.log("Open this URL\\n\\n    https://fly.io/app/auth/cli/abc\\n"); writeFileSync(process.env.FLY_CONFIG_DIR + "/config.yml", "in"); }
+else if (!token && !existsSync(process.env.FLY_CONFIG_DIR + "/config.yml")) { console.error("Error: no access token available"); process.exit(1); }
+else if (what === "orgs list") console.log('{"other":"Other","personal":"Tester"}');
+else if (what === "tokens create") console.log(JSON.stringify({ token: "FlyV1 fm2_minted" + "x".repeat(60) }));
+else if (a[0] === "logs") console.log("app log line with " + token);
+else if (a[0] === "deploy") {
+  appendFileSync(root + "/fly-deploys", JSON.stringify({ args: a, files: readdirSync(".", { recursive: true }).sort() }) + "\\n");
+  if (existsSync(root + "/fly-fail")) { rmSync(root + "/fly-fail"); console.error("Error: the build failed: missing module"); process.exit(1); }
+  console.log("deployed");
+} else process.exit(1);
 `);
     mkdirSync(path.join(remotes, "tester"));
     const fake = (s: string) => `http://127.0.0.1:${app.services.port}/${s}`;
@@ -57,7 +79,7 @@ else process.exit(1);
         ...process.env,
         LAUNCHPAD_MASTER_KEY: randomBytes(32).toString("hex"), LAUNCHPAD_PARENT: parent, LAUNCHPAD_PORT: String(PORT), LAUNCHPAD_NO_OPEN: "1", LAUNCHPAD_LIVE_SCHEME: "http",
         // Never the real ChatGPT sign-in: its limits are the person's own.
-        LAUNCHPAD_NO_CHATGPT: "1", LAUNCHPAD_GH: gh, LAUNCHPAD_VERCEL_AUTH: path.join(parent, "none.json"), ANTHROPIC_CONFIG_DIR: path.join(parent, "none"),
+        LAUNCHPAD_NO_CHATGPT: "1", LAUNCHPAD_GH: gh, LAUNCHPAD_FLYCTL: flyctl, LAUNCHPAD_FLY_URL: fake("fly"), LAUNCHPAD_FLY_HOST: `127.0.0.1:${app.services.port}`, LAUNCHPAD_VERCEL_AUTH: path.join(parent, "none.json"), ANTHROPIC_CONFIG_DIR: path.join(parent, "none"),
         LAUNCHPAD_ANTHROPIC_URL: fake("anthropic"), LAUNCHPAD_OPENAI_URL: fake("openai"), LAUNCHPAD_GEMINI_URL: fake("gemini"), LAUNCHPAD_VERCEL_URL: fake("vercel"), LAUNCHPAD_NEON_URL: fake("neon"),
         GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: `url.${remotes.replaceAll("\\", "/")}/.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/", GIT_CONFIG_KEY_1: "user.name", GIT_CONFIG_VALUE_1: "t", GIT_CONFIG_KEY_2: "user.email", GIT_CONFIG_VALUE_2: "t@example.com",
       },

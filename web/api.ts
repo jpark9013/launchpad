@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Candidate, Choice, Connections, Priority, Provider, Repo, Route, Run, RunEvent } from "../server/types.ts";
+import type { Candidate, Choice, Connections, HostedService, Preview, Priority, Provider, Repo, Route, Run, RunEvent } from "../server/types.ts";
 
 export type LiveRepo = Repo & { busy: boolean };
 export type ModelInfo = { id: string; provider: Provider; label: string; efforts: string[] };
-export type { Candidate, Choice, Connections, Priority, Repo, Route, Run, RunEvent };
+export type { Candidate, Choice, Connections, HostedService, Preview, Priority, Repo, Route, Run, RunEvent };
 
 export async function api<T>(method: string, url: string, body?: unknown): Promise<T> {
   let r: Response;

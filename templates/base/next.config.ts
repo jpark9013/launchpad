@@ -11,7 +11,8 @@ const csp = [
   "font-src 'self' data:",
   "connect-src 'self' https:" + (dev ? " ws:" : ""),
   "worker-src 'self' blob:",
-  "frame-ancestors 'none'",
+  // Launchpad, on your own computer, shows a preview of the app beside its page.
+  "frame-ancestors 'self' http://127.0.0.1:*",
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

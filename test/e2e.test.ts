@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { homedir } from "node:os";
 import path from "node:path";
 import { expect, test } from "vitest";
 import type { Run } from "../server/types.ts";
 import { launch } from "./harness.ts";
-import { gitRepo, slash } from "./helpers.ts";
+import { gitRepo, put, slash } from "./helpers.ts";
 
 const app = launch();
 const { base, call, parent, remotes, runTo } = app;
@@ -29,7 +29,7 @@ test("nothing connected: a clear message instead of a crash", async () => {
 
 test("one prompt becomes a checked, private, deployed app with its own database", { timeout: 240_000 }, async () => {
   for (const s of ["claude", "vercel", "neon"]) expect((await call("PUT", `/api/connections/${s}`, { key: `fake-${s}-key-0123456789` })).status).toBe(200);
-  app.plan = { name: 'Shared "List"', slug: "shared-list", description: "A list we share.", backend: true, access: "invite", secrets: [{ name: "WEATHER_KEY", why: "forecasts" }], brief: ["Items can be checked off"], level: 3, size: 3, parts: 1 };
+  app.plan = { name: 'Shared "List"', slug: "shared-list", description: "A list we share.", kind: "web", backend: true, access: "invite", secrets: [{ name: "WEATHER_KEY", why: "forecasts" }], brief: ["Items can be checked off"], level: 3, size: 3, parts: 1 };
   const page = (type: string) => `import { requireUser } from "@/lib/auth";\nexport const dynamic = "force-dynamic";\nexport default async function Home() {\n  const user = await requireUser();\n  const n: ${type} = 1;\n  return <main>{user.name} {n}</main>;\n}\n`;
   app.script = ({ n }) =>
     [
@@ -60,7 +60,7 @@ test("one prompt becomes a checked, private, deployed app with its own database"
   expect(pushed).not.toMatch(/node_modules|\.data|\.next/);
 
   const { env } = app.services.seen;
-  expect(Object.keys(env).sort()).toEqual(["ACCESS_MODE", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "DATABASE_URL", "DATABASE_URL_UNPOOLED", "INVITE_CODE"]);
+  expect(Object.keys(env).sort()).toEqual(["ACCESS_MODE", "AI_COOKIE_SECRET", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "DATABASE_URL", "DATABASE_URL_UNPOOLED", "INVITE_CODE"]);
   expect(env.DATABASE_URL).toContain("ep-x-pooler.neon.tech");
   expect(app.services.seen.envTargets.every(([, type, target]) => type === "sensitive" && target.join() === "production")).toBe(true);
   // No secret reached the uploaded files, the model, or the event log.
@@ -85,14 +85,14 @@ test("a follow-up edit ships itself, survives a failed Vercel build, and can be 
   app.script = ({ body }) => {
     const sent = JSON.stringify(body.messages);
     step++;
-    if (sent.includes("build on Vercel fails")) return step === 3 ? { calls: [{ name: "write_file", input: { path: "public/fix.txt", content: "fix" } }] } : { text: "Fixed the build." };
+    if (sent.includes("deploying it to Vercel fails")) return step === 3 ? { calls: [{ name: "write_file", input: { path: "public/fix.txt", content: "fix" } }] } : { text: "Fixed the build." };
     return step === 1 ? { calls: [{ name: "write_file", input: { path: "public/note.txt", content: "hello" } }] } : { text: "Added a note." };
   };
   app.services.failNextBuilds(1);
   const { run, events } = await runTo({ mode: "edit", repoId: repo.id, prompt: "add a note" });
   expect(run.error).toBeNull();
-  expect(events.some((e) => e.type === "notice" && /Vercel's build failed/.test(e.data.text))).toBe(true);
-  expect(execFileSync("git", ["log", "--format=%s", "-3"], { cwd: dir, encoding: "utf8" })).toBe("Fix the Vercel build\nadd a note\nBuild Shared \"List\"\n");
+  expect(events.some((e) => e.type === "notice" && /The Vercel deploy failed/.test(e.data.text))).toBe(true);
+  expect(execFileSync("git", ["log", "--format=%s", "-3"], { cwd: dir, encoding: "utf8" })).toBe("Fix the Vercel deploy\nadd a note\nBuild Shared \"List\"\n");
   const diff = (await call("GET", `/api/runs/${run.id}/diff`)).json.diff;
   expect(diff).toContain("+hello");
   const undone = (await call("POST", `/api/runs/${run.id}/undo`)).json;
@@ -100,6 +100,77 @@ test("a follow-up edit ships itself, survives a failed Vercel build, and can be 
   expect(existsSync(path.join(dir, "public/note.txt"))).toBe(false);
   await (await fetch(`${base}/api/runs/${undone.run.id}/events`, { headers: { cookie: `launchpad=${app.token}` } })).text();
   expect(execFileSync("git", ["log", "--format=%s", "-1"], { cwd: dir, encoding: "utf8" })).toBe("Undo: add a note\n");
+});
+
+test("AI on the owner's account goes back to be fixed, can't be saved as a secret, and never goes online", { timeout: 240_000 }, async () => {
+  const repo = (await call("GET", "/api/state")).json.repos[0];
+  for (const [name, value] of [["OPENAI_API_KEY", "anything"], ["MY_KEY", "sk-ant-" + "a".repeat(30)]]) expect((await call("PUT", `/api/repos/${repo.id}/secrets/${name}`, { value })).json.error).toMatch(/AI key of yours/);
+  let step = 0;
+  const told: string[] = [];
+  app.script = ({ body }) => {
+    told.push(JSON.stringify(body.messages.at(-1)));
+    return [
+      { calls: [{ name: "write_file", input: { path: "lib/helper.ts", content: "export const key = process.env.ANTHROPIC_API_KEY;\n" } }, { name: "write_file", input: { path: "lib/ai.ts", content: "export const broken = 1;\n" } }] },
+      { text: "Added a helper." },
+      { calls: [{ name: "write_file", input: { path: "lib/helper.ts", content: 'export { aiText } from "./ai";\n' } }] },
+      { text: "It uses the visitor's account." },
+    ][step++] ?? { text: "Extra." };
+  };
+  const { run } = await runTo({ mode: "edit", repoId: repo.id, prompt: "add an AI helper" });
+  expect(run.error).toBeNull();
+  expect(told[2]).toContain("lib/helper.ts:1 (ANTHROPIC_API_KEY)");
+  // The sign-in itself was put back.
+  expect(readFileSync(path.join(repo.path, "lib/ai.ts"), "utf8")).toContain("openrouter.ai");
+
+  // By hand, past every model: still refused, before anything is pushed or uploaded.
+  const deploys = app.services.seen.deploys.length;
+  put(repo.path, { "lib/mine.ts": 'import OpenAI from "openai";\nexport const c = new OpenAI();\n' });
+  const shipped = await runTo({ mode: "ship", repoId: repo.id, prompt: "" });
+  expect(shipped.run.error).toMatch(/run AI on your account: lib\/mine\.ts:2/);
+  expect(app.services.seen.deploys).toHaveLength(deploys);
+  expect(execFileSync("git", ["ls-tree", "-r", "--name-only", "main"], { cwd: path.join(remotes, "tester/shared-list.git"), encoding: "utf8" })).not.toContain("lib/mine.ts");
+  rmSync(path.join(repo.path, "lib/mine.ts"));
+});
+
+test("the preview says when a site can't be shown", async () => {
+  const { id, liveUrl } = (await call("GET", "/api/state")).json.repos[0];
+  const look = async () => (await call("GET", `/api/repos/${id}/preview`)).json;
+  expect(await look()).toEqual({ url: liveUrl, page: true, allowed: true });
+  app.services.seen.siteHeaders["x-frame-options"] = "DENY";
+  expect((await look()).allowed).toBe(false);
+  app.services.seen.siteHeaders = { "content-type": "application/json" };
+  expect((await look()).page).toBe(false);
+  app.services.seen.siteHeaders = { "content-type": "text/html" };
+});
+
+test("an app can be paused, resumed and removed everywhere, and removal has to be confirmed", { timeout: 60_000 }, async () => {
+  const { id, name, path: dir } = (await call("GET", "/api/state")).json.repos[0];
+  const all = ["github", "vercel", "neon"];
+  const change = async (action: string, services: string[], confirm?: string) => (await call("POST", `/api/repos/${id}/services`, { action, services, confirm })).json;
+  const { seen } = app.services;
+  expect((await change("pause", all)).repo.paused).toEqual(["vercel", "neon", "github"]);
+  expect(seen.power).toEqual(["vercel pause", "neon off"]);
+  expect((await call("POST", "/api/runs", { mode: "ship", repoId: id, prompt: "" })).json.error).toMatch(/is paused/);
+  expect((await change("resume", all)).repo.paused).toEqual([]);
+  // The database is back before the site that needs it.
+  expect(seen.power.slice(2)).toEqual(["neon on", "vercel unpause"]);
+  expect(readFileSync(path.join(remotes, "changed"), "utf8")).toMatch(/repo archive tester\/shared-list --yes\n[^]*repo unarchive tester\/shared-list --yes/);
+
+  expect((await change("remove", all)).error).toMatch(/confirmation/);
+  expect((await change("remove", all, "something else")).error).toMatch(/confirmation/);
+  expect(seen.gone).toEqual([]);
+
+  writeFileSync(path.join(remotes, "no-delete"), "");
+  const partly = await change("remove", all, name);
+  expect(seen.gone).toEqual(["vercel", "neon"]);
+  expect(partly.failed).toEqual([{ service: "github", error: expect.stringContaining("https://github.com/tester/shared-list/settings") }]);
+  expect(partly.repo).toMatchObject({ vercelProjectId: null, neonProjectId: null, liveUrl: null, github: "tester/shared-list" });
+  expect((await call("GET", `/api/repos/${id}`)).json.secrets).not.toContain("DATABASE_URL");
+
+  rmSync(path.join(remotes, "no-delete"));
+  expect(await change("remove", ["github"], name)).toMatchObject({ failed: [], repo: { github: null } });
+  expect(execFileSync("git", ["remote"], { cwd: dir, encoding: "utf8" })).toBe("");
+  expect(existsSync(path.join(dir, "app/page.tsx"))).toBe(true);
 });
 
 test("a provider that fails hands over to another; OpenAI and Gemini tool loops work", { timeout: 60_000 }, async () => {

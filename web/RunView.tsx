@@ -122,9 +122,9 @@ export function RunView({ id, repo, onChange }: { id: string; repo?: LiveRepo; o
       <Err>{error}</Err>
 
       {run.url && repo && !running && <div className="mt-5"><Share repoId={repo.id} url={run.url} /></div>}
-      {!running && run.needs.some((n) => ["vercel", "neon", "github"].includes(n)) && (
+      {!running && run.needs.some((n) => ["vercel", "neon", "fly", "github"].includes(n)) && (
         <p className="mt-5 rounded-md border border-line bg-panel px-4 py-3">
-          The app is built but not online yet. Connect {run.needs.filter((n) => n !== "secrets").map((n) => ({ vercel: "Vercel", neon: "Neon", github: "GitHub" })[n]).filter(Boolean).join(" and ")} in <a href="#/settings" className="link font-medium">Settings</a>, then press Ship on the repo's page.
+          The app is built but not online yet. Connect {run.needs.filter((n) => n !== "secrets").map((n) => ({ vercel: "Vercel", neon: "Neon", fly: "Fly.io", github: "GitHub" })[n]).filter(Boolean).join(" and ")} in <a href="#/settings" className="link font-medium">Settings</a>, then press Ship on the repo's page.
         </p>
       )}
 

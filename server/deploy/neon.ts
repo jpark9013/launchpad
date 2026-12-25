@@ -38,3 +38,10 @@ export async function createDatabase(name: string, signal?: AbortSignal) {
   }
   return { projectId: r.project.id, pooled, direct };
 }
+
+/** Shuts the database's computes and refuses connections. The data stays. */
+export async function power(projectId: string, on: boolean) {
+  const { endpoints: all } = await call<{ endpoints: { id: string }[] }>(`/projects/${projectId}/endpoints`);
+  for (const e of all) await call(`/projects/${projectId}/endpoints/${e.id}`, { method: "PATCH", body: { endpoint: { disabled: !on } } });
+}
+export const deleteProject = (projectId: string) => call(`/projects/${projectId}`, { method: "DELETE" });
