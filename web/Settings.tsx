@@ -1,6 +1,7 @@
 import { ClipboardPaste, Copy } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { Service, SignIn } from "../server/types.ts";
+import { Appearance } from "./Appearance.tsx";
 import { api, useAction, type Choice, type Connections } from "./api.ts";
 import { Dot, Err, Section } from "./bits.tsx";
 
@@ -26,6 +27,7 @@ export function SettingsPage({ connections: c, reload }: { connections: Connecti
     <div className="mx-auto max-w-3xl p-5 md:p-8">
       <h1 className="mb-6 text-2xl font-semibold tracking-tight">Settings</h1>
       <SandboxWarning c={c} reload={reload} />
+      <Appearance />
       <Section title="AI models" note="Connect at least one. With more than one, Launchpad picks per request and can switch if a provider is down.">{list(["chatgpt", "claude", "openai", "gemini"])}</Section>
       <Section title="Getting online" note="GitHub and Vercel take an app from this computer to a public address. The other two are only for apps that need them.">{list(["github", "vercel", "neon", "fly"])}</Section>
       <Prefs />
