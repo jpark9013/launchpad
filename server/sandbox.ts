@@ -193,12 +193,25 @@ export async function turn(repoPath: string, signal?: AbortSignal): Promise<() =
 /**
  * When that Windows sandbox drops a rule left by another repo's run, it also drops the access given
  * above on the same folder. So after a change of repo it first runs nothing, to get that over with.
+ * Runs that start together wait for the same one: beginning while rules still change means being shut out of one's own folder.
  */
 const settled = new Map<string, string>();
+let settling: Promise<void> | null = null;
 export async function settle(repo: { id: string; path: string }, codexHome: string, signal?: AbortSignal) {
   if (OS !== "windows" || windowsMode !== "elevated") return;
   const place = teamOf(real(repo.path));
-  if (settled.get(codexHome) === place) return;
+  while (settled.get(codexHome) !== place) {
+    signal?.throwIfAborted();
+    if (settling) {
+      await settling.catch(() => {}); // stopped half way: the next in line does it over
+      continue;
+    }
+    settling = runNothing(repo, codexHome, signal).then(() => void (seen.clear(), settled.set(codexHome, place))).finally(() => (settling = null));
+    await settling;
+  }
+}
+
+async function runNothing(repo: { id: string; path: string }, codexHome: string, signal?: AbortSignal) {
   const [file, ...first] = CODEX;
   const args = [...first, "sandbox", ...(await codexPermissions(repo, { readOnly: false, network: true })), "-P", "launchpad", "-C", repo.path, "--", "cmd.exe", "/d", "/c", "exit"];
   await new Promise<void>((resolve) => {
@@ -210,8 +223,6 @@ export async function settle(repo: { id: string; path: string }, codexHome: stri
     signal?.addEventListener("abort", stop, { once: true });
   });
   signal?.throwIfAborted(); // half done, so not settled
-  seen.clear();
-  settled.set(codexHome, place);
 }
 
 export const toml = (v: unknown): string => (v === null || typeof v !== "object" ? JSON.stringify(v) : Array.isArray(v) ? `[${v.map(toml).join(",")}]` : `{${Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}=${toml(x)}`).join(",")}}`);
