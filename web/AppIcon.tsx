@@ -1,4 +1,4 @@
-import { Bot, BookOpen, Box, Calculator, Calendar, Camera, ChartCandlestick, CloudSun, Code, CreditCard, Dumbbell, FileText, Gamepad2, GraduationCap, Heart, Image, Languages, ListChecks, Mail, Map, MessageCircle, Music, Plane, Search, ShoppingCart, TowerControl, Users, Utensils, Wrench, type LucideIcon } from "lucide-react";
+import { Bot, BookOpen, Box, Calculator, Calendar, Camera, ChartCandlestick, CloudSun, Code, CreditCard, Dumbbell, FileText, Folder, Gamepad2, GraduationCap, Heart, Image, Languages, ListChecks, Mail, Map, MessageCircle, Music, Plane, Search, ShoppingCart, TowerControl, Users, Utensils, Wrench, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import type { Repo } from "./api.ts";
 
@@ -53,14 +53,19 @@ export function AppIcon({ repo, icon = repo.icon, className = "size-6" }: { repo
   return <span aria-hidden="true" className={`${className} grid shrink-0 place-items-center rounded-md text-sm font-semibold text-[#17211d]`} style={{ background: pick(repo.id) }}>{Icon ? <Icon className="size-[62%]" /> : (/[\p{L}\p{N}]/u.exec(repo.name)?.[0] ?? "?").toUpperCase()}</span>;
 }
 
+export function FolderIcon({ name, icon }: { name: string; icon?: string }) {
+  const choice = icon || guess({ name, description: "" });
+  return choice ? <AppIcon repo={{ name, id: name, description: "" }} icon={choice} className="size-5" /> : <Folder aria-hidden="true" className="size-4" />;
+}
+
 /** For Options: let it be chosen, or pick one. */
-export function IconChoice({ repo, busy, save }: { repo: Repo; busy: boolean; save: (icon: string | null) => void }) {
+export function IconChoice({ repo, busy, save }: { repo: Pick<Repo, "id" | "name" | "description" | "icon">; busy: boolean; save: (icon: string | null) => void }) {
   const box = "grid size-11 cursor-pointer place-items-center rounded-lg border border-transparent hover:border-soft aria-checked:border-ink disabled:opacity-50";
   return (
     <div>
-      <p className="font-medium" id="icon-label">Icon</p>
-      <div role="radiogroup" aria-labelledby="icon-label" className="mt-1 flex flex-wrap gap-1">
-        <button type="button" role="radio" aria-checked={!repo.icon} aria-label="Automatic" title="The app's own icon, or one that suits its name" disabled={busy} className="min-h-11 rounded-lg border border-transparent px-3 hover:border-soft aria-checked:border-ink" onClick={() => save(null)}>Automatic</button>
+      <p className="font-medium">Icon</p>
+      <div role="radiogroup" aria-label={`Icon for ${repo.name}`} className="mt-1 flex flex-wrap gap-1">
+        <button type="button" role="radio" aria-checked={!repo.icon} aria-label="Automatic" title="Choose automatically" disabled={busy} className="min-h-11 rounded-lg border border-transparent px-3 hover:border-soft aria-checked:border-ink" onClick={() => save(null)}>Automatic</button>
         {ICON_NAMES.map((n) => <button key={n} type="button" role="radio" aria-checked={repo.icon === n} aria-label={n} disabled={busy} className={box} onClick={() => save(n)}><AppIcon repo={repo} icon={n} className="size-7" /></button>)}
       </div>
     </div>

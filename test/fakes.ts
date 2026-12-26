@@ -76,7 +76,7 @@ export async function fakes(script: Script, plan: () => object) {
     if (p === "/neon/projects" && q.method === "GET") return json({ projects: [{ id: "neon-1", name: "shop" }] });
     if (p === "/neon/projects/neon-1" && q.method === "GET") return json({ project: { compute_time_seconds: 180_000, data_transfer_bytes: 1e9, branch_logical_size_limit_bytes: 1e9, consumption_period_end: "2027-01-01T00:00:00Z", owner: { subscription_type: "free_v3" } } });
     if (p === "/neon/projects/neon-1/branches") return json({ branches: [{ logical_size: 9e8 }] });
-    if (p === "/neon/projects") return json({ project: { id: "neon-1" }, connection_uris: [{ connection_uri: "postgresql://owner:npg_generatedpassword@ep-x.neon.tech/neondb", connection_parameters: { host: "ep-x.neon.tech", pooler_host: "ep-x-pooler.neon.tech" } }] }, 201);
+    if (p === "/neon/projects") return json({ project: { id: "neon-1" }, connection_uris: [{ connection_uri: `postgresql://owner:${"npg_generatedpassword"}@ep-x.neon.tech/neondb`, connection_parameters: { host: "ep-x.neon.tech", pooler_host: "ep-x-pooler.neon.tech" } }] }, 201);
     if (p === "/neon/projects/neon-1/endpoints") return json({ endpoints: [{ id: "ep-x" }] });
     if (p === "/neon/projects/neon-1/endpoints/ep-x") return seen.power.push(`neon ${body.endpoint.disabled ? "off" : "on"}`), json({});
     if (p === "/neon/projects/neon-1" && q.method === "DELETE") return seen.gone.push("neon"), json({});

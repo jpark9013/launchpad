@@ -72,7 +72,7 @@ try {
   if (home.status >= 400) throw new Error(`GET / returned ${home.status}`);
   if (!home.headers.get("content-security-policy")) throw new Error("security headers are missing");
 
-  for (const [account, page] of [["openrouter", "https://openrouter.ai/auth?"], ["chatgpt", "https://auth.openai.com/api/accounts/authorize?"]]) {
+  if (existsSync("app/api/ai/[action]/route.ts")) for (const [account, page] of [["openrouter", "https://openrouter.ai/auth?"], ["chatgpt", "https://auth.openai.com/api/accounts/authorize?"]]) {
     const signIn = await get(`/api/ai/connect?with=${account}&back=//elsewhere.example`);
     const to = signIn.headers.get("location") ?? "";
     if (!to.startsWith(page) || !to.includes("code_challenge_method=S256") || !/httponly/i.test(signIn.headers.get("set-cookie") ?? "")) {

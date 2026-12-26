@@ -1,7 +1,7 @@
 import { ChevronRight, FolderPlus, Pencil, Trash2 } from "lucide-react";
 import { useState, type DragEvent } from "react";
 import { api, useAction, type LiveRepo } from "./api.ts";
-import { AppIcon } from "./AppIcon.tsx";
+import { AppIcon, FolderIcon, IconChoice } from "./AppIcon.tsx";
 import { Dot, Err, repoState } from "./bits.tsx";
 
 const DRAG = "application/x-launchpad-app";
@@ -20,9 +20,10 @@ export const waiting = (r: LiveRepo) => (r.busy || r.paused?.length ? 0 : (r.sta
 export const inFolder = (repos: LiveRepo[], folders: string[], f: string | null) => repos.filter((r) => (f ? r.folder === f : !r.folder || !folders.includes(r.folder)));
 
 /** The apps in the menu, by folder. Drag one onto a folder, or choose its folder under Options. */
-export function AppList({ repos, folders, at, onChange }: { repos: LiveRepo[]; folders: string[]; at: string; onChange: () => void }) {
+export function AppList({ repos, folders, icons, at, onChange }: { repos: LiveRepo[]; folders: string[]; icons: Record<string, string>; at: string; onChange: () => void }) {
   const [closed, setClosed] = useState(closedNow);
   const [naming, setNaming] = useState<string | null>(null); // "" is a new one
+  const [picking, setPicking] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const { busy, error, act } = useAction();
   const toggle = (f: string) => {
@@ -74,12 +75,14 @@ export function AppList({ repos, folders, at, onChange }: { repos: LiveRepo[]; f
       {folders.map((f) => {
         const mine = inFolder(repos, folders, f);
         const open = !closed.includes(f);
+        const icon = Object.hasOwn(icons, f) ? icons[f] : null;
         return (
           <section key={f} aria-label={f} className={`max-md:contents ${lit(f)}`} {...drop(f)}>
             <div className="group flex items-center max-md:hidden">
               {naming === f ? <Name was={f} /> : (
                 <>
-                  <button aria-expanded={open} onClick={() => toggle(f)} className="flex min-h-9 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-left font-medium hover:bg-sunk">
+                  <button className="grid size-7 shrink-0 place-items-center rounded-md hover:bg-sunk" title="Change folder icon" aria-label={`Change icon for ${f}`} aria-expanded={picking === f} onClick={() => setPicking(picking === f ? null : f)}><FolderIcon name={f} icon={icon ?? undefined} /></button>
+                  <button aria-expanded={open} onClick={() => toggle(f)} className="flex min-h-9 min-w-0 flex-1 items-center gap-1 rounded-md pr-1 text-left font-medium hover:bg-sunk">
                     <ChevronRight className={`size-4 shrink-0 ${open ? "rotate-90" : ""}`} /><span className="truncate">{f}</span>
                     {!open && <Waiting n={mine.reduce((n, r) => n + waiting(r), 0)} />}
                   </button>
@@ -90,6 +93,13 @@ export function AppList({ repos, folders, at, onChange }: { repos: LiveRepo[]; f
                 </>
               )}
             </div>
+            {picking === f && <div className="my-1 max-h-60 overflow-y-auto rounded-md border border-line bg-panel p-2 max-md:hidden" onKeyDown={(e) => e.key === "Escape" && setPicking(null)}>
+              <IconChoice repo={{ id: f, name: f, description: "", icon }} busy={busy} save={(icon) => void act(async () => {
+                await api("PATCH", "/api/folders", { name: f, icon });
+                setPicking(null);
+                onChange();
+              })} />
+            </div>}
             <ul className={`max-md:contents md:pl-4 ${open ? "" : "md:hidden"}`}>
               {mine.map(row)}
               {!mine.length && <li className="px-2 pb-1 text-sm text-soft max-md:hidden">Drag an app here</li>}

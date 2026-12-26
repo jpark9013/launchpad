@@ -85,7 +85,7 @@ test("a change to Launchpad becomes a pull request, more of it joins that, and i
     expect(await until(async () => { const c = await now(); return c.problem && c; })).toMatchObject({ state: "open", step: null, problem: expect.stringMatching(/stopped at "Testing"[\s\S]*one test failed/) });
     rmSync(path.join(remotes, "broken"));
     expect((await call("POST", "/api/self/release")).json).toEqual({ ok: true });
-    expect(await until(async () => { const c = await now(); return c.state === "merged" && c; })).toMatchObject({ problem: null });
+    expect(await until(async () => { const c = await now(); return c.done && c; })).toMatchObject({ state: "merged", version: "1.6.0", problem: null });
     // Exactly the commit that was looked at, and none of the running copy's own settings.
     expect(JSON.parse(readFileSync(path.join(remotes, "published"), "utf8"))).toEqual({ args: ["https://github.com/x/pull/1", sh(remote, "rev-parse", branch).trim()], own: [] });
   }

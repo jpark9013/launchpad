@@ -36,7 +36,7 @@ export async function githubAccount(fresh = false) {
 }
 
 export function parseGithub(url: string): string | null {
-  return /github\.com[:/]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/.exec(url.trim())?.[1] ?? null;
+  return /^(?:(?:git\+)?(?:https?|ssh|git):\/\/)?(?:[^/@\s]+@)?github\.com[:/]([\w-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url.trim())?.[1] ?? null;
 }
 
 /** The address as written in the config, before any url.insteadOf rewriting. */
@@ -217,9 +217,6 @@ export async function freshCopy(dir: string, github: string, branch: string) {
   await git(dir, ["checkout", "-q", "-f", "-B", branch, "FETCH_HEAD"]);
   await git(dir, ["clean", "-fdq"]);
 }
-
-/** For a repo that only Launchpad writes to: what's here replaces what's there. */
-export const pushTo = (dir: string, github: string, branch: string) => git(dir, [...credentials, "push", "-q", "--force", `https://github.com/${github}.git`, `HEAD:${branch}`]);
 
 export async function createPrivateRemote(repo: Repo): Promise<string> {
   const owner = await githubAccount();

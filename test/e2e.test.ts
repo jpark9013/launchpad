@@ -24,7 +24,7 @@ test("the API refuses anyone without the cookie, the header or the right host", 
 test("nothing connected: a clear message instead of a crash", async () => {
   const { run } = await runTo({ mode: "create", prompt: "a timer" });
   expect(run.state).toBe("failed");
-  expect(run.error).toMatch(/No AI provider is connected/);
+  expect(run.error).toMatch(/No AI is connected/);
 });
 
 test("one prompt becomes a checked, private, deployed app with its own database", { timeout: patient(240_000) }, async () => {
@@ -57,10 +57,10 @@ test("one prompt becomes a checked, private, deployed app with its own database"
   expect(readFileSync(path.join(remotes, "created"), "utf8")).toMatch(/tester\/shared-list --private/);
   const pushed = execFileSync("git", ["ls-tree", "-r", "--name-only", "main"], { cwd: path.join(remotes, "tester/shared-list.git"), encoding: "utf8" });
   expect(pushed).toContain("app/page.tsx");
-  expect(pushed).not.toMatch(/node_modules|\.data|\.next/);
+  expect(pushed).not.toMatch(/node_modules|\.data|\.next|ai-connect|lib\/ai|api\/ai/);
 
   const { env } = app.services.seen;
-  expect(Object.keys(env).sort()).toEqual(["ACCESS_MODE", "AI_COOKIE_SECRET", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "DATABASE_URL", "DATABASE_URL_UNPOOLED", "INVITE_CODE"]);
+  expect(Object.keys(env).sort()).toEqual(["ACCESS_MODE", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "DATABASE_URL", "DATABASE_URL_UNPOOLED", "INVITE_CODE"]);
   expect(env.DATABASE_URL).toContain("ep-x-pooler.neon.tech");
   expect(app.services.seen.envTargets.every(([, type, target]) => type === "sensitive" && target.join() === "production")).toBe(true);
   // No secret reached the uploaded files, the model, or the event log.

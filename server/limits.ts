@@ -1,15 +1,16 @@
 import { codexLimits } from "./agent/codex.ts";
 import { db, settings } from "./db.ts";
+import { onPlan, PLANS } from "./plans.ts";
 import type { LimitWindow, Provider, Usage } from "./types.ts";
 
 /**
  * How close each AI account is to running out, and what that does to Auto's choice.
- * The ChatGPT plan reports its own windows. Accounts billed per use have no allowance to read,
+ * The ChatGPT and Claude plans report their own windows. Accounts billed per use have no allowance to read,
  * so for those it's the per-minute limits their answers mention and a monthly budget of your own.
  */
 db.exec("create table if not exists spending (provider text, month text, cost real not null, tokens integer not null, primary key (provider, month))");
 
-export const LABEL: Record<Provider, string> = { chatgpt: "ChatGPT plan", claude: "Claude", openai: "OpenAI API", gemini: "Gemini" };
+export const LABEL: Record<Provider, string> = { ...PLANS, claude: "Claude API", openai: "OpenAI API", gemini: "Gemini API" };
 const month = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 const nextMonth = () => new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1).getTime();
 const monthMinutes = () => (nextMonth() - new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime()) / 60_000;
@@ -67,7 +68,7 @@ export const watched = (p: "claude" | "openai"): typeof fetch => async (input, i
 /** Called when a run is turned away, so the next one doesn't walk into the same wall. */
 export async function noteFailure(p: Provider, e: Error & { status?: number }) {
   const money = /credit balance|insufficient_quota|billing|out of credit/i.test(e.message);
-  if (!money && e.status !== 429 && !/usage limit|rate.?limit|too many requests|quota|RESOURCE_EXHAUSTED/i.test(e.message)) return;
+  if (!money && e.status !== 429 && !/usage limit|(?:hit|reached) your (?!\S* ?spending).{0,30}limit|rate.?limit|too many requests|quota|RESOURCE_EXHAUSTED/i.test(e.message)) return;
   if (p === "chatgpt") await readPlan(0);
   const full = windows.get(p)?.filter((w) => w.used >= 90 && w.resetsAt && (w.minutes ?? 0) > 5).map((w) => w.resetsAt!) ?? [];
   blocked.set(p, full.length ? Math.max(...full) : Date.now() + (money ? 60 : 10) * 60_000);
@@ -92,7 +93,7 @@ function allowances(p: Provider): LimitWindow[] {
 export function pressure(p: Provider): { factor: number; full: LimitWindow | null } {
   const until = blocked.get(p) ?? 0;
   if (until > Date.now()) return { factor: 1, full: { name: "limit", used: 100, minutes: null, resetsAt: until } };
-  let factor = p === "chatgpt" ? 0.5 : 1;
+  let factor = onPlan(p) ? 0.5 : 1;
   for (const w of allowances(p)) {
     if (w.used >= 99) return { factor: 1, full: w };
     const left = 1 - w.used / 100;
@@ -130,6 +131,6 @@ export const usage = (providers: Provider[]): Usage[] => providers.map((p) => {
   const { factor, full } = pressure(p);
   return {
     provider: p, label: LABEL[p], windows: (windows.get(p) ?? []).map((w) => (current(w) ? w : { ...w, used: 0, resetsAt: null })),
-    spent: p === "chatgpt" ? null : spent(p), budget: budgets()[p] ?? null, fullUntil: full?.resetsAt ?? null, full: Boolean(full), low: factor >= 1.5,
+    spent: onPlan(p) ? null : spent(p), budget: budgets()[p] ?? null, fullUntil: full?.resetsAt ?? null, full: Boolean(full), low: factor >= 1.5,
   };
 });

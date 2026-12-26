@@ -12,7 +12,7 @@ import { SOURCE, updates } from "./update.ts";
 /**
  * Launchpad's own debugger. Noting faults is free, and a model is asked once per fault, at most
  * once a day, in a copy of the source that nobody else uses. Its fix becomes a pull request: a
- * merge reaches every installed copy, so that step stays with the person.
+ * release reaches every installed copy, so that step stays with the person.
  */
 const HOME = `${DATA_DIR}-self`;
 const HOUR = endpoints.liveScheme === "http" ? 100 : 3600_000;
@@ -54,7 +54,7 @@ ${f.what}
 
 ${f.trace}
 </fault>
-Find the cause and make the smallest change that removes it, with a test for it in one of the files \`npm run quick\` runs if it can be tested there. The full tests need things this sandbox doesn't have; they run on GitHub afterwards. Leave .github, the version number and unrelated code alone. If the code no longer has this fault, or the cause isn't in Launchpad, change nothing and say so.`,
+Find the cause and make the smallest change that removes it. If the code no longer has this fault, or the cause isn't in Launchpad, change nothing and say so.`,
   });
   setFault(f.key, { work: { at: Date.now(), run: run.id } });
 }

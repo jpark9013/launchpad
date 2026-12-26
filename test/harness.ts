@@ -49,7 +49,6 @@ const a = process.argv.slice(2), root = ${JSON.stringify(remotes)};
 const what = a.slice(0, 2).join(" ");
 if (a.at(-1) === ".plan.name") console.log("free");
 else if (what === "api user") console.log("tester");
-else if (/^api repos\\/.*\\/issues\\?/.test(what)) console.log(existsSync(root + "/issues") ? readFileSync(root + "/issues", "utf8") : "[]");
 else if (a.at(-1) === ".description" && existsSync(root + "/" + a[1].slice(6) + ".about")) console.log(readFileSync(root + "/" + a[1].slice(6) + ".about", "utf8"));
 else if (a.at(-1) === ".permissions.push") console.log(existsSync(root + "/" + a[1].slice(6) + ".git"));
 else if (what === "pr create") { appendFileSync(root + "/pulls", JSON.stringify(a) + "\\n"); console.log("https://github.com/" + a[a.indexOf("--repo") + 1] + "/pull/1"); }
@@ -61,7 +60,6 @@ else if (what === "pr view" && a.at(-1).includes("headRefOid")) {
 }
 else if (what === "pr merge") { appendFileSync(root + "/changed", a.join(" ") + "\\n"); writeFileSync(root + "/merged", ""); }
 else if (what === "pr view") console.log(existsSync(root + "/merged") ? "MERGED" : "OPEN");
-else if (a[0] === "workflow") appendFileSync(root + "/changed", a.join(" ") + "\\n");
 else if (what.startsWith("api repos/")) process.exit(existsSync(root + "/" + a[1].slice(6) + ".git") ? 0 : 1);
 else if (what === "repo create") { writeFileSync(root + "/" + a[2] + ".about", a[a.indexOf("--description") + 1] ?? ""); appendFileSync(root + "/created", a.join(" ") + "\\n"); execFileSync("git", ["init", "-q", "--bare", root + "/" + a[2] + ".git"]); }
 else if (["repo archive", "repo unarchive", "repo edit"].includes(what)) appendFileSync(root + "/changed", a.join(" ") + "\\n");

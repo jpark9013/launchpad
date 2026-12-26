@@ -21,6 +21,7 @@ export interface State {
   /** Launchpad's own source, for the person who may change it. */
   own: LiveRepo | null;
   folders: string[];
+  folderIcons: Record<string, string>;
   /** A fix Launchpad wrote for itself that waits to be looked at. */
   fix: string | null;
 }
@@ -110,7 +111,7 @@ export function App() {
               </a>
             </li>
           )}
-          <li className="max-md:contents"><AppList repos={s.repos} folders={s.folders} at={at} onChange={reload} /></li>
+          <li className="max-md:contents"><AppList repos={s.repos} folders={s.folders} icons={s.folderIcons} at={at} onChange={reload} /></li>
         </ul>
         <div className="space-y-2 p-3 max-md:hidden">
           {about && <UpdateButton update={about.update} />}

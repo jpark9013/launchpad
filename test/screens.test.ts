@@ -1,12 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { build } from "vite";
-import { repos } from "../server/db.ts";
+import { events, repos, runs } from "../server/db.ts";
 import { openBrowser } from "../server/tryout.ts";
 import { launch } from "./harness.ts";
+import type { Stage } from "../server/types.ts";
+import { stepsOf } from "../web/steps.ts";
 import { gitRepo, patient, publish } from "./helpers.ts";
 
 /** Launchpad's own screens in a real browser: nothing throws, nothing runs off the side, and what sticks to the top lets nothing show above it. */
@@ -46,6 +49,7 @@ test("every screen opens at every width", { timeout: patient(120_000) }, async (
       if (!(await page.locator("main").filter({ hasText: /\S/ }).waitFor({ timeout: patient(8000) }).then(() => true, () => false))) wrong.push(`${to} is blank at ${width}`);
     }
     await page.goto(`${app.base}/#/repo/${id}`);
+    expect(await page.getByRole("tablist").evaluate((e) => e.parentElement!.scrollHeight - e.parentElement!.clientHeight)).toBe(0);
     for (const tab of await page.getByRole("tab").all()) if (await tab.isVisible()) (await tab.click(), await settle(page));
     await page.context().close();
   }));
@@ -128,12 +132,16 @@ test("nothing shows above the progress of a run while it scrolls underneath", { 
   expect(wrong).toEqual([]);
 });
 
-test("the owner switches free uses on by approving a key, and sees what the apps share", { timeout: patient(60_000) }, async ({ skip }) => {
+test("the owner switches free uses on by approving a key", { timeout: patient(60_000) }, async ({ skip }) => {
   if (!browser) return skip("There's no browser here.");
-  repos.update(id, { template: "base" }); // the server under test keeps its data in this test's folder
+  const other = repos.all().find((r) => r.id !== id)!; // the server under test keeps its data in this test's folder
+  mkdirSync(path.join(other.path, "app"));
+  writeFileSync(path.join(other.path, "app/ask.ts"), 'import { aiText } from "@/lib/ai";\nexport const ask = (prompt: string) => aiText({ prompt });\n');
+  repos.update(other.id, { template: "base" });
+  await app.call("POST", `/api/repos/${other.id}/refresh`);
   const page = await open(390);
-  await page.goto(`${app.base}/#/repo/${id}`);
-  await page.getByRole("tab", { name: "AI" }).click();
+  await page.goto(`${app.base}/#/repo/${other.id}`);
+  await page.getByRole("tab", { name: "AI", exact: true }).click();
   await page.getByRole("button", { name: "Turn on" }).click();
   const to = new URL((await page.getByRole("link", { name: "Open it again" }).getAttribute("href"))!);
   expect(to.searchParams.get("limit")).toBe("5");
@@ -144,6 +152,34 @@ test("the owner switches free uses on by approving a key, and sees what the apps
   if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "ai.png") });
   await page.getByRole("button", { name: "Turn off" }).click();
   await page.getByRole("button", { name: "Turn on" }).waitFor();
+  await page.context().close();
+  repos.update(other.id, { template: null });
+  expect(wrong).toEqual([]);
+});
+
+test("Settings puts signing in first and keeps keys folded away", { timeout: patient(60_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const page = await open(1280);
+  await page.goto(`${app.base}/#/settings`);
+  for (const name of ["Sign in with ChatGPT", "Sign in to Claude", "Sign in to Google"]) await page.getByRole("button", { name }).waitFor();
+  const metered = page.getByText("Gemini API", { exact: true });
+  expect(await metered.isVisible()).toBe(false);
+  await page.getByText("In use: Claude API").click(); // connected with a key in this test
+  await metered.waitFor();
+  await page.getByRole("button", { name: "Replace key" }).waitFor();
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "settings-open.png") });
+  await page.context().close();
+  expect(wrong).toEqual([]);
+});
+
+test("non-AI apps skip AI settings and the owner sees what the apps share", { timeout: patient(60_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  repos.update(id, { template: "base" }); // the server under test keeps its data in this test's folder
+  const page = await open(390);
+  await page.goto(`${app.base}/#/repo/${id}`);
+  await page.getByRole("tab", { name: "Options" }).waitFor();
+  expect(await page.getByRole("tab", { name: "Services" }).count()).toBe(0);
+  expect(await page.getByRole("tab", { name: "AI", exact: true }).count()).toBe(0);
   await page.goto(`${app.base}/#/settings`);
   const library = page.getByText("No app uses it yet");
   await library.waitFor();
@@ -206,6 +242,9 @@ test("apps have an icon, a folder and a count of what's ready to ship, and a tem
   await page.keyboard.press("Enter");
   const folder = nav.getByRole("region", { name: "Games" });
   await folder.getByText("Drag an app here").waitFor();
+  await folder.getByRole("button", { name: "Change icon for Games" }).click();
+  await folder.getByRole("radio", { name: "map", exact: true }).click();
+  await folder.getByRole("radiogroup").waitFor({ state: "hidden" });
   await nav.getByRole("link", { name: /Tower Control/ }).dragTo(folder);
   await folder.getByRole("link", { name: /Tower Control/ }).waitFor();
   expect(repos.get(id)!.folder).toBe("Games");
@@ -244,5 +283,48 @@ test("apps have an icon, a folder and a count of what's ready to ship, and a tem
     await small.context().close();
   }
   await page.context().close();
+  expect(wrong).toEqual([]);
+});
+
+const SHIP: Stage[] = ["plan", "build", "check", "commit", "hosting", "deploy", "live"];
+test("saving, hosting, uploading and going live are one step called Deploy", () => {
+  const look = (stage: Stage, state: "running" | "failed" | "cancelled" | "succeeded", passed: Stage[] = SHIP.slice(0, SHIP.indexOf(stage) + 1), stages = SHIP) =>
+    stepsOf({ mode: "edit", stages, stage, state }, new Set(passed)).map((s) => `${s.name} ${s.state}`);
+  const built = ["Plan done", "Build done", "Check done"];
+  for (const s of SHIP.slice(3)) expect(look(s, "running")).toEqual([...built, "Deploy now"]);
+  expect(look("live", "succeeded")).toEqual([...built, "Deploy done"]);
+  expect(look("deploy", "failed")).toEqual([...built, "Deploy failed"]);
+  expect(look("live", "cancelled")).toEqual([...built, "Deploy stopped"]);
+  expect(look("commit", "succeeded")).toEqual([...built, "Deploy stopped"]); // saved, but nothing to host it yet
+  expect(look("build", "running", SHIP)).toEqual(["Plan done", "Build now", "Check todo", "Deploy todo"]); // fixing a failed deploy
+  expect(look("commit", "succeeded", undefined, ["plan", "build", "check", "commit"])).toEqual([...built, "Pull request done"]);
+});
+
+test("the steps of a run are joined by arrows and fit at every width", { timeout: patient(60_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const all: Stage[] = ["plan", "scaffold", "split", "team", "build", "check", "commit", "hosting", "deploy", "live"];
+  const show = async (stage: Stage, state: "running" | "failed" | "succeeded", name: string) => {
+    const run = runs.insert({ id: randomUUID().slice(0, 12), repoId: id, mode: "edit", prompt: "Make a game", state, stage, stages: all, route: null, startedAt: Date.now() - 300_000, finishedAt: state === "running" ? null : Date.now(), cost: 0, tokensIn: 0, tokensOut: 0, summary: null, error: null, snapshot: null, after: null, changed: [], undone: false, needs: [], feedback: null, url: null });
+    for (const s of all.slice(0, all.indexOf(stage) + 1)) events.add(run.id, "stage", { stage: s });
+    await Promise.all([1280, 390].map(async (width) => {
+      const page = await open(width);
+      if (state === "running") await page.emulateMedia({ colorScheme: "dark" });
+      await page.goto(`${app.base}/#/run/${run.id}`);
+      const steps = page.getByRole("list", { name: "Progress" }).getByRole("listitem");
+      await steps.first().waitFor();
+      expect(await steps.count()).toBe(7);
+      // One row, and no name runs into the next.
+      const boxes = await steps.evaluateAll((l) => l.map((e) => ({ top: e.getBoundingClientRect().top, over: (e.lastElementChild as HTMLElement).offsetWidth - e.clientWidth })));
+      expect(new Set(boxes.map((b) => b.top)).size).toBe(1);
+      expect(Math.max(...boxes.map((b) => b.over))).toBeLessThanOrEqual(0);
+      expect(await steps.last().innerText()).toMatch({ running: /Deploy[\s\S]*in progress/, failed: /Deploy[\s\S]*failed/, succeeded: /Deploy[\s\S]*done/ }[state]);
+      if (state === "running") await page.getByText("Getting the hosting ready…").first().waitFor();
+      if (state === "failed") await page.getByText("Failed at: uploading and building").waitFor();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `flow-${name}-${width}.png`) });
+      await page.context().close();
+    }));
+  };
+  await Promise.all([show("live", "succeeded", "done"), show("deploy", "failed", "failed"), show("hosting", "running", "now")]);
   expect(wrong).toEqual([]);
 });

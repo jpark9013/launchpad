@@ -50,7 +50,7 @@ test("escalation only goes up, and ends when nothing stronger is left", () => {
 test("spending cap and provider limits are respected", () => {
   expect(rank(hard, all, "quality", { cap: 1 }).every((c) => c.cost <= 1)).toBe(true);
   expect(rank(hard, ["gemini"], "balanced").every((c) => c.provider === "gemini")).toBe(true);
-  expect(() => choose(easy, [], "balanced")).toThrow(/No AI provider/);
+  expect(() => choose(easy, [], "balanced")).toThrow(/No AI is connected/);
 });
 
 test("prices: cache discount and long-context tier", () => {
@@ -87,7 +87,7 @@ test("an account that's running out costs more to pick, and one that's out isn't
   recordSpending("claude", 10, 1000);
   setBudget("claude", 10);
   expect(pressure("claude").full).toMatchObject({ name: "monthly budget" });
-  expect(allFull(both)).toMatch(/Claude is at its monthly budget until .* ChatGPT plan is at its limit/);
+  expect(allFull(both)).toMatch(/Claude API is at its monthly budget until .* ChatGPT plan is at its limit/);
   // Picking by hand still works.
   expect(choose(easy, both, "balanced", { manual: { provider: "claude", model: "claude-sonnet-5-6" } }).chosen.provider).toBe("claude");
   setBudget("claude", null);

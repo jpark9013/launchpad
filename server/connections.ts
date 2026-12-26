@@ -1,4 +1,6 @@
+import { claudeStatus } from "./agent/claudeplan.ts";
 import { codexStatus } from "./agent/codex.ts";
+import { googleMissing, googleStatus } from "./agent/googleplan.ts";
 import { settings } from "./db.ts";
 import { flyAccount, mintToken } from "./deploy/fly.ts";
 import { neonAccount } from "./deploy/neon.ts";
@@ -10,7 +12,9 @@ import { githubAccount } from "./git.ts";
 import { claudeProfile } from "./profile.ts";
 import { sandboxState } from "./sandbox.ts";
 import { existingSession, takeNeonKey, type SignInService } from "./signin.ts";
-import type { Connections, Provider, Service } from "./types.ts";
+import { setMissing } from "./models.ts";
+import { onPlan, PLANS } from "./plans.ts";
+import type { Connection, Connections, PlanProvider, Provider, Service } from "./types.ts";
 import { vault } from "./vault.ts";
 
 export const KEYS = {
@@ -22,11 +26,17 @@ export const KEYS = {
   fly: "Fly.io token",
 } as const;
 
-let codex = { signedIn: false, at: 0 };
-export async function chatgptSignedIn(fresh = false) {
-  if (fresh || Date.now() - codex.at > 60_000) codex = { signedIn: await codexStatus(), at: Date.now() };
-  return codex.signedIn;
+const STATUS: Record<PlanProvider, () => Promise<boolean>> = { chatgpt: codexStatus, claudeplan: claudeStatus, googleplan: googleStatus };
+const known = new Map<PlanProvider, { at: number; signedIn: Promise<boolean> }>();
+/** Asks the plan's own program, at most once a minute. */
+export function signedIn(p: PlanProvider, fresh = false) {
+  let k = known.get(p);
+  if (fresh || !k || Date.now() - k.at > 60_000) known.set(p, (k = { at: Date.now(), signedIn: STATUS[p]() }));
+  return k.signedIn;
 }
+const plans = Object.keys(PLANS) as PlanProvider[];
+/** Only the ones the person chose to use here. */
+const planOk = async (p: PlanProvider) => settings.get<boolean>(p, false) && (await signedIn(p));
 
 const has = (k: keyof typeof KEYS) => vault.has("provider", KEYS[k]);
 const via = (k: "claude" | "vercel") => settings.get<"browser" | "key">(`${k}Via`, "key");
@@ -37,13 +47,19 @@ const CHECKING = { problem: null, fixable: false, checking: true };
 const soon = () => Promise.race([sandboxState(), new Promise<typeof CHECKING>((r) => setTimeout(() => r(CHECKING), 1500))]);
 
 export async function connections(patient = false): Promise<Connections> {
-  const [github, signedIn, vercel, claude, sandbox] = await Promise.all([githubAccount(), chatgptSignedIn(), existingSession("vercel"), existingSession("claude"), patient ? sandboxState() : soon()]);
+  const [github, vercel, claude, sandbox, ...on] = await Promise.all([githubAccount(), existingSession("vercel"), existingSession("claude"), patient ? sandboxState() : soon(), ...plans.map((p) => signedIn(p))]);
+  const plan = (p: PlanProvider): Connection => {
+    const there = on[plans.indexOf(p)];
+    return { ok: settings.get<boolean>(p, false) && there, account: null, via: null, ready: there ? { chatgpt: "your ChatGPT account", claudeplan: "your Claude account", googleplan: "your Google account" }[p] : null };
+  };
   const accounts = settings.get<Record<string, string>>("accounts", {});
   const key = (k: keyof typeof KEYS) => ({ ok: has(k), account: accounts[k] ?? null, via: has(k) ? ("key" as const) : null, ready: null });
   return {
     github: { ok: Boolean(github), account: github, via: null, ready: null },
     claude: { ok: claudeOk(), account: null, via: claudeOk() ? via("claude") : null, ready: claude },
-    chatgpt: { ok: settings.get("chatgpt", false) && signedIn, account: null, via: null, ready: signedIn ? "your ChatGPT account" : null },
+    chatgpt: plan("chatgpt"),
+    claudeplan: plan("claudeplan"),
+    googleplan: plan("googleplan"),
     openai: key("openai"),
     gemini: key("gemini"),
     vercel: { ...key("vercel"), via: has("vercel") ? via("vercel") : null, ready: vercel },
@@ -57,19 +73,30 @@ export async function connections(patient = false): Promise<Connections> {
 
 export async function availableProviders(): Promise<Provider[]> {
   const out: Provider[] = [...(claudeOk() ? ["claude" as const] : []), ...(["openai", "gemini"] as const).filter(has)];
-  if (settings.get("chatgpt", false) && (await chatgptSignedIn())) out.push("chatgpt");
-  return out;
+  const on = await Promise.all(plans.map(planOk));
+  if (on[plans.indexOf("googleplan")]) await readGoogle();
+  return [...out, ...plans.filter((_, i) => on[i])];
+}
+let read = 0;
+/** What a Google plan includes changes rarely, and asking takes a moment. */
+async function readGoogle(maxAgeMs = 6 * 3_600_000) {
+  if (Date.now() - read < maxAgeMs) return;
+  read = Date.now();
+  setMissing("googleplan", (await googleMissing()) ?? []);
 }
 
 const remember = (service: string, account: string) => settings.set("accounts", { ...settings.get("accounts", {}), [service]: account });
+
+const onAPlan = (s: Service): s is PlanProvider => onPlan(s as Provider);
 
 /** Called once the browser part is over: proves the account works, then switches to it. */
 export async function finishSignIn(s: SignInService) {
   if (s === "github") {
     if (!(await githubAccount(true))) throw new Error("GitHub didn't confirm the sign-in. Try again.");
-  } else if (s === "chatgpt") {
-    if (!(await chatgptSignedIn(true))) throw new Error("ChatGPT didn't confirm the sign-in. Try again.");
-    settings.set("chatgpt", true);
+  } else if (onAPlan(s)) {
+    if (!(await signedIn(s, true))) throw new Error(`${{ chatgpt: "ChatGPT", claudeplan: "Claude", googleplan: "Google" }[s]} didn't confirm the sign-in. Try again.`);
+    settings.set(s, true);
+    if (s === "googleplan") await readGoogle(0);
   } else if (s === "neon") await connect("neon", takeNeonKey());
   else if (s === "fly") await connect("fly", await mintToken());
   else {
@@ -89,7 +116,7 @@ export async function finishSignIn(s: SignInService) {
 /** Stops using an account here. The service's own tool stays signed in. */
 export function disconnect(s: Service) {
   if (s === "github") throw new Error("GitHub is shared with the gh tool. Run gh auth logout to sign out.");
-  if (s === "chatgpt") return settings.set("chatgpt", false);
+  if (onAPlan(s)) return settings.set(s, false);
   vault.delete("provider", KEYS[s]);
   if (s === "claude" || s === "vercel") settings.set(`${s}Via`, "key");
 }

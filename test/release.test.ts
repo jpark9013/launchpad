@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import { nextVersion, notes, wellFormed } from "../scripts/release.mjs";
+import { ABOUT } from "../server/source.ts";
 import { newer } from "../server/platform.ts";
 
 test("versions follow the commit messages", () => {
@@ -20,4 +21,9 @@ test("an update is offered only when it's really newer", () => {
   expect(newer("1.0.0", "1.0.0")).toBe(false);
   expect(newer("0.9.0", "1.0.0")).toBe(false);
   expect(newer("", "1.0.0")).toBe(false);
+});
+
+test("edits explain local checks and how to release the next feature", () => {
+  expect(nextVersion("v1.5.9", ["feat: local checks"])).toBe("1.6.0");
+  for (const text of ["npm run quick", ".githooks", "server/pipeline.ts", "Release it", "scripts/publish.mjs", "scripts/release.mjs"]) expect(ABOUT).toContain(text);
 });

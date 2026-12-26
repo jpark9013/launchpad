@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { AgentError, openSession, type Arrival, type Session } from "./agent/index.ts";
+import { push } from "./actions.ts";
 import { analyze } from "./analyze.ts";
 import { DATA_DIR, endpoints } from "./config.ts";
 import { availableProviders } from "./connections.ts";
@@ -16,8 +17,8 @@ import { recipe, tooBig, type Recipe } from "./deploy/recipe.ts";
 import * as vercel from "./deploy/vercel.ts";
 import { noteFault } from "./faults.ts";
 import { forEveryApp, inWords } from "./instructions.ts";
-import { addCopy, changedSince, commitAll, createPrivateRemote, gh, git, githubAccount, goTo, initRepo, isIgnored, isRepo, mergeCopies, push, removeCopy, remoteOf, restore, snapshot, trackedAndNew, assertNoLeaks } from "./git.ts";
-import { isAiKey, ownerAi, refusal, repair, WHY } from "./guardrail.ts";
+import { addCopy, changedSince, commitAll, createPrivateRemote, gh, git, githubAccount, goTo, initRepo, isIgnored, isRepo, mergeCopies, removeCopy, remoteOf, restore, snapshot, trackedAndNew, assertNoLeaks } from "./git.ts";
+import { aiParts, isAiKey, ownerAi, refusal, repair, WHY } from "./guardrail.ts";
 import { cloneDir } from "./platform.ts";
 import { createPrompt, editPrompt, joinPrompt, repairPrompt, splitPrompt, systemFor, takeoverPrompt, withPlan, workerPrompt } from "./prompts.ts";
 import { type Began, putBack, shelve, takeOut } from "./library.ts";
@@ -191,12 +192,23 @@ export function start(req: RunRequest): Run {
   const run = runs.insert({
     ...blank(), repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, auto: req.auto, plan: req.plan, follows: req.follows, resumes: req.resumes,
     asked: { priority: req.priority, agents: req.agents, manual: req.manual, cap: req.cap, access: req.access, kind: req.kind },
-    stages: req.back ? ["deploy", "live"] : req.outage ? RECOVER : repo?.self && req.mode === "edit" ? [...PLAN.edit, "commit"] : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : PLAN[req.mode],
+    stages: req.back ? ["deploy", "live"] : req.outage ? RECOVER : repo?.self && req.mode === "edit" ? [...PLAN.edit, "commit"] : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : req.mode === "ship" && repo?.checkCommand ? ["check", ...PLAN.ship] : PLAN[req.mode],
   });
   const abort = new AbortController();
   active.set(run.id, { abort, repoId: run.repoId });
   void new Job(run.id, req, abort.signal).execute();
   return run;
+}
+
+/** Whether its packages still have to be installed. One that uses none has nothing to install. */
+function needsPackages(dir: string) {
+  if (existsSync(path.join(dir, "node_modules"))) return false;
+  try {
+    const { dependencies, devDependencies, workspaces } = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"));
+    return Boolean(workspaces || Object.keys({ ...dependencies, ...devDependencies }).length);
+  } catch {
+    return true;
+  }
 }
 
 class Job {
@@ -373,7 +385,7 @@ class Job {
     // A review is small by design, so nobody is paid to size it.
     const { size, cost } = this.req.auto === "review" ? { size: { level: 3, size: 2, parts: 1 }, cost: 0 } : await sizeEdit(this.req.prompt, files, repoTokens, providers, this.signal);
     this.spend({ cost, input: 0, output: 0 });
-    const prompt = [editPrompt(this.request, history), repo.self && !this.req.auto && ABOUT, this.req.about].filter(Boolean).join("\n\n");
+    const prompt = [editPrompt(this.request, history), repo.self && ABOUT, this.req.about].filter(Boolean).join("\n\n");
     placeFiles(repo.path, this.files());
 
     if (this.req.mode === "ask") {
@@ -406,7 +418,7 @@ class Job {
     await this.ship(repo.id, subject(this.run.prompt));
   }
 
-  /** A fix to Launchpad itself. It reaches every installed copy once merged, so that's left to the person. */
+  /** A fix to Launchpad itself. It reaches every installed copy once released, so that's left to the person. */
   private async propose(repo: Repo, passed: boolean) {
     if (!passed) throw new Error("The change doesn't pass Launchpad's check, so it wasn't sent anywhere.");
     const off = this.run.changed.find((f) => f.startsWith(".github/"));
@@ -423,7 +435,7 @@ class Job {
       return this.notice(`Added to the pull request that's already open: ${open.url}`);
     }
     const branch = (await git(repo.path, ["branch", "--show-current"])).trim();
-    const text = `${this.run.summary ?? ""}\n\n---\n${this.req.auto ? "Launchpad noted this fault by itself and wrote the fix." : "Asked for in Launchpad."} The full tests run here. Merging it releases a new version.`;
+    const text = `${this.run.summary ?? ""}\n\n---\n${this.req.auto ? "Launchpad noted this fault by itself and wrote the fix." : "Asked for in Launchpad."} Quick checks passed locally. Use ${this.req.auto ? "`node scripts/publish.mjs <PR number>`" : "**Release it** in Launchpad"} on a Mac to run the full tests, merge and publish.`;
     const url = (await gh(["pr", "create", "--repo", repo.github!, "--base", "main", "--head", branch, "--title", title, "--body", text])).trim().split("\n").at(-1)!;
     runs.update(this.id, { pull: url });
     this.notice(`${this.req.auto ? "The fix" : "The change"} is ready to look at: ${url}`);
@@ -474,7 +486,14 @@ class Job {
           recordOutcome(candidate.model, candidate.effort, task.difficulty, repairs === 0, repairs === 0 ? 1 : 0.5);
           if (team) recordOutcome("team", `x${team}`, task.difficulty, repairs === 0 && !handovers);
         }
-        if (!this.waiting()) return await this.shareBack(repo, began), true;
+        if (!this.waiting()) {
+          // Include any sign-in files added or retired by the check in the diff and undo.
+          if (isWeb(repo)) {
+            const after = await changedSince(repo.path, before, `${this.id}-after`);
+            runs.update(this.id, { after: after.now, changed: after.files });
+          }
+          return await this.shareBack(repo, began), true;
+        }
         message = "The check passes. The person added something while it ran."; // the session picks it up
         repairs = 0;
         continue;
@@ -641,19 +660,21 @@ class Job {
 
   private async check(repo: Repo): Promise<{ ok: boolean; skipped?: boolean; output: string }> {
     // In someone's own repo only what this run touched: the rest is dealt with when it ships.
-    const uses = repo.self ? [] : ownerAi(repo.path, repo.template ? await trackedAndNew(repo.path) : this.run.changed, isWeb(repo));
+    const files = repo.template ? await trackedAndNew(repo.path) : this.run.changed;
+    const uses = repo.self ? [] : ownerAi(repo.path, files, isWeb(repo));
     if (uses.length) {
       this.emit("tool", { name: "check", detail: "AI runs on the visitor's account", ok: false, output: uses.map((u) => `${u.file}:${u.line} ${u.what}`).join("\n") });
       return { ok: false, output: repair(uses, repo.template !== "service") };
     }
     if (repo.template) {
-      restoreGate(repo.path, repo);
+      const problem = restoreGate(repo.path, repo, files);
+      if (problem) return { ok: false, output: problem };
       const install = await runSandboxed({ repoId: repo.id, repoPath: repo.path, command: "npm install --prefer-offline", signal: this.signal, timeoutMs: 300_000 });
       if (install.code !== 0) return { ok: false, output: install.output };
     }
     const command = repo.checkCommand;
     if (!command) return { ok: true, skipped: true, output: "" };
-    if (!repo.template && /\bnpm run\b/.test(command) && !existsSync(path.join(repo.path, "node_modules")) && !existsSync(path.join(repo.path, repo.analysis?.rootDirectory ?? ".", "node_modules"))) {
+    if (!repo.template && !repo.self && /\bnpm run\b/.test(command) && [".", repo.analysis?.rootDirectory ?? "."].every((d) => needsPackages(path.join(repo.path, d)))) {
       this.notice(`Skipped \`${command}\` because the repo's packages aren't installed.`, "warn");
       return { ok: true, skipped: true, output: "" };
     }
@@ -666,8 +687,18 @@ class Job {
 
   private async ship(repoId: string, message = subject(this.req.prompt) || "Update") {
     let repo = repos.get(repoId)!;
+    // Ship can also be pressed after a hand edit, without going through build().
+    if (this.req.mode === "ship" && !this.req.outage && repo.checkCommand) {
+      this.stage("check");
+      await this.visitorsPay(repo);
+      const check = await this.check(repo);
+      if (!check.ok) throw new Error(`The local check failed. Fix the errors and press Ship again.\n${redact(check.output).slice(-800)}`);
+    }
     this.stage("commit");
-    if (repo.template) restoreGate(repo.path, repo); // it may have been edited by hand since the last check
+    if (repo.template) {
+      const problem = restoreGate(repo.path, repo, await trackedAndNew(repo.path));
+      if (problem) throw new Error(problem);
+    }
     if (await commitAll(repo, message)) this.log(`Committed: ${message}`);
     // A host that watches GitHub deploys on push, so for anything already online this comes first.
     if (repo.template || repo.vercelProjectId || repo.flyApp || repo.liveUrl) await this.visitorsPay(repo);
@@ -740,9 +771,9 @@ class Job {
       if (domain) vault.set(scope, "BETTER_AUTH_URL", `${endpoints.liveScheme}://${domain}`);
     }
     // Vercel keeps this one so that nobody can read it back, and no copy stays here: with it, the owner could decrypt visitors' AI keys.
-    if (repo.template) {
+    if (isWeb(repo)) {
       if (vault.has(scope, "AI_COOKIE_SECRET")) vault.delete(scope, "AI_COOKIE_SECRET");
-      if (!(await vercel.hasEnv(project.id, "AI_COOKIE_SECRET"))) await vercel.setEnv(project.id, { AI_COOKIE_SECRET: randomBytes(32).toString("hex") });
+      if (aiParts(repo.path, await tracked(repo)).ai && !(await vercel.hasEnv(project.id, "AI_COOKIE_SECRET"))) await vercel.setEnv(project.id, { AI_COOKIE_SECRET: randomBytes(32).toString("hex") });
     }
     // Only this repo's scope is read here; provider keys and other repos' secrets have no path to Vercel.
     const names = vault.names(scope);
@@ -1122,7 +1153,7 @@ ${log}
 
   private async providers() {
     const p = await availableProviders();
-    if (!p.length) throw new Error("No AI provider is connected. Add a key or sign in with ChatGPT in Settings.");
+    if (!p.length) throw new Error("No AI is connected. Sign in to one in Settings.");
     if (p.includes("chatgpt")) await readPlan();
     return p;
   }

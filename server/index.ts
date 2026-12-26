@@ -24,10 +24,10 @@ import { iconOf } from "./icon.ts";
 import { forEveryApp } from "./instructions.ts";
 import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
 import { OFF, tend } from "./keeper.ts";
-import { cloud, turnOffCloud, turnOnCloud } from "./watcher.ts";
+import { actions, disableActions, stopWatch } from "./actions.ts";
 import { addMcp, mcpServers, pinAll, removeMcp, switchMcp } from "./mcp.ts";
 import { LIBRARY, pieces } from "./library.ts";
-import { MODELS } from "./models.ts";
+import { modelsFor } from "./models.ts";
 import { readPlan, setBudget, usage } from "./limits.ts";
 import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, goBackLive, isWeb, recoverInterrupted, resume, staff, start, stopAll, rollback, stopReviews, undo } from "./pipeline.ts";
 import { isInside, OS, openEditor, openWith, pickFolder, real } from "./platform.ts";
@@ -109,7 +109,7 @@ const STRANGERS = new Set(["/gate.js", "/gate.css", "/icon.svg"]);
 const AT_HOME = /^\w+ \/api\/(quit|update|update\/check|sandbox|pick-folder|scan|library\/open|repos\/[^/]+\/open)$|^POST \/api\/repos$/;
 const BEFORE_AI = /^\/api\/(connections|signin)\//;
 /** Can delete a project everywhere, or start a program outside the sandbox. */
-const PROVE = /^POST \/api\/(mcp|repos\/[^/]+\/services)$|^PATCH \/api\/mcp\//;
+const PROVE = /^POST \/api\/(actions\/disable|mcp|repos\/[^/]+\/services)$|^PATCH \/api\/mcp\//;
 
 const body = async <T>(c: { req: { json: () => Promise<unknown> } }, schema: z.ZodType<T>) => schema.parse(await c.req.json());
 const theRepo = (id: string) => {
@@ -132,7 +132,7 @@ if (process.env.LAUNCHPAD_DESKTOP) setInterval(() => {
 }, 5000).unref();
 app.get("/api/state", (c) => {
   void refreshAll(5 * 60_000);
-  return c.json({ parent: parentDir().replace(homedir(), "~"), repos: repos.all().filter((r) => !r.self).map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30), own: live(source()), folders: folders(), fix: faults().find((f) => f.work?.state === "open")?.work!.url ?? null });
+  return c.json({ parent: parentDir().replace(homedir(), "~"), repos: repos.all().filter((r) => !r.self).map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30), own: live(source()), folders: folders(), folderIcons: folderIcons(), fix: faults().find((f) => f.work?.state === "open")?.work!.url ?? null });
 });
 app.get("/api/connections", async (c) => c.json(await connections()));
 
@@ -157,7 +157,7 @@ app.post("/api/update", async (c) => {
 const again = () => process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)], { ...process.env, LAUNCHPAD_NO_OPEN: "1" });
 
 const KeyService = z.enum(Object.keys(KEYS) as [keyof typeof KEYS, ...(keyof typeof KEYS)[]]);
-const BrowserService = z.enum(["github", "vercel", "neon", "fly", "claude", "chatgpt"]);
+const BrowserService = z.enum(["github", "vercel", "neon", "fly", "claude", "chatgpt", "claudeplan", "googleplan"]);
 app.put("/api/connections/:service", async (c) => {
   const { key } = await body(c, z.object({ key: z.string().trim().min(10).max(5000) }));
   await connect(KeyService.parse(c.req.param("service")), key);
@@ -223,8 +223,11 @@ app.post("/api/self/faults", async (c) => {
   return c.json({ ok: true });
 });
 
-app.get("/api/cloud", (c) => c.json(cloud()));
-app.put("/api/cloud", async (c) => c.json(await ((await body(c, z.object({ on: z.boolean() }))).on ? turnOnCloud() : turnOffCloud())));
+app.get("/api/actions", async (c) => c.json(await actions()));
+app.post("/api/actions/disable", async (c) => {
+  const { login, repos } = await body(c, z.object({ login: z.string().min(1), repos: z.array(z.string()) }));
+  return c.json(await disableActions(login, repos));
+});
 
 /** Extra tools for the models. The page never gets the keys back, only their names. */
 const mcpList = () => mcpServers().map((s) => ({ ...s, plain: Object.keys(s.plain), tools: s.tools.map(({ name, reads }) => ({ name, reads })) }));
@@ -237,13 +240,13 @@ app.post("/api/mcp", async (c) => {
 app.patch("/api/mcp/:name", async (c) => (switchMcp(c.req.param("name"), (await body(c, z.object({ on: z.boolean() }))).on), c.json({ servers: mcpList() })));
 app.delete("/api/mcp/:name", (c) => (removeMcp(c.req.param("name")), c.json({ servers: mcpList() })));
 
-const Manual = z.object({ model: z.string(), provider: z.enum(["claude", "openai", "chatgpt", "gemini"]), effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional() });
+const Manual = z.object({ model: z.string(), provider: z.enum(["claude", "openai", "gemini", "chatgpt", "claudeplan", "googleplan"]), effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional() });
 const Agents = z.int().min(1).max(6);
 const sizes = new Map<string, { tokens: number; at: number }>();
 app.post("/api/route", async (c) => {
   const b = await body(c, z.object({ prompt: z.string().max(100_000), repoId: z.string().optional(), mode: z.enum(["create", "edit", "ask"]), priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional() }));
   const providers = await availableProviders();
-  const models = MODELS.filter((m) => providers.includes(m.provider)).map((m) => ({ id: m.id, provider: m.provider, label: m.label, efforts: Object.keys(m.ability) }));
+  const models = modelsFor(providers).map((m) => ({ id: m.id, provider: m.provider, label: m.label, efforts: Object.keys(m.ability) }));
   if (!providers.length) return c.json({ route: null, models });
   let tokens = 6000;
   if (b.repoId) {
@@ -346,11 +349,19 @@ app.patch("/api/repos/:id", async (c) => {
   return c.json({ repo });
 });
 const folders = () => settings.get<string[]>("folders", []);
+const folderIcons = () => settings.get<Record<string, string>>("folderIcons", {});
 const FolderName = z.string().trim().min(1, "Give the folder a name.").max(40);
 const unused = (name: string, was?: string) => {
   if (folders().some((f) => f !== was && f.toLowerCase() === name.toLowerCase())) throw new Error("There's already a folder with that name.");
 };
-const move = (from: string, to: string | null) => repos.all().forEach((r) => r.folder === from && repos.update(r.id, { folder: to }));
+const move = (from: string, to: string | null, icon?: string | null) => {
+  const icons = new Map(Object.entries(folderIcons()));
+  const chosen = icon === undefined ? icons.get(from) : icon;
+  icons.delete(from);
+  if (to && chosen) icons.set(to, chosen);
+  settings.set("folderIcons", Object.fromEntries(icons));
+  if (from !== to) repos.all().forEach((r) => r.folder === from && repos.update(r.id, { folder: to }));
+};
 app.post("/api/folders", async (c) => {
   const { name } = await body(c, z.object({ name: FolderName }));
   unused(name);
@@ -358,10 +369,11 @@ app.post("/api/folders", async (c) => {
   return c.json({ folders: folders() });
 });
 app.patch("/api/folders", async (c) => {
-  const { name, to } = await body(c, z.object({ name: z.string(), to: FolderName }));
+  const { name, to = name, icon } = await body(c, z.object({ name: FolderName, to: FolderName.optional(), icon: z.string().regex(/^[a-z]{1,20}$/).nullable().optional() }));
+  if (!folders().includes(name)) throw new Error("That folder no longer exists.");
   unused(to, name);
   settings.set("folders", folders().map((f) => (f === name ? to : f)));
-  move(name, to);
+  move(name, to, icon);
   return c.json({ folders: folders() });
 });
 app.delete("/api/folders", async (c) => {
@@ -609,6 +621,7 @@ server.on("error", (e: NodeJS.ErrnoException) => {
   console.error(e.code === "EADDRINUSE" ? `Port ${PORT} is in use. Launchpad may already be running at ${origin}; otherwise start it with LAUNCHPAD_PORT=4322 npm start.` : e);
   process.exit(1);
 });
+void stopWatch();
 let tending = false;
 setInterval(() => {
   void refreshAll(5 * 60_000);

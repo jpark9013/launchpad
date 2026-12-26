@@ -38,7 +38,7 @@ try {
   step("Getting a clean copy");
   out("git", "worktree", "add", "--detach", dir, sha);
   run("npm", "ci", "--ignore-scripts", "--prefer-offline", "--no-audit", "--no-fund");
-  step("Testing");
+  step(version ? `Testing ${version}` : "Testing");
   run("npm", "run", "--silent", "typecheck");
   run("npx", "vitest", "run");
   if (version) {

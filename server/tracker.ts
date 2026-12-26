@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { repos } from "./db.ts";
 import * as fly from "./deploy/fly.ts";
 import { findProjectFor, listDeployments, productionDomain } from "./deploy/vercel.ts";
-import { gh, git, isRepo, remoteOf } from "./git.ts";
+import { gh, git, isRepo, remoteOf, trackedAndNew } from "./git.ts";
+import { aiParts } from "./guardrail.ts";
 import type { Deployment, Preview, Repo, RepoStatus } from "./types.ts";
 import { vault } from "./vault.ts";
 
@@ -106,6 +107,7 @@ async function work(id: string): Promise<Repo> {
   const attempt = <T>(what: string, p: Promise<T>, fallback: T) => p.catch((e: Error) => (problems.push(`${what}: ${e.message.split("\n")[0].slice(0, 160)}`), fallback));
 
   const local = await gitStatus(repo.path);
+  if (repo.template === "base" || repo.template === "fullstack") blank.usesAi = aiParts(repo.path, await trackedAndNew(repo.path)).ai;
   const github = await remoteOf(repo.path);
   let { vercelProjectId, liveUrl } = repo;
   let deployments: Deployment[] = [];

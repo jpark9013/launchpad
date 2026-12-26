@@ -37,7 +37,7 @@ const RELEASES = {
   },
   flyctl: {
     // Always this one: older versions can't sign in from an app.
-    own: true,
+    own: "0.5.42",
     url: (f: string) => `https://github.com/superfly/flyctl/releases/download/v0.5.42/${f}`,
     files: {
       "linux-x64": ["flyctl_0.5.42_Linux_x86_64.tar.gz", "d6f84b79fc986403c0f569b55164e59348d80d2a6645ca618a507b7e3c658493"],
@@ -48,8 +48,25 @@ const RELEASES = {
       "win32-arm64": ["flyctl_0.5.42_Windows_arm64.zip", "c7f1ef8993a25898d0b69b91f1c30d092aeaa2c9c5783f20d9578e4138856716"],
     },
   },
+  // Google's program for using a Google AI plan. What it may do is set per version, see googleplan.ts.
+  antigravity: {
+    own: "1.6.4",
+    url: (f: string) => `https://github.com/google-antigravity/antigravity-cli/releases/download/1.6.4/${f}`,
+    files: {
+      "linux-x64": ["agy_cli_linux_x64.tar.gz", "67034c90fbd89a50bf474a1031c2aef8a4af9233ee9bab085a103636cd417ff0"],
+      "linux-arm64": ["agy_cli_linux_arm64.tar.gz", "eeade1b2b4f13bb950c1eceea202ba3ed3476ddc09a356ee442c711293361564"],
+      "darwin-x64": ["agy_cli_mac_x64.tar.gz", "9429e0cc40d6c7cca1318101afb1896cfd5ac841b27ae7100b5293fa034ef5d7"],
+      "darwin-arm64": ["agy_cli_mac_arm64.tar.gz", "3efb2d78bd8f0d22fa8114b04c915b242511fe7c857ebba16ab70a7126fa5ad8"],
+      "win32-x64": ["agy_cli_windows_x64.zip", "a8b1416142140342d262122c5047fc48a34d7dd8f9f0eb13f7454a5f528b1883"],
+      "win32-arm64": ["agy_cli_windows_arm64.zip", "6be256cb9d37cab785113119020a53035896c51cea8f431652ca4518f5c77df1"],
+    },
+  },
 } as const;
-const PACKAGES = { vercel: "vercel@69.10.0", neon: "neon@9.23.0" } as const;
+/** `claude` is Anthropic's Claude Code, for using a Claude plan. Always this version, since what it's told depends on it. */
+const PACKAGES = { vercel: "vercel@69.10.0", neon: "neon@9.23.0", claude: "@anthropic-ai/claude-code@2.1.358" } as const;
+const versionOf = (name: keyof typeof PACKAGES) => PACKAGES[name].slice(PACKAGES[name].lastIndexOf("@") + 1);
+/** The tests put scripts in place of the programs that would use somebody's plan. */
+const STAND_IN: Partial<Record<ToolName, string | undefined>> = { claude: process.env.LAUNCHPAD_CLAUDE_CLI, antigravity: process.env.LAUNCHPAD_GOOGLE_CLI };
 export type ToolName = keyof typeof RELEASES | keyof typeof PACKAGES;
 
 const exe = (name: string) => (OS === "windows" ? `${name}.exe` : name);
@@ -57,11 +74,8 @@ const busy = new Map<string, Promise<[string, ...string[]]>>();
 
 /** The command to start a tool, downloading it first if this computer doesn't have it. */
 export function tool(name: ToolName): Promise<[string, ...string[]]> {
-  const own = name in RELEASES && "own" in RELEASES[name as keyof typeof RELEASES];
-  if (own) {
-    const here = path.join(TOOLS_DIR, "flyctl-0.5.42", exe(name));
-    if (existsSync(here)) return Promise.resolve([here]);
-  } else if (hasTool(name)) return Promise.resolve([name]);
+  const here = installed(name);
+  if (here) return Promise.resolve(here);
   const going = busy.get(name) ?? (name in PACKAGES ? fromNpm(name as keyof typeof PACKAGES) : fromRelease(name as keyof typeof RELEASES));
   busy.set(name, going);
   return going.finally(() => busy.delete(name));
@@ -69,15 +83,24 @@ export function tool(name: ToolName): Promise<[string, ...string[]]> {
 
 /** Without downloading: is the tool here already? */
 export function installed(name: ToolName): [string, ...string[]] | null {
-  if (hasTool(name)) return [name];
+  const script = STAND_IN[name];
+  if (script) return [process.execPath, script];
+  const own = ownHome(name);
+  if (own) return existsSync(path.join(own, exe(name))) ? [path.join(own, exe(name))] : null;
+  if (name !== "claude" && hasTool(name)) return [name];
   return name in PACKAGES ? npmEntry(name as keyof typeof PACKAGES) : null;
 }
+/** Where a program lives that has to be exactly the version named here. */
+const ownHome = (name: ToolName) => {
+  const r = name in RELEASES ? RELEASES[name as keyof typeof RELEASES] : null;
+  return r && "own" in r ? path.join(TOOLS_DIR, `${name}-${r.own}`) : null;
+};
 
 async function fromRelease(name: keyof typeof RELEASES): Promise<[string, ...string[]]> {
   const files: Record<string, readonly [string, string]> = RELEASES[name].files;
   const [file, sha] = files[`${process.platform}-${process.arch}`] ?? [];
   if (!file) throw new Error(`There's no ${name} download for this kind of computer.`);
-  const r = await fetch(RELEASES[name].url(file), { signal: AbortSignal.timeout(180_000) }).catch(() => null);
+  const r = await fetch(RELEASES[name].url(file), { signal: AbortSignal.timeout(600_000) }).catch(() => null);
   if (!r?.ok) throw new Error(`Couldn't download ${name}. Check your internet connection and try again.`);
   const data = Buffer.from(await r.arrayBuffer());
   if (createHash("sha256").update(data).digest("hex") !== sha) throw new Error(`The ${name} download didn't match its expected contents, so I didn't use it.`);
@@ -89,7 +112,7 @@ async function fromRelease(name: keyof typeof RELEASES): Promise<[string, ...str
     else await run(OS === "windows" ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar", ["-xf", file], { cwd: work });
     const found = readdirSync(work, { recursive: true, encoding: "utf8" }).find((f) => path.basename(f) === exe(name));
     if (!found) throw new Error(`The ${name} download was missing its program.`);
-    const to = "own" in RELEASES[name] ? path.join(TOOLS_DIR, "flyctl-0.5.42", exe(name)) : path.join(TOOLS_DIR, exe(name));
+    const to = path.join(ownHome(name) ?? TOOLS_DIR, exe(name));
     mkdirSync(path.dirname(to), { recursive: true });
     renameSync(path.join(work, found), to);
     chmodSync(to, 0o755);
@@ -101,18 +124,23 @@ async function fromRelease(name: keyof typeof RELEASES): Promise<[string, ...str
 
 const npmHome = path.join(DATA_DIR, "tools-npm");
 function npmEntry(name: keyof typeof PACKAGES): [string, ...string[]] | null {
-  const version = PACKAGES[name].split("@")[1];
+  const version = versionOf(name);
+  if (name === "claude") {
+    // The program itself. The package's own command needs an install script, and those are off.
+    const file = path.join(npmHome, `claude-${version}`, "node_modules/@anthropic-ai", `claude-code-${process.platform}-${process.arch}`, exe("claude"));
+    return existsSync(file) ? [file] : null;
+  }
   const shim = path.join(npmHome, `${name}-${version}`, "node_modules", ".bin", OS === "windows" ? `${name}.cmd` : name);
   return existsSync(shim) ? (OS === "windows" ? [process.env.ComSpec ?? "cmd.exe", "/d", "/c", shim] : [shim]) : null;
 }
 async function fromNpm(name: keyof typeof PACKAGES): Promise<[string, ...string[]]> {
   const there = npmEntry(name);
   if (there) return there;
-  const dir = path.join(npmHome, PACKAGES[name].replace("@", "-"));
+  const dir = path.join(npmHome, `${name}-${versionOf(name)}`);
   mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(dir, "package.json"), '{"private":true}');
   const [node, npm] = npmCli();
-  await run(node, [npm, "install", "--ignore-scripts", "--no-audit", "--no-fund", PACKAGES[name]], { cwd: dir, timeout: 300_000, maxBuffer: 32e6 }).catch((e) => {
+  await run(node, [npm, "install", "--ignore-scripts", "--no-audit", "--no-fund", PACKAGES[name]], { cwd: dir, timeout: 600_000, maxBuffer: 32e6 }).catch((e) => {
     rmSync(dir, { recursive: true, force: true });
     throw new Error(`Couldn't download the ${name} sign-in tool: ${String(e.stderr || e.message).trim().slice(-300)}`);
   });

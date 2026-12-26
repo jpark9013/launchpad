@@ -148,7 +148,8 @@ export class CodexSession implements Session {
     const mcp = codexMcp(o.readOnly);
     const flags = ["--json", "--ignore-user-config", "--ignore-rules", "-m", o.model.id, "--effort", o.effort, "--reasoning-summary", "auto", ...(await codexPermissions(o.repo, { readOnly: o.readOnly, network: false })), ...Object.entries(mcp.config).flatMap(([name, c]) => ["-c", `mcp_servers.${name}=${toml(c)}`])];
     const args = this.thread ? ["exec", "-C", o.repo.path, ...flags, "resume", ...pictures(media), this.thread, "-"] : ["exec", "-C", o.repo.path, ...pictures(media), ...flags, "-"];
-    const note = "Your shell has no network access and can't open a port, so installs, production builds and `npm run check` fail in it. Don't run them, whatever is said above; use the type checker and any unit tests. Edit package.json when you need a dependency. After your turn Launchpad installs, runs the full check and sends you any failure.";
+    const note = "Your shell has no network access and can't open a port, so installs, production builds and `npm run check` fail in it. Don't run them, whatever is said above; use the type checker and any unit tests. Edit package.json when you need a dependency." +
+      (o.repo.self ? " After your turn Launchpad runs `npm run quick` and sends you any failure." : o.repo.template ? " After your turn Launchpad installs packages and runs the full check locally." : o.repo.checkCommand ? " Launchpad runs the configured check locally after edits." : "");
     let last = "";
     const setThread = (id: string) => (this.thread = id);
     await runCodex(args, this.thread ? prompt : `${o.system}\n\n${note}\n\n${prompt}`, {

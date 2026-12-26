@@ -1,5 +1,6 @@
 import { ArrowUp, ChevronDown } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { onPlan } from "../server/plans.ts";
 import type { Choice, Effort, Mode, Provider } from "../server/types.ts";
 import { api, minutes, money, useAction, type ModelInfo, type Priority, type Route, type Run } from "./api.ts";
 import { Err } from "./bits.tsx";
@@ -146,7 +147,7 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
             <span>
               {custom ? "Your settings: " : "Will likely use "}
               <strong className="font-semibold text-ink">{route.agents! > 1 ? `${route.agents} agents led by ${best.label}` : `one agent, ${best.label}`}</strong>
-              {`, ${best.effort} effort, ${best.provider === "chatgpt" ? "on your plan" : `about ${money(crew?.cost ?? best.cost)}`}, ${minutes(crew?.minutes ?? best.minutes)}`}
+              {`, ${best.effort} effort, ${onPlan(best.provider) ? "on your plan" : `about ${money(crew?.cost ?? best.cost)}`}, ${minutes(crew?.minutes ?? best.minutes)}`}
             </span>
             <ChevronDown className={`size-4 ${open ? "rotate-180" : ""}`} />
           </button>
@@ -185,7 +186,7 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
 
 function CrewTable({ route }: { route: Route }) {
   const top = Math.max(...route.crews!.map((c) => c.score));
-  const plan = route.chosen.provider === "chatgpt";
+  const plan = onPlan(route.chosen.provider);
   return (
     <table className="mt-5 w-full min-w-[34rem] text-left">
       <thead className="text-sm text-soft">
@@ -241,7 +242,7 @@ export function RouteTable({ route }: { route: Route }) {
             <tr key={c.provider + c.model + c.effort} className="border-t border-line">
               <td className="py-1.5 pr-3">{c.label} <span className="text-soft">{c.effort}</span></td>
               <td className="py-1.5 text-right">{Math.round(c.success * 100)}%</td>
-              <td className="py-1.5 pl-3 text-right">{c.provider === "chatgpt" ? "plan" : money(c.cost)}</td>
+              <td className="py-1.5 pl-3 text-right">{onPlan(c.provider) ? "plan" : money(c.cost)}</td>
               <td className="py-1.5 pl-3 text-right whitespace-nowrap">{minutes(c.minutes)}</td>
               <td className="py-1.5 pl-5">
                 <Bar on={!team && c.model === route.chosen.model && c.effort === route.chosen.effort && c.provider === route.chosen.provider} width={c.score / top} score={c.score} />

@@ -161,7 +161,7 @@ test("scanner: one repo's stored secret is caught in another repo, even in a bin
 });
 test("scanner: key shapes and database passwords, without flagging examples", () => {
   const fake = "sk-ant-" + "api03-" + "a1B2".repeat(8);
-  put(other, { "k.ts": fake, "db.ts": "postgres://admin:S3curePassw0rd@db.host.com/x", "ok.md": "postgres://user:password@localhost/db postgres://user:<password>@host/db", ".env.production": "A=1", ".env.example": "A=" });
+  put(other, { "k.ts": fake, "db.ts": "postgres://admin:" + "S3curePassw0rd@db.host.com/x", "ok.md": "postgres://user:password@localhost/db postgres://user:<password>@host/db", ".env.production": "A=1", ".env.example": "A=" });
   expect(scanFiles(other, ["k.ts", "db.ts", "ok.md", ".env.production", ".env.example"]).map((f) => f.file)).toEqual(["k.ts", "db.ts", ".env.production"]);
   expect(redact(`x ${fake} repo-one-secret-value`)).toBe("x [Anthropic key] [API_KEY]");
 });
