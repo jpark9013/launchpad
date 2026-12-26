@@ -1,3 +1,5 @@
+import { settings } from "../server/db.ts";
+import { forEveryApp } from "../server/instructions.ts";
 import { existsSync, readFileSync, utimesSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
@@ -53,6 +55,7 @@ const pkg = (deps: object, scripts = {}) => JSON.stringify({ dependencies: deps,
 test.each([
   ["static page", { "index.html": "" }, "vercel", true],
   ["Vite", { "package.json": pkg({ vite: "1", react: "1" }, { build: "vite build" }) }, "vercel", true],
+  ["Next with MongoDB", { "package.json": pkg({ next: "1", mongoose: "1" }) }, "vercel", true],
   ["Next with Prisma", { "package.json": pkg({ next: "1", "@prisma/client": "1" }) }, "vercel-neon", true],
   ["Next with Supabase", { "package.json": pkg({ next: "1", "@supabase/supabase-js": "1" }) }, "vercel-supabase", true],
   ["site in a subfolder", { "web/package.json": pkg({ vite: "1" }), "README.md": "" }, "vercel", true],
@@ -106,4 +109,11 @@ test("a generated program can't ask for an expensive machine", () => {
   expect(tooBig(template.replace("256mb", "1gb"))).toBeNull();
   for (const [a, b] of [["256mb", "8gb"], ["256mb", "4096"], ['cpu_kind = "shared"', 'cpu_kind = "performance"'], ["cpus = 1", 'size = "performance-2x"'], ["cpus = 1", "cpus = 8"], ["1gb", "500gb"], ["min_machines_running = 1", "min_machines_running = 5"]]) expect(tooBig(template.replace(a, b)), b).not.toBeNull();
   expect([480, 300, 0, -60, -330, -540, -600].map(nearestRegion)).toEqual(["sjc", "iad", "lhr", "fra", "sin", "nrt", "sin"]);
+});
+test("instructions written as one text before blocks existed become the first block", () => {
+  expect(forEveryApp()).toEqual([]);
+  settings.set("instructions", "Use British spelling.\n");
+  expect(forEveryApp()).toEqual([{ id: "first", title: "General", text: "Use British spelling.", on: true }]);
+  settings.set("instructionBlocks", []);
+  expect(forEveryApp()).toEqual([]); // removed means removed
 });

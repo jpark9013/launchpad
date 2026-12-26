@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { scanFiles, scanText, type Finding } from "./scan.ts";
@@ -7,7 +7,8 @@ import type { Repo } from "./types.ts";
 
 function exec(file: string, args: string[], o: { cwd?: string; env?: Record<string, string>; timeout?: number } = {}) {
   return new Promise<string>((resolve, reject) => {
-    execFile(file, args, { cwd: o.cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1", ...o.env }, maxBuffer: 64e6, timeout: o.timeout ?? 120_000 }, (e, out, err) =>
+    // Looking at a repo mustn't lock it, or a commit the person makes at that moment fails.
+    execFile(file, args, { cwd: o.cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GH_PROMPT_DISABLED: "1", ...o.env }, maxBuffer: 64e6, timeout: o.timeout ?? 120_000 }, (e, out, err) =>
       e ? reject(new Error((err || (e.killed ? `${file} took too long.` : `${file} stopped with exit code ${e.code}.`)).trim().slice(0, 1500))) : resolve(out),
     );
   });
@@ -46,7 +47,7 @@ const as = (name: string, email: string) => ({ GIT_AUTHOR_NAME: name, GIT_AUTHOR
 const OURSELVES = as("Launchpad", "launchpad@localhost");
 
 /** A computer that has never used git has no author to put on commits. Use GitHub's private address. */
-async function author(dir: string): Promise<Record<string, string>> {
+export async function author(dir: string): Promise<Record<string, string>> {
   if (await git(dir, ["config", "user.email"]).then((s) => s.trim() !== "", () => false)) return {};
   const login = await githubAccount();
   const id = login ? (await gh(["api", "user", "-q", ".id"]).catch(() => "")).trim() : "";
@@ -204,6 +205,21 @@ export async function push(repo: Repo) {
   if (!branch) throw new Error("This repo isn't on a branch (detached HEAD). Check out a branch first.");
   await git(repo.path, [...credentials, "push", "-u", "origin", branch]);
 }
+
+/** A folder only Launchpad works in: main as GitHub has it now, on a new branch. What git ignores stays, such as packages. */
+export async function freshCopy(dir: string, github: string, branch: string) {
+  if (!isRepo(dir)) {
+    mkdirSync(dir, { recursive: true });
+    await git(dir, ["init", "-q", "-b", "main"]);
+    await git(dir, ["remote", "add", "origin", `https://github.com/${github}.git`]);
+  }
+  await git(dir, [...credentials, "fetch", "-q", "--depth", "1", "origin", "main"]);
+  await git(dir, ["checkout", "-q", "-f", "-B", branch, "FETCH_HEAD"]);
+  await git(dir, ["clean", "-fdq"]);
+}
+
+/** For a repo that only Launchpad writes to: what's here replaces what's there. */
+export const pushTo = (dir: string, github: string, branch: string) => git(dir, [...credentials, "push", "-q", "--force", `https://github.com/${github}.git`, `HEAD:${branch}`]);
 
 export async function createPrivateRemote(repo: Repo): Promise<string> {
   const owner = await githubAccount();

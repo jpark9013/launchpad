@@ -1,0 +1,5 @@
+{
+  "about": "React pop-up window on the browser's own dialog element: opens when shown, closes with Escape or a click outside, keeps keyboard focus inside. Brings no styling.",
+  "exports": ["Dialog({ close, children, ...any dialog attribute })"],
+  "packages": { "react": ">=18" }
+}

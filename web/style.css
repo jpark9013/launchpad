@@ -52,6 +52,8 @@
 @layer components {
   .btn { @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-line bg-panel px-3.5 font-medium whitespace-nowrap hover:border-soft disabled:opacity-50; }
   .btn-go { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-go px-4 font-semibold whitespace-nowrap text-go-ink hover:brightness-95 disabled:opacity-50; }
+  /* What sticks stops at a scroller's padding and leaves a gap that text shows through, so the space at the top scrolls along instead. */
+  .scroller { @apply min-h-0 flex-1 overflow-y-auto px-5 pb-5 before:block before:h-5; }
   .field { @apply min-h-10 w-full rounded-md border border-line bg-panel px-3 py-2 placeholder:text-soft; }
   /* One row at every width: menus give way first, then words give way to icons. */
   .toolbar { @apply flex shrink-0 items-center gap-1.5 px-3 pb-3; }

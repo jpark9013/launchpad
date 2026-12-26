@@ -45,13 +45,17 @@ In **Settings**. Each sign-in opens the service's own page in your browser; if t
 
 Imported repos behave differently: changes wait in the folder for you to review unless you turn on "Ship changes automatically".
 
+**Chats side by side** shows up to four apps' conversations next to each other, each working on its own. Add an app from its page or from the menu there.
+
 **New app** at the top left starts one. **Import a repo** at the bottom left adds code you already have.
 
 An app's page has the conversation on the left: each request, what came of it, and **Go back to here** to return the whole folder to that point. On the right is the live app, at phone or full width, with tabs for its deploys, reviewer, secrets, services and options.
 
 ## Working by itself
 
-This all happens while Launchpad is open, and shows up in the app's conversation like any other work.
+Except for the watch below, this all happens while Launchpad is open, and shows up in the app's conversation like any other work.
+
+**Watch while my computer is off**, in Settings and off until you turn it on, makes a private repo called `launchpad-watch` in your GitHub account. GitHub then checks every half hour that your live apps answer, and tries them out in a browser four times a day, without a model. Schedules on GitHub can run late when it's busy. A problem becomes an issue in that repo, which GitHub tells you about and which closes by itself once the app works. The repo holds the names and addresses of your live apps, and no keys. That's also why it can't fix anything: Launchpad does that, first thing when it's open again. By my estimate it uses about $4.50 a month of the $12 of Actions that come with a free GitHub account, whatever the number of apps up to about ten. Turning it off stops the schedule and keeps the repo.
 
 **Debug automatically** is one switch in Settings, on by default. Launchpad looks for trouble without using a model:
 
@@ -61,11 +65,19 @@ This all happens while Launchpad is open, and shows up in the app's conversation
 
 Only when something is found does it act, cheapest first. A crashed program is restarted. An app that Launchpad would now set up differently is deployed again as it is. Then a low-cost model gets the few lines of the log that matter, and if its fix doesn't hold, a stronger one that hears what the first tried. It stops after two tries, doesn't work on the same fault twice, and doesn't touch your code while the folder has changes that aren't online yet. A missing secret is reported without asking a model at all. With the switch off you still see what was found, with a **Debug** button.
 
+**Going back** is one click. Launchpad remembers the last ten versions that were online and worked. **Go back** at the top of an app's page puts the previous one online again, and **Deploy** lists them all. Nothing is built, so it takes seconds on Vercel and about a minute on Fly.io, and you can go forward the same way. The folder follows, as a new commit, unless it has changes you haven't committed. The database isn't touched: if a newer version changed its tables, an older one may not get along with them.
+
+It also happens by itself while **Debug automatically** is on. If a deploy takes down an app that was working, the last good version goes back online while your new code stays in the folder. If a fix nobody asked for breaks something that worked, both the app and the folder go back, and that fault isn't tried again. Such a fix can spend at most $1.
+
+**Launchpad debugs itself too.** It notes its own crashes and errors without a model and lists them in Settings under Launchpad itself. An installed copy asks a model about one that crashed it or came back: once per fault, at most one a day, for at most $1. The model works in a separate copy of the source, `~/.launchpad-self`, and a fix that passes becomes a pull request. You merge it, since a merge releases a new version. On every pull request, tests also open each of Launchpad's screens in a browser at three widths and fail on errors, sideways scrolling and gaps above what should stick to the top.
+
 **Reviewer**, per app or for all of them in Settings, has a model other than the one that built the app look it over for bugs, security, ease of use and simplicity. After the first look it only reads what changed since, at most every few hours, day or week, and skips small changes. It uses your ChatGPT plan if you're signed in; otherwise a look stops at 50¢, and so does making the changes. It either suggests or makes them, and holds off when your AI limits are low. Pause it on the app's page, or all of them under **Running and limits**.
 
 **Instructions for every app**, in Settings, go to every model in every app, such as how the design should and shouldn't look.
 
-**Tools for every AI**, in Settings, adds MCP servers for Claude, OpenAI, Gemini and ChatGPT alike. Paste an address, a command or the `mcpServers` block from a server's instructions. Servers that need a browser sign-in aren't supported, only keys. They run outside the sandbox, so add only ones you trust.
+**Instructions** are standing rules every model follows. Those for every app are in Settings, and each app has its own on its page, which win where they conflict. They come in separate blocks with a name and a switch, so one can be turned off without deleting it.
+
+**Tools for every AI**, in Settings, adds MCP servers for Claude, OpenAI, Gemini and ChatGPT alike. Paste an address, a command or the `mcpServers` block from a server's instructions. Servers that need a browser sign-in aren't supported, only keys. They run outside the sandbox, so add only ones you trust. One that `npx` downloads is fixed to the exact version it had when you added it, so new code doesn't arrive by itself; to update it, remove it and add it again.
 
 ## Writing a prompt
 
@@ -97,11 +109,26 @@ One page shows everything running at once, with the limit of the account each is
 
 Both are at the top of the page of any app that's online. The **Services** tab does the same for one service at a time. **Pause** is immediate and keeps everything: Vercel shows visitors a paused page, Fly.io's machine stops, Neon refuses connections, and GitHub archives the repo. Nothing ships until you resume. **Remove** has you pick the services and type the app's name, then deletes it from them for good. Your folder is never touched. Deleting a GitHub repo needs a permission the normal sign-in doesn't have, so Launchpad may point you to its settings page instead.
 
+## The common library
+
+Your apps share one library, so the same thing isn't written twice. Before a model writes something general it looks there, and what it writes that another app could use goes back. **Settings** lists what's in it and which apps use each piece.
+
+Every app gets its own copy, in `common/<name>`, so it builds anywhere without a private package. When Launchpad next changes an app, copies the app hasn't altered are brought up to date first, and the app's check runs against them. Nothing that's online changes by itself. A piece is only taken in when the run passed the app's check and the piece stands alone, holds nothing that looks like a secret and doesn't reach an AI account. Copies a run didn't touch, such as ones that came with a repo you imported, are never taken in.
+
+The library is a git repo on your computer, at `~/.launchpad/library`.
+
 ## AI inside your apps
 
-An app never uses AI on your account, because then strangers could spend your money. Generated web apps have a ready-made sign-in (`lib/ai.ts`) where each visitor connects their own [OpenRouter](https://openrouter.ai) account, which covers Claude, OpenAI and Gemini models. Claude and Gemini don't let other sites use a visitor's subscription, and OpenAI does so for hosted sites only with its approval.
+An app doesn't use AI on your account, because then strangers could spend your money. Generated web apps have a ready-made sign-in (`lib/ai.ts`) with two choices and nothing to paste:
 
-It holds in the other direction too: you can't use a visitor's AI account for anything but answering what they just asked. Their key stays encrypted on their own device, Launchpad keeps no copy of the secret that opens it, and it runs out after 30 days. AI refuses to run from a page load, another site or a schedule, one request can't ask for more than 16,000 tokens, and each visitor sets a spending limit when signing in. In web apps made here, code that touches the key, or reaches an AI service any way but `lib/ai.ts`, isn't deployed.
+- **ChatGPT** uses the plan a visitor already has, and is used first when they're signed in with both. OpenAI has to [approve each public website](https://openai.com/form/sign-in-with-chatgpt-interest/) before it may offer this, so the button stays hidden until you save the client ID OpenAI gives you as `CHATGPT_CLIENT_ID` under Secrets.
+- **OpenRouter** works right away. It covers Claude, OpenAI and Gemini models, and the visitor pays there for what they use. It also takes over when a visitor's ChatGPT plan is at its limit, if they signed in with both.
+
+In other repos, models are told to offer the same two choices rather than ask people for keys, unless you ask for something else.
+
+The one exception is **free uses**, off until you turn them on in the app's **AI** tab: a few a day for visitors who haven't signed in, on your OpenRouter credit. You approve a key for that app on OpenRouter's page, and Launchpad keeps it only if OpenRouter itself will stop it at the amount you chose. That amount is a total, unless you set the key to renew monthly in OpenRouter's settings. The daily count per visitor is a courtesy that someone determined can get around; the amount isn't.
+
+It holds in the other direction too: you can't use a visitor's AI account for anything but answering what they just asked. Their sign-in stays encrypted on their own device, Launchpad keeps no copy of the secret that opens it, and it runs out after 30 days. AI refuses to run from a page load, another site or a schedule. On OpenRouter, one request can't ask for more than 16,000 tokens and each visitor sets a spending limit when signing in. In web apps made here, code that touches the sign-in, or reaches an AI service any way but `lib/ai.ts`, isn't deployed.
 
 `server/guardrail.ts` enforces the first rule for every repo, imported ones too: Launchpad won't store an AI key for an app, sends a model's work back if it uses one, and won't deploy code that reads one or relies on Vercel's AI Gateway. It works by recognising names, key formats and common libraries, so code that hides a key on purpose could get past it, and so could an app you deploy without Launchpad.
 

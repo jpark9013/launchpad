@@ -2,27 +2,36 @@ import { existsSync } from "node:fs";
 import { endpoints } from "./config.ts";
 import { availableProviders } from "./connections.ts";
 import { repos, runs, settings } from "./db.ts";
+import { noteFault } from "./faults.ts";
 import { git, isRepo } from "./git.ts";
 import { readPlan, usage } from "./limits.ts";
-import { busy, going, LOOK, noteFaults, start } from "./pipeline.ts";
+import { busy, going, LOOK, noteFaults, start, UNWATCHED } from "./pipeline.ts";
 import { secondOpinion } from "./router.ts";
 import { redact } from "./scan.ts";
-import { refresh } from "./tracker.ts";
+import { mendSelf } from "./self.ts";
+import { refresh, refreshNow } from "./tracker.ts";
 import { inShort, tryOut } from "./tryout.ts";
 import type { Repo, Review } from "./types.ts";
+import { askCloud } from "./watcher.ts";
 
 /** What Launchpad does without being asked: puts right an app that went down or has something broken in it, and has another model look apps over. */
 const MIN = 60_000;
 const HOUR = 60 * MIN;
-/** The most a fix nobody asked for may spend, in dollars. */
-const UNWATCHED = 1;
 const QUICK = endpoints.liveScheme === "http"; // the tests can't wait minutes
 
 export async function tend() {
-  for (const { id } of repos.all()) await outage(id).catch((e) => console.warn(`Watching ${id} failed:`, e.message));
-  await visit().catch((e) => console.warn("Trying apps out failed:", e.message));
-  await review().catch((e) => console.warn("Reviewing failed:", e.message));
+  // Something GitHub noticed while this was closed is looked at first.
+  for (const { id } of await askCloud(QUICK ? 0 : undefined)) {
+    const r = await refreshNow(id).catch(() => null);
+    if (r?.tried) repos.update(id, { tried: { ...r.tried, at: 0 } });
+  }
+  for (const { id } of repos.all()) await outage(id).catch(failed(`Watching ${id}`));
+  await visit().catch(failed("Trying apps out"));
+  await review().catch(failed("Reviewing"));
+  // Its packages can take minutes to arrive, and the apps are watched meanwhile.
+  void mendSelf().catch(failed("Fixing Launchpad itself"));
 }
+const failed = (what: string) => (e: Error) => (console.warn(`${what} failed:`, e.message), noteFault(what.replace(/ \S*\d\S*$/, " an app"), e));
 
 /* ---------- Apps that stop working ---------- */
 
@@ -89,7 +98,9 @@ async function review() {
     const { every, paused } = reviewOf(r);
     return every && !paused && !busy(r.id) && existsSync(r.path) && isRepo(r.path);
   });
-  const headOf = (r: Repo) => git(r.path, ["rev-parse", "HEAD"]).then((s) => s.trim(), () => "");
+  // Read once each time round: a commit arriving half way would look like one the review hadn't made.
+  const heads = new Map<string, Promise<string>>();
+  const headOf = (r: Repo) => heads.get(r.id) ?? heads.set(r.id, git(r.path, ["rev-parse", "HEAD"]).then((s) => s.trim(), () => "")).get(r.id)!;
   for (const r of on) {
     const last = runs.forRepo(r.id, 1)[0];
     if (last?.auto !== "review" || last.state !== "succeeded") continue;

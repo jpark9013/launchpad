@@ -10,19 +10,24 @@ import { streamSSE } from "hono/streaming";
 import QRCode from "qrcode";
 import { z } from "zod";
 import { analyze } from "./analyze.ts";
-import { APP_DIR, DATA_DIR, DESKTOP, HOST, PORT } from "./config.ts";
+import { DATA_DIR, DESKTOP, DIST, HOST, PORT } from "./config.ts";
 import { availableProviders, connect, connections, disconnect, finishSignIn, KEYS } from "./connections.ts";
 import { events, parentDir, repos, runs, settings } from "./db.ts";
+import { faults, noteFault } from "./faults.ts";
 import * as fly from "./deploy/fly.ts";
 import * as vercel from "./deploy/vercel.ts";
 import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, trackedAndNew } from "./git.ts";
 import { commands, dataOf, findFile, MAX_FILE, saveFile, saveView, sweepFiles } from "./files.ts";
+import { FREE_DAILY, FREE_KEY, freeAi, setDaily, startFreeAi, stopFreeAi } from "./freeai.ts";
+import { forEveryApp } from "./instructions.ts";
 import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
 import { OFF, tend } from "./keeper.ts";
-import { addMcp, mcpServers, removeMcp, switchMcp } from "./mcp.ts";
+import { cloud, turnOffCloud, turnOnCloud } from "./watcher.ts";
+import { addMcp, mcpServers, pinAll, removeMcp, switchMcp } from "./mcp.ts";
+import { LIBRARY, pieces } from "./library.ts";
 import { MODELS } from "./models.ts";
 import { readPlan, setBudget, usage } from "./limits.ts";
-import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, isWeb, recoverInterrupted, staff, start, stopAll, rollback, stopReviews, undo } from "./pipeline.ts";
+import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, goBackLive, isWeb, recoverInterrupted, staff, start, stopAll, rollback, stopReviews, undo } from "./pipeline.ts";
 import { isInside, OS, openEditor, openWith, pickFolder, real } from "./platform.ts";
 import { isEnv, prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
@@ -46,6 +51,7 @@ const origin = `http://${HOST}:${PORT}`;
 const app = new Hono();
 
 app.onError((e, c) => {
+  if (!(e instanceof z.ZodError)) noteFault(`${c.req.method} ${c.req.path.replace(/\/[0-9a-f-]{8,}/g, "/:id")}`, e);
   const message = e instanceof z.ZodError ? z.prettifyError(e) : e.message;
   return c.json({ error: redact(message) }, 400);
 });
@@ -83,7 +89,7 @@ const theRepo = (id: string) => {
 
 app.get("/api/state", (c) => {
   void refreshAll(5 * 60_000);
-  return c.json({ parent: parentDir().replace(homedir(), "~"), repos: repos.all().map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30) });
+  return c.json({ parent: parentDir().replace(homedir(), "~"), repos: repos.all().filter((r) => !r.self).map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30), fix: faults().find((f) => f.work?.state === "open")?.work!.url ?? null });
 });
 app.get("/api/connections", async (c) => c.json(await connections()));
 
@@ -122,27 +128,46 @@ app.post("/api/signin/:service", async (c) => c.json(await signIn(BrowserService
 app.get("/api/signin/:service", (c) => c.json(signInState(BrowserService.parse(c.req.param("service")))));
 app.delete("/api/signin/:service", (c) => (cancelSignIn(BrowserService.parse(c.req.param("service"))), c.json({ ok: true })));
 
-app.post("/api/sandbox", async (c) => (await prepareSandbox(), c.json(await connections())));
+app.post("/api/sandbox", async (c) => (await prepareSandbox(), c.json(await connections(true))));
 
 /* ---------- Preferences and model choice ---------- */
 
 const PriorityChoice = z.enum(["auto", "balanced", "quality", "cheap", "fast"]);
 const readPrefs = () => ({ priority: settings.get<Choice>("priority", "auto"), cap: settings.get<number | null>("cap", 5), maxAgents: settings.get("maxAgents", 5), parent: parentDir(),
-  autoDebug: settings.get("autoDebug", true), instructions: settings.get("instructions", ""), review: settings.get<Review>("review", OFF), reviewPaused: settings.get("reviewPaused", false), autoUpdate: settings.get("autoUpdate", true) });
+  autoDebug: settings.get("autoDebug", true), instructions: forEveryApp(), review: settings.get<Review>("review", OFF), reviewPaused: settings.get("reviewPaused", false), autoUpdate: settings.get("autoUpdate", true) });
 const ReviewChoice = z.object({ every: z.literal([0, 4, 24, 168]), does: z.enum(["suggest", "change"]), paused: z.boolean().optional() });
+/** Every request carries these, so there's a limit to all of them together. */
+const Blocks = z.array(z.object({ id: z.string().min(1).max(40), title: z.string().trim().max(80), text: z.string().trim().min(1).max(10_000), on: z.boolean() })).max(20)
+  .refine((l) => l.reduce((n, i) => n + i.text.length, 0) <= 20_000, "That's more than 20,000 characters in all. Models follow short instructions better, so shorten some or remove a block.");
 app.get("/api/prefs", (c) => c.json(readPrefs()));
 app.put("/api/prefs", async (c) => {
   const p = await body(c, z.object({ priority: PriorityChoice, cap: z.number().min(0.1).max(500).nullable(), maxAgents: z.int().min(1).max(6), parent: z.string().trim().min(1).max(1000),
-    autoDebug: z.boolean(), instructions: z.string().trim().max(10_000), review: ReviewChoice, reviewPaused: z.boolean(), autoUpdate: z.boolean() }).partial());
+    autoDebug: z.boolean(), instructions: Blocks, review: ReviewChoice, reviewPaused: z.boolean(), autoUpdate: z.boolean() }).partial());
   if (p.parent !== undefined) {
     const dir = path.resolve(p.parent.replace(/^~(?=[\\/]|$)/, homedir()));
     if (!path.isAbsolute(p.parent.replace(/^~/, homedir())) || !existsSync(dir) || !statSync(dir).isDirectory()) throw new Error("There's no folder at that path.");
     settings.set("parent", dir);
   }
-  for (const k of ["maxAgents", "priority", "cap", "autoDebug", "instructions", "review", "reviewPaused", "autoUpdate"] as const) if (p[k] !== undefined) settings.set(k, p[k]);
+  for (const k of ["maxAgents", "priority", "cap", "autoDebug", "review", "reviewPaused", "autoUpdate"] as const) if (p[k] !== undefined) settings.set(k, p[k]);
+  if (p.instructions) settings.set("instructionBlocks", p.instructions);
   if (p.reviewPaused) stopReviews();
   return c.json(readPrefs());
 });
+
+/** What went wrong in Launchpad itself, and what's being done about it. */
+app.get("/api/self", (c) => c.json({ on: settings.get("selfDebug", true), installed: Boolean(process.env.LAUNCHPAD_INSTALLED), faults: faults().map(({ trace: _, ...f }) => f) }));
+app.put("/api/self", async (c) => {
+  settings.set("selfDebug", (await body(c, z.object({ on: z.boolean() }))).on);
+  return c.json({ ok: true });
+});
+app.post("/api/self/faults", async (c) => {
+  const f = await body(c, z.object({ where: z.string().max(200), message: z.string().max(2000), stack: z.string().max(20_000) }));
+  noteFault(f.where, { message: f.message, stack: f.stack }, true);
+  return c.json({ ok: true });
+});
+
+app.get("/api/cloud", (c) => c.json(cloud()));
+app.put("/api/cloud", async (c) => c.json(await ((await body(c, z.object({ on: z.boolean() }))).on ? turnOnCloud() : turnOffCloud())));
 
 /** Extra tools for the models. The page never gets the keys back, only their names. */
 const mcpList = () => mcpServers().map((s) => ({ ...s, plain: Object.keys(s.plain), tools: s.tools.map(({ name, reads }) => ({ name, reads })) }));
@@ -254,7 +279,7 @@ app.get("/api/repos/:id", async (c) => {
   return c.json({ repo: { ...repo, busy: busy(repo.id) }, runs: runs.forRepo(repo.id), secrets: vault.names(`repo:${repo.id}`) });
 });
 app.patch("/api/repos/:id", async (c) => {
-  const patch = await body(c, z.object({ name: z.string().trim().min(1).max(60), autoShip: z.boolean(), liveUrl: z.string().trim().max(500).nullable(), checkCommand: z.string().trim().max(500).nullable(), access: z.enum(["open", "invite"]), host: z.enum(["vercel", "fly"]).nullable(), review: ReviewChoice.nullable() }).partial().strict());
+  const patch = await body(c, z.object({ name: z.string().trim().min(1).max(60), autoShip: z.boolean(), liveUrl: z.string().trim().max(500).nullable(), checkCommand: z.string().trim().max(500).nullable(), access: z.enum(["open", "invite"]), host: z.enum(["vercel", "fly"]).nullable(), review: ReviewChoice.nullable(), instructions: Blocks }).partial().strict());
   if (patch.liveUrl && !web(patch.liveUrl)) throw new Error("The address must start with https:// or http://");
   if (patch.liveUrl === "") patch.liveUrl = null;
   if (patch.checkCommand === "") patch.checkCommand = null;
@@ -312,6 +337,32 @@ app.delete("/api/repos/:id/secrets/:name", async (c) => {
   vault.delete(`repo:${repo.id}`, name);
   return c.json({ secrets: vault.names(`repo:${repo.id}`) });
 });
+app.get("/api/library", async (c) => c.json({ pieces: await pieces() }));
+app.post("/api/library/open", (c) => (openWith(LIBRARY), c.json({ ok: true })));
+
+/* Free uses of an app's AI, on a key OpenRouter stops at a fixed amount. */
+const withAi = (id: string) => {
+  const repo = theRepo(id);
+  if (!isWeb(repo)) throw new Error("Free uses work only in web apps made with Launchpad.");
+  return repo;
+};
+const Daily = z.number().int().min(1).max(50);
+app.get("/api/repos/:id/free-ai", async (c) => c.json(await freeAi(withAi(c.req.param("id")))));
+app.post("/api/repos/:id/free-ai", async (c) => {
+  const repo = withAi(c.req.param("id"));
+  return c.json({ url: await startFreeAi(repo, await body(c, z.object({ daily: Daily, dollars: z.number().int().min(1).max(100) }))) });
+});
+app.patch("/api/repos/:id/free-ai", async (c) => {
+  const repo = withAi(c.req.param("id"));
+  setDaily(repo, (await body(c, z.object({ daily: Daily }))).daily);
+  return c.json(await freeAi(repo));
+});
+app.delete("/api/repos/:id/free-ai", async (c) => {
+  const repo = withAi(c.req.param("id"));
+  if (repo.vercelProjectId && vault.has("provider", KEYS.vercel)) for (const name of [FREE_KEY, FREE_DAILY]) await vercel.removeEnv(repo.vercelProjectId, name);
+  stopFreeAi(repo);
+  return c.json(await freeAi(repo));
+});
 const flyApp = (id: string) => {
   const { flyApp } = theRepo(id);
   if (!flyApp) throw new Error("This isn't running on Fly.io.");
@@ -320,6 +371,7 @@ const flyApp = (id: string) => {
 app.get("/api/repos/:id/logs", async (c) => c.json({ logs: redact(await fly.logs(flyApp(c.req.param("id")))).slice(-60_000) }));
 app.get("/api/repos/:id/preview", async (c) => c.json(await preview(theRepo(c.req.param("id")).liveUrl, origin)));
 /** Pausing keeps everything. Removing deletes it for good, so the caller has to name the repo. */
+app.post("/api/repos/:id/back", async (c) => c.json({ run: goBackLive(theRepo(c.req.param("id")).id, (await body(c, z.object({ ref: z.string().optional() }))).ref) }));
 app.post("/api/repos/:id/services", async (c) => {
   const { action, services, confirm } = await body(c, z.object({ action: z.enum(["pause", "resume", "remove"]), services: z.array(z.enum(["github", "vercel", "neon", "fly"])).min(1), confirm: z.string().optional() }));
   const repo = theRepo(c.req.param("id"));
@@ -446,11 +498,11 @@ app.all("/api/*", (c) => c.json({ error: "No such endpoint." }, 404));
 
 /* ---------- Web app ---------- */
 
-const dist = path.join(APP_DIR, "dist");
-app.use("*", serveStatic({ root: path.relative(process.cwd(), dist) || "." }));
-app.get("*", (c) => c.html(readFileSync(path.join(dist, "index.html"), "utf8")));
+app.use("*", serveStatic({ root: path.relative(process.cwd(), DIST) || "." }));
+app.get("*", (c) => c.html(readFileSync(path.join(DIST, "index.html"), "utf8")));
 
 recoverInterrupted();
+void pinAll();
 sweepFiles();
 // Remember where a source checkout keeps its apps, so the desktop app uses the same folder.
 if (!DESKTOP && !process.env.LAUNCHPAD_PARENT && !settings.get("parent", null)) settings.set("parent", parentDir());
@@ -482,5 +534,6 @@ for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, leave);
 // The desktop app says "quit" when it closes; if it crashes, the channel just ends.
 process.on("message", (m: unknown) => (m === "quit" ? leave() : typeof m === "object" && m && "updateProblem" in m && updateProblem(String(m.updateProblem))));
 process.on("disconnect", leave);
-process.on("unhandledRejection", (e) => console.error("Unhandled:", redact(String((e as Error)?.stack ?? e))));
+process.on("uncaughtExceptionMonitor", (e) => noteFault("The server", e, true));
+process.on("unhandledRejection", (e) => (noteFault("The server", e, true), console.error("Unhandled:", redact(String((e as Error)?.stack ?? e)))));
 

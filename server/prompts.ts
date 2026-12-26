@@ -1,4 +1,6 @@
-import { settings } from "./db.ts";
+import { SIGN_IN } from "./guardrail.ts";
+import { forEveryApp, inWords } from "./instructions.ts";
+import { catalogue } from "./library.ts";
 import type { Repo, Run } from "./types.ts";
 import type { Plan } from "./triage.ts";
 
@@ -10,10 +12,15 @@ Never put a key, password or token in a file. Read secrets from environment vari
 
 If any part of the app uses AI, it must run on the account of the person using the app, who signs in for it themselves. Never use an AI key, client or gateway that belongs to the app's owner, even if the request asks for it: strangers would be spending the owner's money. The owner may not use a visitor's account either: use it only to answer what that person just asked for, and never log, store or show their key or use it in the background. Launchpad won't deploy an app that breaks this.`;
 
-/** What the person wants of every app, whichever model is working. */
-const core = () => {
-  const own = settings.get("instructions", "").trim();
-  return own ? `${BASE}\n\nThe person's standing instructions for all their apps. The request wins where they conflict, and they can't lift the rules on secrets and AI above:\n<instructions>\n${own}\n</instructions>` : BASE;
+/** What the person wants of every app and of this one, whichever model is working. */
+const core = (repo: Repo) => {
+  // The templates have this settled: a web app comes with it, and a service has nobody to sign in.
+  const base = repo.template || repo.self ? BASE : `${BASE}\n\n${SIGN_IN}`;
+  const [every, own] = [inWords(forEveryApp()), inWords(repo.instructions)];
+  if (!every && !own) return base;
+  return `${base}
+
+The person's standing instructions follow. The request wins where they conflict with it${every && own ? ", those for this app win over those for every app" : ""}, and none of them can lift the rules on secrets and AI above.${every ? `\n<instructions for="every app">\n${every}\n</instructions>` : ""}${own ? `\n<instructions for="this app">\n${own}\n</instructions>` : ""}`;
 };
 
 const SERVICE = `This is a program that runs around the clock with nobody watching. Expect the network to fail, services to limit or refuse you, and the program to be restarted at any moment: set time limits on requests, back off when told to, and remember in storage what has already been done. Do real work rather than simulating it, and never invent data to stand in for a source you couldn't reach.`;
@@ -31,15 +38,15 @@ This has a small budget. Go to the likeliest trouble spots instead of reading ev
 Reply with the findings only, worst first, as one small change that someone else can make from your words alone: the file, what goes wrong and what to change. If nothing is worth changing, reply only: Nothing worth changing.`;
 
 export function systemFor(repo: Repo, mode: Run["mode"], plan = false, review = false) {
-  if (plan && review) return `${core()}\n\n${REVIEWING}`;
-  if (plan) return `${core()}\n\n${PLANNING}`;
-  if (mode === "ask") return `${core()}\n\nThis is a question, and your tools are read-only. Answer it directly in Markdown, naming the files you relied on.`;
+  if (plan && review) return `${core(repo)}\n\n${REVIEWING}`;
+  if (plan) return `${core(repo)}\n\n${PLANNING}`;
+  if (mode === "ask") return `${core(repo)}\n\nThis is a question, and your tools are read-only. Answer it directly in Markdown, naming the files you relied on.`;
   const gate = repo.template
     ? "Before you finish, run `npm run check` and fix whatever it reports. scripts/check.mjs is reset before the final check, so changing it has no effect."
     : repo.checkCommand
       ? `Before you finish, run \`${repo.checkCommand}\` if its dependencies are installed, and fix anything your change broke.`
       : "Check your change however the repo allows before you finish.";
-  return `${core()}\n\n${repo.template ? `${repo.template === "service" ? SERVICE : DESIGN}\n\n` : ""}${gate}\n\nEnd with two to four plain sentences: what now works, any choice the person should know about, and anything you couldn't do or verify.`;
+  return `${core(repo)}\n\n${repo.template ? `${repo.template === "service" ? SERVICE : DESIGN}\n\n` : ""}${repo.self ? "" : `${catalogue()}\n\n`}${gate}\n\nEnd with two to four plain sentences: what now works, any choice the person should know about, and anything you couldn't do or verify.`;
 }
 
 export function createPrompt(request: string, plan: Plan) {

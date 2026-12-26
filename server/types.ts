@@ -76,6 +76,10 @@ export interface Repo {
   paused?: HostedService[];
   checkCommand: string | null;
   neededSecrets: { name: string; why: string }[];
+  /** What the person wants of this app in particular, on top of what holds for every app. */
+  instructions?: Instruction[];
+  /** Launchpad's own source, where it fixes itself. Never shown or shipped as an app. */
+  self?: boolean;
   analysis: Analysis | null;
   status: RepoStatus | null;
   acceptedFindings: string[];
@@ -91,6 +95,8 @@ export interface Repo {
   /** The commit that's online, as far as Launchpad put it there, and a fingerprint of the setup it wrote for it. */
   shipped?: string;
   setup?: string;
+  /** Versions that can be put back online, the one that's there now first. */
+  lives?: Live[];
   /** The last time a browser went through the live app, what broke, and which of that was already worked on. */
   tried?: { at: number; faults: Fault[]; known: string[]; /** No browser here to do it with. */ blind?: boolean };
 }
@@ -102,8 +108,21 @@ export type UpdateState =
   | { stage: "downloading"; version: string; url: string; percent: number }
   | { stage: "problem"; problem: string };
 
+/** A version that was online and answered. The ref is what its host needs to bring it back without building it again. */
+export interface Live { ref: string; host: "vercel" | "fly"; commit: string | null; at: number; /** Things in it that didn't work, if it was tried. */ faults?: number; toml?: string }
+
 /** Something that broke when a visitor's steps were followed. The key stays the same from one visit to the next. */
 export interface Fault { key: string; did: string; saw: string }
+
+/** Something that went wrong in Launchpad itself. Certain when nothing caught it. */
+export interface OwnFault {
+  key: string; where: string; what: string; trace: string; times: number; since: number; at: number; version: string; certain: boolean;
+  /** The one time a model looked, and the pull request it made if it changed something. */
+  work?: { at: number; run: string; url?: string; state?: "open" | "merged" | "closed"; checked?: number };
+}
+
+/** One block of standing instructions. Models only see it while it's on. */
+export interface Instruction { id: string; title: string; text: string; on: boolean }
 
 /** How often another model looks an app over, and whether it may change things. 0 hours is off. */
 export interface Review { every: number; does: "suggest" | "change"; paused?: boolean }
@@ -235,6 +254,8 @@ export interface Run {
   needs: string[];
   feedback: "good" | "bad" | null;
   url: string | null;
+  /** The pull request with a fix to Launchpad itself. */
+  pull?: string;
 }
 
 export type RunEvent = { seq: number; at: number } & (
@@ -261,6 +282,8 @@ export type Service = "github" | "claude" | "chatgpt" | "openai" | "gemini" | "v
 export type Connections = Record<Service, Connection> & {
   /** Why model-written commands can't run on this computer, if they can't. */
   sandbox: string | null;
+  /** Whether the sandbox works isn't known yet. */
+  checking: boolean;
   /** True when one click, plus the system's own approval, sets it up. */
   sandboxFixable: boolean;
 };
@@ -270,3 +293,19 @@ export interface SignIn {
   code?: string;
   error?: string;
 }
+
+/** Free uses of an app's AI, paid for by its owner up to a fixed amount. */
+export type FreeAi = { waiting: boolean; error: string | null } & ({ on: false } | {
+  on: true;
+  /** Per visitor. */
+  daily: number;
+  /** The key was deleted at OpenRouter. */
+  gone: boolean;
+  /** In dollars; null when OpenRouter couldn't be asked. */
+  limit: number | null;
+  left: number | null;
+  monthly: boolean;
+});
+
+/** Something in the common library. */
+export interface Piece { name: string; about: string; usedBy: string[] }

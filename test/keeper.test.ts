@@ -162,7 +162,10 @@ test("a review only looks at what changed, wraps up within its budget, and its o
 });
 
 test("standing instructions and an MCP server's tools reach the model, and work can be rolled back", { timeout: patient(90_000) }, async () => {
-  await prefs({ instructions: "Never use purple gradients." });
+  const block = (title: string, text: string, on = true) => ({ id: title, title, text, on });
+  await prefs({ instructions: [block("Style", "Never use purple gradients."), block("Later", "Support dark mode.", false)] });
+  expect((await call("PATCH", `/api/repos/${id}`, { instructions: [block("Words", "Call customers members.")] })).status).toBe(200);
+  expect((await call("PUT", "/api/prefs", { instructions: [block("a", "x".repeat(9999)), block("b", "x".repeat(9999)), block("c", "xxx")] })).json.error).toMatch(/20,000/);
   const added = (await call("POST", "/api/mcp", { text: JSON.stringify({ mcpServers: { notes: { command: process.execPath, args: [path.resolve("test/mcp-notes.mjs")], env: { NOTES_KEY: "note-secret-123456" } } } }) })).json;
   expect(added.error).toBeUndefined();
   expect(JSON.stringify((await call("GET", "/api/mcp")).json)).not.toContain("note-secret");
@@ -172,7 +175,9 @@ test("standing instructions and an MCP server's tools reach the model, and work 
   const { run } = await runTo({ mode: "edit", repoId: id, prompt: "note it", manual });
   expect(run.error).toBeNull();
   const [first, second] = asked();
-  expect(JSON.stringify(first.body.system)).toContain("Never use purple gradients.");
+  const system = JSON.stringify(first.body.system);
+  expect(system).toMatch(/for=\\"every app\\">\\n## Style\\nNever use purple gradients\..*for=\\"this app\\">\\n## Words\\nCall customers members\./);
+  expect(system).not.toContain("Support dark mode.");
   expect(JSON.stringify(second.body.messages)).toMatch(/hello from the app \(key given.*launchpad's own: hidden/);
 
   step = 0;

@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, expect } from "vitest";
 import type { Run, RunEvent } from "../server/types.ts";
@@ -44,13 +44,19 @@ export function launch(env: Record<string, string> = {}) {
     // A stand-in for `gh`: one account, repos that are plain folders, no network.
     const gh = path.join(tmp(), "gh.mjs");
     writeFileSync(gh, `import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, renameSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 const a = process.argv.slice(2), root = ${JSON.stringify(remotes)};
 const what = a.slice(0, 2).join(" ");
 if (a.at(-1) === ".plan.name") console.log("free");
 else if (what === "api user") console.log("tester");
+else if (/^api repos\\/.*\\/issues\\?/.test(what)) console.log(existsSync(root + "/issues") ? readFileSync(root + "/issues", "utf8") : "[]");
+else if (a.at(-1) === ".description" && existsSync(root + "/" + a[1].slice(6) + ".about")) console.log(readFileSync(root + "/" + a[1].slice(6) + ".about", "utf8"));
+else if (a.at(-1) === ".permissions.push") console.log(existsSync(root + "/" + a[1].slice(6) + ".git"));
+else if (what === "pr create") { appendFileSync(root + "/pulls", JSON.stringify(a) + "\\n"); console.log("https://github.com/" + a[a.indexOf("--repo") + 1] + "/pull/1"); }
+else if (what === "pr view") console.log(existsSync(root + "/merged") ? "MERGED" : "OPEN");
+else if (a[0] === "workflow") appendFileSync(root + "/changed", a.join(" ") + "\\n");
 else if (what.startsWith("api repos/")) process.exit(existsSync(root + "/" + a[1].slice(6) + ".git") ? 0 : 1);
-else if (what === "repo create") { appendFileSync(root + "/created", a.join(" ") + "\\n"); execFileSync("git", ["init", "-q", "--bare", root + "/" + a[2] + ".git"]); }
+else if (what === "repo create") { writeFileSync(root + "/" + a[2] + ".about", a[a.indexOf("--description") + 1] ?? ""); appendFileSync(root + "/created", a.join(" ") + "\\n"); execFileSync("git", ["init", "-q", "--bare", root + "/" + a[2] + ".git"]); }
 else if (["repo archive", "repo unarchive", "repo edit"].includes(what)) appendFileSync(root + "/changed", a.join(" ") + "\\n");
 else if (what === "repo delete") {
   if (existsSync(root + "/no-delete")) { console.error('HTTP 403: Must have admin rights to Repository. This API operation needs the "delete_repo" scope.'); process.exit(1); }
@@ -82,6 +88,13 @@ else if (a[0] === "deploy") {
 } else process.exit(1);
 `);
     mkdirSync(path.join(remotes, "tester"));
+    // Every build is an image of its own; going back names an old one.
+    app.services.seen.fly.image = () => {
+      const file = path.join(remotes, "fly-deploys");
+      const all = existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((l) => (JSON.parse(l) as { args: string[] }).args) : [];
+      const last = all.at(-1);
+      return last && (last.includes("--image") ? last[last.indexOf("--image") + 1] : `registry.fly.io/app:${all.length}`);
+    };
     const fake = (s: string) => `http://127.0.0.1:${app.services.port}/${s}`;
     server = spawn(process.execPath, ["server/index.ts"], {
       env: {
@@ -89,7 +102,7 @@ else if (a[0] === "deploy") {
         LAUNCHPAD_MASTER_KEY: randomBytes(32).toString("hex"), LAUNCHPAD_PARENT: parent, LAUNCHPAD_PORT: String(PORT), LAUNCHPAD_NO_OPEN: "1", LAUNCHPAD_LIVE_SCHEME: "http",
         // Never the real ChatGPT sign-in: its limits are the person's own.
         LAUNCHPAD_NO_CHATGPT: "1", LAUNCHPAD_GH: gh, LAUNCHPAD_VERCEL_CLI: vercelCli, LAUNCHPAD_FLYCTL: flyctl, LAUNCHPAD_FLY_URL: fake("fly"), LAUNCHPAD_FLY_HOST: `127.0.0.1:${app.services.port}`, LAUNCHPAD_VERCEL_AUTH: path.join(parent, "none.json"), ANTHROPIC_CONFIG_DIR: path.join(parent, "none"),
-        LAUNCHPAD_ANTHROPIC_URL: fake("anthropic"), LAUNCHPAD_OPENAI_URL: fake("openai"), LAUNCHPAD_GEMINI_URL: fake("gemini"), LAUNCHPAD_VERCEL_URL: fake("vercel"), LAUNCHPAD_NEON_URL: fake("neon"),
+        LAUNCHPAD_ANTHROPIC_URL: fake("anthropic"), LAUNCHPAD_OPENAI_URL: fake("openai"), LAUNCHPAD_GEMINI_URL: fake("gemini"), LAUNCHPAD_VERCEL_URL: fake("vercel"), LAUNCHPAD_NEON_URL: fake("neon"), LAUNCHPAD_OPENROUTER_URL: fake("openrouter"), LAUNCHPAD_NO_BROWSER: "1",
         GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: `url.${remotes.replaceAll("\\", "/")}/.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/", GIT_CONFIG_KEY_1: "user.name", GIT_CONFIG_VALUE_1: "t", GIT_CONFIG_KEY_2: "user.email", GIT_CONFIG_VALUE_2: "t@example.com", ...env,
       },
     });

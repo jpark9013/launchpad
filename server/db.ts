@@ -3,7 +3,8 @@ import path from "node:path";
 import { DATA_DIR, DEFAULT_PARENT } from "./config.ts";
 import type { Repo, Run, RunEvent } from "./types.ts";
 
-const db = new DatabaseSync(path.join(DATA_DIR, "launchpad.db"));
+// Another process may be writing, such as a Launchpad that is just closing: wait instead of failing.
+const db = new DatabaseSync(path.join(DATA_DIR, "launchpad.db"), { timeout: 5000 });
 db.exec(`
   pragma journal_mode = wal;
   pragma foreign_keys = on;

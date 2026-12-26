@@ -32,8 +32,12 @@ const has = (k: keyof typeof KEYS) => vault.has("provider", KEYS[k]);
 const via = (k: "claude" | "vercel") => settings.get<"browser" | "key">(`${k}Via`, "key");
 const claudeOk = () => (via("claude") === "browser" ? claudeProfile() !== null : has("claude"));
 
-export async function connections(): Promise<Connections> {
-  const [github, signedIn, vercel, claude, sandbox] = await Promise.all([githubAccount(), chatgptSignedIn(), existingSession("vercel"), existingSession("claude"), sandboxState()]);
+/** The first look at Windows' sandbox can take over a minute, and nobody should stare at an empty page meanwhile. A run waits for it anyway. */
+const CHECKING = { problem: null, fixable: false, checking: true };
+const soon = () => Promise.race([sandboxState(), new Promise<typeof CHECKING>((r) => setTimeout(() => r(CHECKING), 1500))]);
+
+export async function connections(patient = false): Promise<Connections> {
+  const [github, signedIn, vercel, claude, sandbox] = await Promise.all([githubAccount(), chatgptSignedIn(), existingSession("vercel"), existingSession("claude"), patient ? sandboxState() : soon()]);
   const accounts = settings.get<Record<string, string>>("accounts", {});
   const key = (k: keyof typeof KEYS) => ({ ok: has(k), account: accounts[k] ?? null, via: has(k) ? ("key" as const) : null, ready: null });
   return {
@@ -47,6 +51,7 @@ export async function connections(): Promise<Connections> {
     fly: key("fly"),
     sandbox: sandbox.problem,
     sandboxFixable: sandbox.fixable,
+    checking: "checking" in sandbox,
   };
 }
 

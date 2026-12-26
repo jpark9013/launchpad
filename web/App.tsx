@@ -1,6 +1,7 @@
-import { Activity, FolderInput, Plus, Settings2 } from "lucide-react";
+import { Activity, Columns2, FolderInput, Plus, Settings2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { usePoll, type Connections, type LiveRepo, type Run } from "./api.ts";
+import { Chats, chatsWith } from "./Chats.tsx";
 import { Home } from "./Home.tsx";
 import { Import } from "./Import.tsx";
 import { RepoPage } from "./RepoPage.tsx";
@@ -16,6 +17,8 @@ export interface State {
   parent: string;
   repos: LiveRepo[];
   runs: Run[];
+  /** A fix Launchpad wrote for itself that waits to be looked at. */
+  fix: string | null;
 }
 
 export function App() {
@@ -27,6 +30,11 @@ export function App() {
   }, []);
   const state = usePoll<State>("/api/state", 5000);
   const links = usePoll<Connections>("/api/connections", 60_000);
+  useEffect(() => {
+    if (!links.data?.checking) return;
+    const t = setTimeout(() => void links.reload(), 3000);
+    return () => clearTimeout(t);
+  }, [links.data]);
   const { about } = useAbout();
   const [, page, id] = route.split("/");
 
@@ -49,7 +57,7 @@ export function App() {
   const s = state.data;
   // A run belongs to an app, so it opens inside that app's page.
   const run = page === "run" ? s.runs.find((r) => r.id === id) : undefined;
-  const at = page === "repo" ? id : (run?.repoId ?? "");
+  const at = page === "repo" ? id : s.repos.some((r) => r.id === run?.repoId) ? run!.repoId! : "";
   const c = links.data;
   const going = s.runs.filter((r) => r.state === "running").length;
 
@@ -65,12 +73,19 @@ export function App() {
         </div>
         <div className="px-3 pb-3"><a href="#/new" className="btn-go w-full"><Plus className="size-4" /> New app</a></div>
         <ul className="min-h-0 flex-1 overflow-y-auto px-2 max-md:flex max-md:gap-1 max-md:pb-3">
-          <li className="shrink-0 md:mb-2">
+          <li className="shrink-0">
             <a href="#/running" aria-current={page === "running" ? "page" : undefined} className="flex min-h-9 items-center gap-2 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
               <Activity className="size-4 shrink-0" /> <span className="whitespace-nowrap">Running and limits</span>
               {going > 0 && <span className="ml-auto rounded bg-go px-1.5 text-sm font-semibold text-go-ink" aria-label={`${going} running`}>{going}</span>}
             </a>
           </li>
+          {s.repos.length > 1 && (
+            <li className="shrink-0 md:mb-2">
+              <a href={`#${chatsWith()}`} aria-current={page === "chats" ? "page" : undefined} className="flex min-h-9 items-center gap-2 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
+                <Columns2 className="size-4 shrink-0" /> <span className="whitespace-nowrap">Chats side by side</span>
+              </a>
+            </li>
+          )}
           {s.repos.map((r) => (
             <li key={r.id} className="shrink-0">
               <a href={`#/repo/${r.id}`} aria-current={at === r.id ? "page" : undefined} className="flex min-h-9 items-center gap-2.5 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
@@ -82,6 +97,7 @@ export function App() {
         </ul>
         <div className="space-y-2 p-3 max-md:hidden">
           {about && <UpdateButton update={about.update} />}
+          {s.fix && <a href={s.fix} target="_blank" rel="noreferrer" className="btn w-full text-center whitespace-normal">Launchpad wrote a fix for itself. Look it over</a>}
           <a href="#/import" className="btn w-full"><FolderInput className="size-4" /> Import a repo</a>
           {about && <p className="text-center text-sm text-soft">Version {about.version}</p>}
         </div>
@@ -92,6 +108,8 @@ export function App() {
           <RepoPage key={at} id={at} runId={page === "run" && run!.mode !== "create" || run?.state === "failed" ? id : undefined} connections={c} onChange={reload} />
         ) : page === "run" ? (
           <div className="mx-auto max-w-4xl p-5 md:p-8"><RunView key={id} id={id} onChange={reload} /></div>
+        ) : page === "chats" ? (
+          <Chats ids={(id ?? "").split(",")} repos={s.repos} connections={c} onChange={reload} />
         ) : page === "settings" ? (
           <SettingsPage connections={c} reload={() => void links.reload()} />
         ) : page === "running" ? (

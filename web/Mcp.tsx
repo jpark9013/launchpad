@@ -3,9 +3,10 @@ import { api, useAction } from "./api.ts";
 import { Dot, Err } from "./bits.tsx";
 
 interface Server { name: string; on: boolean; url?: string; command?: string; args?: string[]; secrets: string[]; tools: { name: string; reads: boolean }[] }
+/** An exact version: this runs outside the sandbox, so new code only arrives with a reviewed change here. */
 const POPULAR: [string, string, string][] = [
   ["Context7", "current documentation for most libraries", "https://mcp.context7.com/mcp"],
-  ["Playwright", "a browser, to look at pages and click through them", "npx -y @playwright/mcp@latest --headless --isolated"],
+  ["Playwright", "a browser, to look at pages and click through them", "npx -y @playwright/mcp@0.0.88 --headless --isolated"],
 ];
 
 /** MCP servers, shared by every model. */

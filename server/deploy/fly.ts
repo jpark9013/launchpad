@@ -100,7 +100,7 @@ export const setSecrets = async (app: string, values: Record<string, string | nu
   if (Object.keys(values).length) await call(`/apps/${encodeURIComponent(app)}/secrets`, { method: "POST", body: { values } });
 };
 
-interface Machine { id: string; state: string; events?: { type: string; request?: { exit_event?: { requested_stop?: boolean; exit_code?: number; oom_killed?: boolean } } }[]; region: string; created_at: string; updated_at: string; config?: { guest?: { cpu_kind?: string; cpus?: number; memory_mb?: number } } }
+interface Machine { id: string; state: string; events?: { type: string; request?: { exit_event?: { requested_stop?: boolean; exit_code?: number; oom_killed?: boolean } } }[]; region: string; created_at: string; updated_at: string; config?: { image?: string; guest?: { cpu_kind?: string; cpus?: number; memory_mb?: number } } }
 const machines = async (app: string) => (await call<Machine[]>(`/apps/${encodeURIComponent(app)}/machines`)).filter((m) => !["destroyed", "destroying", "replaced"].includes(m.state));
 
 const STATE: Record<string, Deployment["state"]> = { started: "ready", stopped: "canceled", stopping: "canceled", suspended: "canceled", failed: "error" };
@@ -114,6 +114,9 @@ export const listMachines = async (app: string): Promise<Deployment[]> =>
     id: m.id, source: "fly", state: crashed(m) ? "error" : (STATE[m.state] ?? "building"), environment: `Machine in ${m.region}`, url: null,
     inspect: `https://fly.io/apps/${app}/machines/${m.id}`, commit: null, createdAt: Date.parse(m.updated_at ?? m.created_at),
   }));
+
+/** The image it runs right now. */
+export const imageOf = async (app: string) => (await machines(app)).find((m) => m.config?.image)?.config!.image ?? null;
 
 export async function power(app: string, on: boolean) {
   for (const m of await machines(app)) {
@@ -156,10 +159,11 @@ export function exportFiles(root: string, files: string[], recipe: Recipe) {
   return dir;
 }
 
-export async function deploy(app: string, dir: string, onLog: (s: string) => void, signal: AbortSignal): Promise<{ ok: boolean; log: string }> {
+/** With an image, that one goes online again and nothing is built. */
+export async function deploy(app: string, dir: string, onLog: (s: string) => void, signal: AbortSignal, image?: string): Promise<{ ok: boolean; log: string }> {
   const [file, ...first] = await flyctl();
   signal.throwIfAborted();
-  const child = spawn(file, [...first, "deploy", ".", "--app", app, "--config", "fly.toml", "--remote-only", "--ha=false", "--yes"], { cwd: dir, env: flyEnv(undefined, flyToken()), detached: OS !== "windows", stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  const child = spawn(file, [...first, "deploy", ".", "--app", app, "--config", "fly.toml", "--remote-only", "--ha=false", "--yes", ...(image ? ["--image", image] : [])], { cwd: dir, env: flyEnv(undefined, flyToken()), detached: OS !== "windows", stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
   let log = "";
   const take = (d: Buffer) => {
     const s = d.toString();
