@@ -18,7 +18,7 @@ export function Mcp() {
   const call = (method: string, path = "", body?: unknown) => act(async () => setServers((await api<{ servers: Server[] }>(method, `/api/mcp${path}`, body)).servers));
   const add = (what: string, secret = "") => act(async () => (setServers((await api<{ servers: Server[] }>("POST", "/api/mcp", { text: what, ...(secret ? { key: secret } : {}) })).servers), setText(""), setKey("")));
   useEffect(() => void call("GET"), []);
-  if (!servers) return <Err>{error}</Err>;
+  if (!servers) return error ? <Err>{error}</Err> : <p className="text-soft">Loading…</p>;
   const has = (what: string) => servers.some((s) => what === s.url || what.endsWith(s.args?.join(" ") || "\0"));
   return (
     <div className="space-y-4">
@@ -27,7 +27,7 @@ export function Mcp() {
           {servers.map((s) => (
             <li key={s.name} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
               <span className="min-w-0 flex-1 basis-56">
-                <span className="flex items-center gap-2.5"><Dot state={s.on ? "ok" : "idle"} /><span className="font-medium">{s.name}</span><span className="text-soft">{s.on ? `${s.tools.length} ${s.tools.length === 1 ? "tool" : "tools"}` : "off"}</span></span>
+                <span className="flex items-center gap-2.5"><Dot state={s.on ? "ok" : "idle"} /><span className="truncate font-medium">{s.name}</span><span className="shrink-0 text-soft">{s.on ? `${s.tools.length} ${s.tools.length === 1 ? "tool" : "tools"}` : "off"}</span></span>
                 <span className="ml-5 block truncate font-mono text-xs text-soft" title={s.tools.map((t) => t.name).join(", ")}>{s.url ?? [s.command, ...(s.args ?? [])].join(" ")}</span>
               </span>
               <button className="btn" disabled={busy} aria-label={`${s.on ? "Turn off" : "Turn on"} ${s.name}`} onClick={() => void call("PATCH", `/${s.name}`, { on: !s.on })}>{s.on ? "Turn off" : "Turn on"}</button>
@@ -37,8 +37,8 @@ export function Mcp() {
         </ul>
       )}
       {POPULAR.some(([, , what]) => !has(what)) && (
-        <ul className="space-y-2">
-          {POPULAR.filter(([, , what]) => !has(what)).map(([name, about, what]) => <li key={name} className="flex flex-wrap items-center gap-3"><button className="btn" disabled={busy} onClick={() => void add(what)}>Add {name}</button><span className="text-soft">{about}</span></li>)}
+        <ul className="space-y-3">
+          {POPULAR.filter(([, , what]) => !has(what)).map(([name, about, what]) => <li key={name} className="flex flex-wrap items-center gap-x-3 gap-y-1"><button className="btn" disabled={busy} onClick={() => void add(what)}>Add {name}</button><span className="text-soft">{about}</span></li>)}
         </ul>
       )}
       <form className="space-y-2" onSubmit={(e) => (e.preventDefault(), void add(text, key))}>

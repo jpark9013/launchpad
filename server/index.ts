@@ -470,8 +470,13 @@ const flyApp = (id: string) => {
 };
 app.get("/api/repos/:id/logs", async (c) => c.json({ logs: redact(await fly.logs(flyApp(c.req.param("id")))).slice(-60_000) }));
 app.get("/api/repos/:id/preview", async (c) => c.json(await preview(theRepo(c.req.param("id")).liveUrl, origin)));
-/** Pausing keeps everything. Removing deletes it for good, so the caller has to name the repo. */
+/** What went online and when, a page at a time. */
+app.get("/api/repos/:id/deploys", (c) => {
+  const found = runs.deploys(theRepo(c.req.param("id")).id, z.coerce.number().int().positive().optional().parse(c.req.query("before")), 21);
+  return c.json({ runs: found.slice(0, 20), more: found.length > 20 });
+});
 app.post("/api/repos/:id/back", async (c) => c.json({ run: goBackLive(theRepo(c.req.param("id")).id, (await body(c, z.object({ ref: z.string().optional() }))).ref) }));
+/** Pausing keeps everything. Removing deletes it for good, so the caller has to name the repo. */
 app.post("/api/repos/:id/services", async (c) => {
   const { action, services, confirm } = await body(c, z.object({ action: z.enum(["pause", "resume", "remove"]), services: z.array(z.enum(["github", "vercel", "neon", "fly"])).min(1), confirm: z.string().optional() }));
   const repo = theRepo(c.req.param("id"));

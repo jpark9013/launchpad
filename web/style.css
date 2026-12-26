@@ -47,17 +47,29 @@
   button:not(:disabled), select, summary { cursor: pointer; }
   :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   h1, h2, h3 { text-wrap: balance; }
+  /* Without a track, a scrollbar belongs to the pane it moves instead of drawing lines of its own. */
+  * { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--soft) 45%, transparent) transparent; }
   li::marker { font-variant-numeric: normal; }
 }
 @layer components {
   .btn { @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-line bg-panel px-3.5 font-medium whitespace-nowrap hover:border-soft disabled:opacity-50; }
   .btn-go { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-go px-4 font-semibold whitespace-nowrap text-go-ink hover:brightness-95 disabled:opacity-50; }
   /* What sticks stops at a scroller's padding and leaves a gap that text shows through, so the space at the top scrolls along instead. */
-  .scroller { @apply min-h-0 flex-1 overflow-y-auto px-5 pb-5 before:block before:h-5; }
+  .scroller { @apply min-h-0 flex-1 overflow-y-auto pb-5 before:block before:h-5; }
+  /* What's read, at a comfortable width in a pane of any size. The scroller itself stays as wide as its pane, so its scrollbar is at the pane's edge. */
+  .measure { @apply mx-auto w-full max-w-3xl; }
+  /* A chat: a scroller with a prompt box docked below. Their columns are measured from the pane and not from what a scrollbar leaves of it, so they line up and nothing moves when one appears. */
+  .pane { @apply flex min-h-0 min-w-0 flex-col; container-type: inline-size; }
+  .pane .measure { width: min(48rem, 100cqw - 2.5rem); margin-inline: max(1.25rem, 50cqw - 24rem) 0; }
+  /* The selected tab's line rests on the row's own. A row that's too long scrolls without a scrollbar in it. */
+  .tabs { @apply shrink-0 overflow-x-auto overflow-y-hidden border-b border-line; scrollbar-width: none; }
+  .tab { @apply shrink-0 border-b-2 border-transparent pt-2.5 pb-2 font-medium whitespace-nowrap text-soft hover:text-ink focus-visible:-outline-offset-2 aria-selected:border-ink aria-selected:text-ink; }
   .field { @apply min-h-10 w-full rounded-md border border-line bg-panel px-3 py-2 placeholder:text-soft; }
   /* One row at every width: menus give way first, then words give way to icons. */
   .toolbar { @apply flex shrink-0 items-center gap-1.5 px-3 pb-3; }
   .tool { @apply grid size-9 shrink-0 place-items-center rounded-md hover:bg-sunk; }
+  .menu { @apply absolute top-full z-30 mt-1 w-max min-w-44 rounded-md border border-line bg-panel p-1 shadow-lg; }
+  .menu > button { @apply flex min-h-9 w-full items-center gap-2.5 rounded px-2.5 text-left hover:bg-sunk disabled:opacity-50; }
   .pick { @apply min-h-9 min-w-0 shrink truncate rounded-md bg-sunk px-2 font-medium; }
   .go { @apply inline-flex items-center justify-center gap-2 rounded-md bg-go font-semibold whitespace-nowrap text-go-ink hover:brightness-95 disabled:opacity-50 ml-auto min-h-9 shrink-0 px-3.5 @max-lg:px-2.5; }
   .go > span { @apply @max-lg:sr-only; }

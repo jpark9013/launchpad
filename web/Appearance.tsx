@@ -32,7 +32,7 @@ function Notices() {
   return (
     <div>
       <p className="font-medium">Notifications</p>
-      <p className="text-soft">{now === "granted" ? "On. You're told when a request finishes or an app becomes ready to ship while you're elsewhere." : now === "denied" ? "Turned off for this page in your browser or system settings." : "Be told when a request finishes or an app becomes ready to ship while you're elsewhere."}</p>
+      <p className="mt-0.5 max-w-prose text-soft">{now === "granted" ? "On. You're told when a request finishes or an app becomes ready to ship while you're elsewhere." : now === "denied" ? "Turned off for this page in your browser or system settings." : "Be told when a request finishes or an app becomes ready to ship while you're elsewhere."}</p>
       {now === "default" && <button className="btn mt-2" onClick={() => void Notification.requestPermission().then(setNow)}>Turn on notifications</button>}
     </div>
   );

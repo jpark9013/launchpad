@@ -25,10 +25,10 @@ export function Templates({ onUse }: { onUse: (s: Start) => boolean }) {
           {GROUPS.map((g) => <button key={g} aria-pressed={g === group} className="min-h-9 rounded-md px-3 text-soft hover:text-ink aria-pressed:bg-sunk aria-pressed:font-medium aria-pressed:text-ink" onClick={() => setGroup(g)}>{g}</button>)}
         </div>
       )}
-      <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      <ul className="mt-3 grid gap-x-8 sm:grid-cols-2">
         {found.map((t) => (
-          <li key={t.id}><button className="flex h-full w-full flex-col rounded-lg border border-line bg-panel px-4 py-3 text-left hover:border-soft" onClick={() => setOpen(t)}>
-            <span className="block font-medium">{t.name}</span><span className="block text-sm text-soft">{t.about}</span>
+          <li key={t.id} className="border-t border-line"><button className="group flex h-full w-full flex-col py-3 text-left" onClick={() => setOpen(t)}>
+            <span className="block font-medium decoration-2 underline-offset-4 group-hover:underline">{t.name}</span><span className="mt-0.5 block text-sm text-soft">{t.about}</span>
           </button></li>
         ))}
       </ul>
@@ -41,9 +41,9 @@ function Choices({ t, back, onUse }: { t: Template; back: () => void; onUse: (s:
   const [picks, setPicks] = useState<Record<string, string>>(() => firstPicks(t));
   return (
     <section aria-labelledby="template" className="rounded-lg border border-line bg-panel p-5">
-      <button className="link inline-flex items-center gap-1.5" onClick={back}><ArrowLeft className="size-4" /> All templates</button>
-      <h2 id="template" className="mt-3 text-lg font-semibold">{t.name}</h2>
-      <p className="text-soft">{t.about}</p>
+      <button className="link inline-flex min-h-9 items-center gap-1.5" onClick={back}><ArrowLeft className="size-4" /> All templates</button>
+      <h2 id="template" className="mt-2 text-lg font-semibold">{t.name}</h2>
+      <p className="mt-1 text-soft">{t.about}</p>
       <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {Object.entries(t.questions).map(([k, q]) => (
           <label key={k} className="block font-medium">{q.ask}

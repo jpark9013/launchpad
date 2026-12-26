@@ -1,7 +1,7 @@
 import { ExternalLink } from "lucide-react";
 import { ago, host, type Connections } from "./api.ts";
 import { go, type State } from "./App.tsx";
-import { Dot, gitLine, repoState } from "./bits.tsx";
+import { Dot, gitLine, Page, repoState } from "./bits.tsx";
 import { Composer } from "./Composer.tsx";
 import { AppIcon } from "./AppIcon.tsx";
 import { inFolder, Waiting, waiting } from "./AppList.tsx";
@@ -28,54 +28,62 @@ export function Home({ fresh, state, connections: c, onChange, onConnect }: { fr
     </p>
   );
   return (
-    <div className="mx-auto max-w-5xl space-y-10 p-5 md:p-8">
-      <section>
-        <h1 className="text-3xl font-semibold tracking-tight">Create a new app</h1>
-        <p className="mt-1 mb-4 max-w-prose text-soft">Describe it in a sentence or two. Launchpad makes the folder, writes and tests the code, keeps it in a private GitHub repo and puts it online.</p>
-        <SandboxWarning c={c} reload={onConnect} />
-        <Composer mode="create" ideas={fresh ? undefined : IDEAS} templates={fresh && <>{notice}</>} autoFocus={fresh} disabled={hasModel(c) ? undefined : "Connect an AI model in Settings to start building."} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
-        {!fresh && notice}
-      </section>
+    <Page title="Create a new app" note="Describe it in a sentence or two. Launchpad makes the folder, writes and tests the code, keeps it in a private GitHub repo and puts it online.">
+      <SandboxWarning c={c} reload={onConnect} />
+      <Composer mode="create" ideas={fresh ? undefined : IDEAS} templates={fresh && <>{notice}</>} autoFocus={fresh} disabled={hasModel(c) ? undefined : "Connect an AI model in Settings to start building."} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
+      {fresh ? <p className="mt-8 border-t border-line pt-5">Already have the code? <a href="#/import" className="link font-medium">Import a folder or GitHub repo</a> instead.</p> : (
+        <>
+          {notice}
+          <p className="mt-3"><a href="#/new" className="link font-medium">Browse templates</a> for games, tools, sites, bots and more.</p>
+          <section className="mt-12">
+            <div className="mb-2 flex items-center justify-between gap-4">
+              <h2 className="text-lg font-semibold">Your apps and repos</h2>
+              <a href="#/import" className="link inline-flex min-h-9 shrink-0 items-center">Import a repo</a>
+            </div>
+            {state.repos.length ? <Apps state={state} /> : <p className="max-w-prose break-words text-soft">Nothing tracked yet. Describe an app above, or import a folder you already have. New apps are created in {state.parent}.</p>}
+          </section>
+        </>
+      )}
+    </Page>
+  );
+}
 
-      {!fresh && <p className="-mt-6"><a href="#/new" className="link font-medium">Browse templates</a> for games, tools, sites, bots and more.</p>}
-
-      {!fresh && <section>
-        <div className="mb-3 flex items-baseline justify-between gap-4">
-          <h2 className="text-lg font-semibold">Your apps and repos</h2>
-          <a href="#/import" className="link">Import a repo</a>
-        </div>
-        {state.repos.length === 0 ? (
-          <p className="max-w-prose text-soft">Nothing tracked yet. Describe an app above, or import a folder you already have. New apps are created in {state.parent}.</p>
-        ) : (
-          <div className="overflow-x-auto rounded-lg border border-line bg-panel">
-            <table className="w-full min-w-[46rem] text-left">
-              <thead className="text-sm text-soft">
-                <tr className="[&>th]:px-4 [&>th]:py-2 [&>th]:font-normal"><th>Name</th><th>Status</th><th>Address</th><th>Last deploy</th><th>Git</th><th>GitHub</th></tr>
-              </thead>
-              <tbody>
-                {[...state.folders, null].flatMap((f) => inFolder(state.repos, state.folders, f)).map((r) => {
-                  const s = repoState(r);
-                  const d = r.status?.deployments[0];
-                  return (
-                    <tr key={r.id} className="border-t border-line align-top [&>td]:px-4 [&>td]:py-3">
-                      <td>
-                        <span className="flex items-center gap-2.5"><AppIcon repo={r} /><a href={`#/repo/${r.id}`} className="font-semibold hover:underline">{r.name}</a><Waiting n={waiting(r)} /></span>
-                        <div className="text-sm text-soft">{r.folder && state.folders.includes(r.folder) && <span className="font-medium">{r.folder}. </span>}{r.analysis?.stack.slice(0, 3).join(", ")}</div>
-                      </td>
-                      <td><span className="flex items-center gap-2 whitespace-nowrap"><Dot state={s.tone} />{s.label}</span></td>
-                      <td>{r.liveUrl ? <a href={r.liveUrl} target="_blank" rel="noreferrer" className="link inline-block max-w-52 truncate align-bottom">{host(r.liveUrl)}</a> : <span className="text-soft">None</span>}</td>
-                      <td className="whitespace-nowrap">{d ? ago(d.createdAt) : <span className="text-soft">Never</span>}</td>
-                      <td>{gitLine(r)}</td>
-                      <td>{r.github ? <a href={`https://github.com/${r.github}`} target="_blank" rel="noreferrer" className="link inline-flex items-center gap-1 whitespace-nowrap">{r.github.split("/")[1]} <ExternalLink className="size-3.5" /></a> : <span className="text-soft">None</span>}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>}
-      {fresh && <p>Already have the code? <a href="#/import" className="link font-medium">Import a folder or GitHub repo</a> instead.</p>}
+/** With less room, columns go one by one and what they said moves under the name or the status. */
+function Apps({ state }: { state: State }) {
+  return (
+    <div className="@container overflow-x-auto rounded-lg border border-line bg-panel">
+      <table className="w-full text-left">
+        <thead className="text-sm text-soft">
+          <tr className="[&>th]:px-3 [&>th]:py-2 [&>th]:font-normal [&>th]:whitespace-nowrap"><th>Name</th><th>Status</th><th className="@max-xl:hidden">Address</th><th className="@max-2xl:hidden">Last deploy</th><th className="@max-4xl:hidden">Git</th><th className="@max-4xl:hidden">GitHub</th></tr>
+        </thead>
+        <tbody>
+          {[...state.folders, null].flatMap((f) => inFolder(state.repos, state.folders, f)).map((r) => {
+            const s = repoState(r);
+            const d = r.status?.deployments[0];
+            const about = [r.folder && state.folders.includes(r.folder) && r.folder, r.analysis?.stack.slice(0, 3).join(", ")].filter(Boolean).join(". ");
+            const address = r.liveUrl && <a href={r.liveUrl} target="_blank" rel="noreferrer" className="link inline-block max-w-full truncate align-bottom @xl:max-w-38">{host(r.liveUrl)}</a>;
+            return (
+              <tr key={r.id} className="border-t border-line align-top hover:bg-sunk/50 [&>td]:px-3 [&>td]:py-3">
+                {/* No width of its own when narrow, so a long name is cut short and doesn't push the table wider. */}
+                <td className="@max-4xl:w-full @max-4xl:max-w-0">
+                  <span className="flex items-center gap-2.5"><AppIcon repo={r} /><a href={`#/repo/${r.id}`} title={r.name} className="-my-1.5 min-w-0 truncate py-1.5 font-semibold hover:underline @4xl:max-w-52">{r.name}</a><Waiting n={waiting(r)} /></span>
+                  {about && <div className="mt-1 text-sm break-words text-soft">{about}</div>}
+                  <div className="mt-0.5 text-sm text-soft @4xl:hidden">{gitLine(r)}</div>
+                  {address && <div className="mt-1 @xl:hidden">{address}</div>}
+                </td>
+                <td className="whitespace-nowrap">
+                  <span className="flex items-center gap-2"><Dot state={s.tone} />{s.label}</span>
+                  {d && <span className="mt-1 block text-sm text-soft @2xl:hidden">{ago(d.createdAt)}</span>}
+                </td>
+                <td className="@max-xl:hidden">{address || <span className="text-soft">None</span>}</td>
+                <td className="whitespace-nowrap @max-2xl:hidden">{d ? ago(d.createdAt) : <span className="text-soft">Never</span>}</td>
+                <td className="@max-4xl:hidden">{gitLine(r)}</td>
+                <td className="@max-4xl:hidden">{r.github ? <a href={`https://github.com/${r.github}`} target="_blank" rel="noreferrer" title={r.github} className="link inline-flex max-w-30 items-center gap-1"><span className="truncate">{r.github.split("/")[1]}</span> <ExternalLink className="size-3.5 shrink-0" /></a> : <span className="text-soft">None</span>}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }

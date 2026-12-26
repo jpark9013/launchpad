@@ -1,32 +1,104 @@
-import type { Run, Stage } from "../server/types.ts";
+import type { HostedService, Repo, Run, Stage } from "../server/types.ts";
+import type { Tone } from "./bits.tsx";
 
 export type StepState = "done" | "now" | "failed" | "stopped" | "todo";
+export interface Step { name: string; state: StepState; /** A service that gets the code from GitHub. These share the last column. */ fans?: boolean }
 
-const NAMES: Partial<Record<Stage, string>> = { plan: "Plan", scaffold: "Set up", split: "Divide", team: "Team", build: "Build", check: "Check" };
-/** Everything between finished code and a working address is one step to whoever is watching: Deploy. These say which part of it is going on. */
+export const SERVICES: Record<HostedService, string> = { github: "GitHub", vercel: "Vercel", neon: "Neon", fly: "Fly.io" };
+const NAMES: Partial<Record<Stage, string>> = { plan: "Plan", scaffold: "Build", split: "Build", team: "Build", build: "Build", check: "Check" };
+const ASKED: Partial<Record<Stage, string>> = { plan: "Size it up", split: "Divide", team: "Team", build: "Answer" };
+/** What goes on between finished code and a working address. */
 export const PARTS: Partial<Record<Stage, string>> = { commit: "Saving to GitHub", database: "Setting up the database", hosting: "Getting the hosting ready", deploy: "Uploading and building", live: "Checking that it works" };
+const WORK: Partial<Record<Stage, string>> = { plan: "Planning", scaffold: "Setting up the app", split: "Dividing the work", team: "Agents are working side by side", build: "Writing the code", check: "Running the check" };
+/** The part of it that happens at the services. */
+const OUT = new Set<Stage>(["database", "hosting", "deploy", "live"]);
+
+const hostOf = (services: HostedService[] = []) => services.find((s) => s === "vercel" || s === "fly");
 
 /** Changes to Launchpad itself end in a pull request. Questions and plans don't build anything. */
-export const stageName = (run: Pick<Run, "mode" | "plan" | "stages">, s: Stage) =>
-  PARTS[s] ? (run.stages.includes("live") ? "Deploy" : "Pull request")
-  : run.mode === "ask" && s === "build" ? (run.plan ? "Write the plan" : "Answer")
-  : run.mode === "ask" && s === "plan" ? "Size it up"
-  : NAMES[s]!;
+export const stageName = (run: Pick<Run, "mode" | "plan" | "stages" | "services">, s: Stage) => {
+  if (PARTS[s]) {
+    if (!run.stages.includes("live")) return "Pull request";
+    const host = hostOf(run.services);
+    return s === "commit" ? "GitHub" : s === "database" ? "Neon" : host ? SERVICES[host] : "Deploy";
+  }
+  return run.mode !== "ask" ? NAMES[s]! : run.plan && s === "build" ? "Write the plan" : (ASKED[s] ?? NAMES[s]!);
+};
 
 /** What a part of deploying is doing. The detail is an address, or words of its own. */
 export const partOf = (s: Stage, detail?: string) => (detail && /^https?:/.test(detail) ? `Checking ${detail.replace(/^https?:\/\/|\/$/g, "")}` : PARTS[s] && !/ /.test(detail ?? "") ? PARTS[s] : detail);
 
-export function stepsOf(run: Pick<Run, "mode" | "plan" | "stages" | "stage" | "state">, passed: Set<Stage>): { name: string; state: StepState }[] {
-  const names = [...new Set(run.stages.map((s) => stageName(run, s)))];
-  const at = run.stage ? names.indexOf(stageName(run, run.stage)) : -1;
-  const ends = { running: "now", failed: "failed", cancelled: "stopped", succeeded: "done" } as const;
-  return names.map((name, i) => {
-    if (i === at) {
-      // A run can end well with the code saved but nothing online yet, such as before Vercel is connected.
-      const short = run.state === "succeeded" && name === "Deploy" && !passed.has("live");
-      return { name, state: short ? "stopped" : ends[run.state] };
-    }
+/** Kept runs from before `passed` was written down went through everything up to where they ended. */
+export const passedOf = (run: Pick<Run, "passed" | "stage" | "stages">) => new Set(run.passed ?? run.stages.slice(0, run.stage ? run.stages.indexOf(run.stage) + 1 : 0));
+
+/** Put the app online and changed no code, so it belongs in the deploy history and not in the chat. */
+export const onlyShips = (run: Pick<Run, "mode" | "auto" | "changed">) => run.mode === "ship" && !run.auto && !run.changed.length;
+
+/** Whether it got as far as trying to put the app online. The same rule as runs.deploys on the server. */
+export const triesToShip = (run: Pick<Run, "mode" | "passed" | "stage" | "stages">) => run.stages.includes("live") && (run.mode === "ship" || passedOf(run).has("commit"));
+
+/** Where a run puts the app. Kept runs from before that was written down go by what the app has now, if anything. */
+export function servicesOf(run: Pick<Run, "services" | "stages">, repo?: Pick<Repo, "flyApp" | "vercelProjectId" | "neonProjectId">): HostedService[] | undefined {
+  const host = repo?.flyApp ? "fly" : repo?.vercelProjectId ? "vercel" : null;
+  if (run.services || !host || !run.stages.includes("live")) return run.services;
+  return [...(run.stages.includes("commit") ? ["github" as const] : []), ...(repo?.neonProjectId && run.stages.includes("hosting") ? ["neon" as const] : []), host];
+}
+
+const ENDS = { running: "now", failed: "failed", cancelled: "stopped", succeeded: "done" } as const;
+
+/** The way from the plan to GitHub, and from there to each service. */
+export function stepsOf(run: Pick<Run, "mode" | "plan" | "stages" | "stage" | "state" | "services"> & { needs?: string[] }, passed: Set<Stage>): Step[] {
+  // Pressing Ship starts with finished code. If that has to be fixed after all, it goes through these too.
+  const extra = (["build", "check"] as Stage[]).filter((s) => !run.stages.includes(s) && (s === run.stage || passed.has(s)));
+  const stages = [...extra, ...run.stages];
+  const ships = stages.includes("live");
+  const path = [...new Set(stages.filter((s) => !OUT.has(s)).map((s) => stageName(run, s)))];
+  const out = Boolean(run.stage && OUT.has(run.stage));
+  const at = out ? path.length : run.stage ? path.indexOf(stageName(run, run.stage)) : -1;
+  const here = ENDS[run.state];
+
+  const steps = path.map((name, i): Step => {
     // Fixing a failed deploy goes back to an earlier step, so what comes after it is still to do.
-    return { name, state: i < at && run.stages.some((s) => passed.has(s) && stageName(run, s) === name) ? "done" : "todo" };
+    const state = i === at ? here : i < at && stages.some((s) => passed.has(s) && stageName(run, s) === name) ? "done" : "todo";
+    return { name, state: state === "done" && name === "GitHub" && run.needs?.includes("github") ? "stopped" : state };
   });
+  if (!ships) return steps;
+  const to = run.services?.filter((s) => s !== "github").map((s) => SERVICES[s]) ?? ["Deploy"];
+  return [...steps, ...to.map((name): Step => {
+    // A run can end well with the code pushed but nothing online yet, such as before Vercel is connected.
+    if (!out) return { name, fans: true, state: run.state === "succeeded" && path[at] === "GitHub" ? "stopped" : "todo" };
+    if (name !== "Neon") return { name, fans: true, state: here };
+    // The database is made while the hosting is. If that fails, the host is what the error is about, or stands for it.
+    if (run.stage === "deploy" || run.stage === "live") return { name, fans: true, state: passed.has("hosting") || passed.has("database") ? "done" : "todo" };
+    return { name, fans: true, state: here === "failed" ? "stopped" : here };
+  })];
+}
+
+/** What a run is doing, or which part of deploying it failed at. */
+export function lineOf(run: Pick<Run, "mode" | "state" | "stage" | "doing">) {
+  const { stage, doing = "" } = run;
+  if (run.state === "failed" && stage && PARTS[stage]) {
+    const part = partOf(stage, doing)!;
+    return `Failed at: ${part[0].toLowerCase() + part.slice(1)}`;
+  }
+  if (run.state !== "running" || run.mode === "ask") return "";
+  if (!stage) return "Getting started…";
+  // While setting up and building, the detail is only a name: the app's, then the model's.
+  const bare = stage === "scaffold" || (stage === "build" && !/ is /.test(doing));
+  return `${(!bare && partOf(stage, doing)) || WORK[stage]}…`;
+}
+
+/** What came of a run for the app itself, and which services it's on, in words. */
+export function outcomeOf(run: Run, repo?: Pick<Repo, "flyApp" | "vercelProjectId" | "neonProjectId">): { tone: Tone; said: string; to: string } {
+  const passed = passedOf(run);
+  const services = servicesOf(run, repo);
+  const to = (services ?? []).filter((s) => s !== "github").toReversed().map((s) => SERVICES[s]).join(" and ");
+  if (run.state === "running") return { tone: "busy", said: "Working", to };
+  if (run.state === "failed") return { tone: "bad", said: "Failed", to };
+  if (run.state === "cancelled") return { tone: "idle", said: "Stopped", to };
+  if (run.stages.includes("live") && passed.has("live")) return { tone: "ok", said: !run.stages.includes("commit") ? "Put back online" : passed.has("deploy") ? "Deployed" : "Restarted", to };
+  if (run.pull) return { tone: "ok", said: "Pull request opened", to };
+  if (!triesToShip(run)) return { tone: "ok", said: run.changed.length ? "Done" : "No files changed", to };
+  if (to || !services || run.needs.includes("github")) return { tone: "idle", said: "Not online yet", to };
+  return { tone: "ok", said: "Pushed to GitHub", to };
 }

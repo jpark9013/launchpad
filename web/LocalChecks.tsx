@@ -18,14 +18,13 @@ export function LocalChecks() {
     });
   };
   return (
-    <Section title="Local checks">
-      <p className="max-w-prose text-soft">Launchpad runs each app's check command here and watches live apps while it's open. Turning off GitHub Actions also stops any deployments that use those workflows.</p>
-      {data?.login ? <>
-        <p className="my-2 max-w-prose">{data.local ? "Launchpad turns off Actions before pushing to repos you own." : "Apply this to the apps you own here and to future pushes from Launchpad. Organization repos stay as they are."}</p>
+    <Section title="Local checks" note="Launchpad runs each app's check command here and watches live apps while it's open. Turning off GitHub Actions also stops any deployments that use those workflows.">
+      {!data ? !offline && <p className="text-soft">Loading…</p> : data.login ? <>
+        <p className="mb-3 max-w-prose">{data.local ? "Launchpad turns off Actions before pushing to repos you own." : "Apply this to the apps you own here and to future pushes from Launchpad. Organization repos stay as they are."}</p>
         <button className="btn" disabled={busy} onClick={apply}>{busy ? "Turning off Actions…" : data.local ? "Apply to all my repos here again" : "Turn off GitHub Actions"}</button>
-      </> : <p className="mt-2">Sign in to GitHub above to turn off Actions.</p>}
-      {data?.pending.length ? <Err>Actions may still run in {data.pending.join(", ")}. Check your GitHub permissions and apply again.</Err>
-        : result && <p role="status" className="mt-2">{result}</p>}
+      </> : <p>Sign in to GitHub above to turn off Actions.</p>}
+      <div className="mt-3 empty:hidden">{data?.pending.length ? <Err>Actions may still run in {data.pending.join(", ")}. Check your GitHub permissions and apply again.</Err>
+        : result && <p role="status">{result}</p>}</div>
       <Err>{error || offline || data?.watch}</Err>
     </Section>
   );

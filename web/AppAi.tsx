@@ -30,15 +30,15 @@ export function AppAi({ repo }: { repo: LiveRepo }) {
             <p className="font-medium">{data.gone ? "The key was deleted at OpenRouter, so free uses have stopped." : `On: ${data.daily} a day for each visitor`}</p>
             {data.limit !== null && data.left !== null && <p>{amount(data.limit - data.left)} of {amount(data.limit)} used{data.monthly ? " this month" : ". When it's gone, free uses stop until you approve a new amount"}.</p>}
             {data.limit === null && !data.gone && <p className="text-soft">OpenRouter didn't say how much has been used. Trying again.</p>}
-            <p className="flex flex-wrap gap-4">
-              <button className="link" disabled={busy} onClick={() => void act(async () => (await api("DELETE", path), await reload()))}>Turn off</button>
-              <a className="link" href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">Your OpenRouter keys</a>
+            <p className="flex flex-wrap items-center gap-x-5">
+              <button className="link min-h-9 disabled:opacity-50" disabled={busy} onClick={() => void act(async () => (await api("DELETE", path), await reload()))}>Turn off</button>
+              <a className="link inline-flex min-h-9 items-center" href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">Your OpenRouter keys</a>
             </p>
             <p className="max-w-prose text-soft">Changes here reach the live app the next time you press Ship. To stop free uses at once, delete the key at OpenRouter.</p>
           </div>
         )}
         {data.waiting ? <p className="mt-4">Approve it on the OpenRouter page that opened in your browser, and leave the limit as it is.{url && <> <a className="link" href={url} target="_blank" rel="noreferrer">Open it again</a></>}</p> : form}
-        <div className="mt-2"><Err>{error || data.error}</Err></div>
+        <div className="mt-3 empty:hidden"><Err>{error || data.error}</Err></div>
       </section>
       <section>
         <h2 className="text-base font-semibold">ChatGPT sign-in</h2>

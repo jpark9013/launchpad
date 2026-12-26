@@ -32,7 +32,7 @@ import { ABOUT, change, ready } from "./source.ts";
 import { refresh } from "./tracker.ts";
 import { inFull, inShort, tryOut } from "./tryout.ts";
 import { planApp, settle, sizeEdit, toTask, type Size } from "./triage.ts";
-import type { Access, Analysis, Attached, Candidate, Choice, Fault, Kind, Live, Mode, Note, Priority, Provider, Repo, Route, Run, RunEvent, Stage, TeamMember } from "./types.ts";
+import type { Access, Analysis, Attached, Candidate, Choice, Fault, HostedService, Kind, Live, Mode, Note, Priority, Provider, Repo, Route, Run, RunEvent, Stage, TeamMember } from "./types.ts";
 import { vault } from "./vault.ts";
 import { z } from "zod";
 
@@ -166,6 +166,7 @@ const PLAN: Record<Run["mode"], Stage[]> = {
   ship: ["commit", "hosting", "deploy", "live"],
 };
 const RECOVER: Stage[] = ["check", "build", ...PLAN.ship];
+const BACK: Stage[] = ["deploy", "live"];
 
 const blank = (): Run => ({
   id: randomUUID().slice(0, 12), repoId: null, mode: "edit", prompt: "", state: "running", stage: null, stages: [], route: null, startedAt: Date.now(), finishedAt: null, cost: 0, tokensIn: 0, tokensOut: 0,
@@ -189,10 +190,11 @@ export function start(req: RunRequest): Run {
   const planned = req.follows ? runs.get(req.follows) : undefined;
   if (req.follows && (!planned?.plan || !planned.summary || planned.repoId !== repo?.id)) throw new Error("That plan isn't there any more.");
   if (active.size >= 4) throw new Error("Four runs are already going. Wait for one to finish.");
+  const stages = req.back ? BACK : req.outage ? RECOVER : repo?.self && req.mode === "edit" ? [...PLAN.edit, "commit" as const] : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : req.mode === "ship" && repo?.checkCommand ? ["check" as const, ...PLAN.ship] : PLAN[req.mode];
   const run = runs.insert({
     ...blank(), repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, auto: req.auto, plan: req.plan, follows: req.follows, resumes: req.resumes,
     asked: { priority: req.priority, agents: req.agents, manual: req.manual, cap: req.cap, access: req.access, kind: req.kind },
-    stages: req.back ? ["deploy", "live"] : req.outage ? RECOVER : repo?.self && req.mode === "edit" ? [...PLAN.edit, "commit"] : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : req.mode === "ship" && repo?.checkCommand ? ["check", ...PLAN.ship] : PLAN[req.mode],
+    stages, services: req.back ? [req.back.host] : repo && stages.includes("live") ? servicesOf(repo) : undefined,
   });
   const abort = new AbortController();
   active.set(run.id, { abort, repoId: run.repoId });
@@ -251,7 +253,7 @@ class Job {
   }
   private stage(stage: Stage, detail?: string) {
     this.signal.throwIfAborted();
-    runs.update(this.id, { stage });
+    runs.update(this.id, { stage, doing: detail, passed: [...new Set([...(this.run.passed ?? []), stage])] });
     this.emit("stage", { stage, detail });
   }
   private notice(text: string, tone: "info" | "warn" | "error" = "info") {
@@ -359,7 +361,7 @@ class Job {
       neededSecrets: plan.secrets, analysis: null, status: null, acceptedFindings: [],
     });
     active.get(this.id)!.repoId = repo.id;
-    runs.update(this.id, { repoId: repo.id });
+    runs.update(this.id, { repoId: repo.id, services: servicesOf(repo) });
     await initRepo(dir);
     await installTemplate(repo.id, dir, this.signal, this.log);
     await commitAll(repo, "Start from the Launchpad template");
@@ -720,6 +722,7 @@ class Job {
     let plan = repo.analysis;
     // "container" is what older versions said before Fly.io was built in.
     if (!plan || (plan.target === "container" && !repo.template)) repo = repos.update(repo.id, { analysis: (plan = await analyze(repo.path)) });
+    runs.update(this.id, { services: servicesOf(repo) });
     if (hostOf(repo, plan) === "fly" || repo.template || plan.automatic || repo.host) await this.visitorsPay(repo);
     if (hostOf(repo, plan) === "fly") return this.shipToFly(repo, github);
     if (!repo.template && !plan.automatic && repo.host !== "vercel") {
@@ -947,6 +950,8 @@ class Job {
     // It's online from here on, whatever happens to the folder.
     remember(repo.id, to);
     repos.update(repo.id, { shipped: to.commit ?? undefined, setup: undefined });
+    // A deploy that never got anything online doesn't get the older version to its name.
+    if (this.req.back || this.run.commit) runs.update(this.id, { commit: to.commit ?? undefined });
     const problem = repo.liveUrl ? await this.confirmLive(repo, repo.liveUrl, null) : await this.confirmRunning(repo.flyApp!);
     if (problem) throw new Error(problem);
     // What was already wrong in it isn't news: nothing should set out to fix it again by itself.
@@ -987,7 +992,9 @@ class Job {
       this.down = Boolean(result.problem);
       const mayMend = (this.req.debug ?? settings.get("autoDebug", true)) && this.mended < 2;
       if (result.ok) {
-        repos.update(repo.id, { shipped: (await git(repo.path, ["rev-parse", "HEAD"])).trim() });
+        const commit = (await git(repo.path, ["rev-parse", "HEAD"])).trim();
+        repos.update(repo.id, { shipped: commit });
+        runs.update(this.id, { commit });
         const faults = page ? await this.tryIt(repos.get(repo.id)!) : [];
         const seen = repos.get(repo.id)!;
         this.worse = Boolean(had && this.good && keys().some((k) => !had!.has(k)));
@@ -1241,7 +1248,10 @@ export function noteFaults(repo: Repo, found: Fault[] | null, all = false): Faul
 }
 
 /** The person's choice first, then the template's own, then what the files call for. */
-const hostOf = (repo: Repo, plan: Analysis): "fly" | "vercel" => (repo.template ? (repo.template === "service" ? "fly" : "vercel") : (repo.host ?? (plan.target === "fly" && plan.automatic ? "fly" : "vercel")));
+const hostOf = (repo: Repo, plan: Analysis | null): "fly" | "vercel" => (repo.template ? (repo.template === "service" ? "fly" : "vercel") : (repo.host ?? (plan?.target === "fly" && plan.automatic ? "fly" : "vercel")));
+/** Everywhere shipping puts it. Only GitHub, when the rest is by hand or there's nothing to put online. */
+const servicesOf = (repo: Repo): HostedService[] =>
+  repo.template || repo.host || repo.analysis?.automatic ? ["github", ...(repo.template === "fullstack" || repo.neonProjectId ? ["neon" as const] : []), hostOf(repo, repo.analysis)] : ["github"];
 
 class GitError extends Error {}
 

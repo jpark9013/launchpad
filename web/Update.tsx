@@ -41,7 +41,7 @@ export function UpdateButton({ update: u }: { update: UpdateState }) {
 export function Updates() {
   const { about, reload } = useAbout();
   const { busy, error, act } = useAction();
-  if (!about) return null;
+  if (!about) return <Section title="Updates"><p className="text-soft">Loading…</p></Section>;
   const u = about.update;
   return (
     <Section title="Updates">
@@ -51,10 +51,10 @@ export function Updates() {
           ? <button className="btn" disabled={busy} onClick={() => void act(async () => (await api("POST", "/api/update/check"), await reload()))}>{busy ? "Checking…" : "Check now"}</button>
           : <UpdateButton update={u} />}
       </div>
-      <Err>{error}</Err>
+      <div className="mt-2 empty:hidden"><Err>{error}</Err></div>
       <label className="mt-4 flex items-start gap-3">
         <input type="checkbox" className="mt-1 size-4 accent-ink" checked={about.automatic} disabled={busy} onChange={(e) => void act(async () => (await api("PUT", "/api/prefs", { autoUpdate: e.target.checked }), await reload()))} />
-        <span><span className="font-medium">Update by itself</span><span className="block max-w-prose text-soft">Downloads new versions in the background and puts them in place when you quit, or right away when you press Restart to update.</span></span>
+        <span><span className="font-medium">Update by itself</span><span className="mt-0.5 block max-w-prose text-soft">Downloads new versions in the background and puts them in place when you quit, or right away when you press Restart to update.</span></span>
       </label>
     </Section>
   );

@@ -1,5 +1,5 @@
 import { ArrowLeft, Bug, Check, ChevronRight, Rocket, Square, ThumbsDown, ThumbsUp, Undo2, X, Play } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import Markdown from "react-markdown";
 import { onPlan, PLANS } from "../server/plans.ts";
 import type { Stage, TeamMember } from "../server/types.ts";
@@ -17,6 +17,60 @@ const VERBS: Record<string, string> = { list_files: "Listed files", read_file: "
 
 /** One line for the latest thing a run did. */
 export const stepLine = (e: RunEvent | null) => (e?.type === "tool" ? `${VERBS[e.data.name] ?? e.data.name} ${e.data.detail}` : e?.type === "stage" ? (e.data.stage === "build" ? "Getting started" : (partOf(e.data.stage, e.data.detail) ?? "")) : e?.type === "note" ? "Read what you added" : "");
+
+/** A row of tabs. It's one stop for the Tab key, and arrow keys move along it. */
+export function Tabs<T extends string>({ tabs, tab, set, className = "" }: { tabs: readonly T[]; tab: T; set: (t: T) => void; className?: string }) {
+  const key = (e: KeyboardEvent<HTMLDivElement>) => {
+    const at = tabs.indexOf(tab);
+    const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const n = (to + tabs.length) % tabs.length;
+    set(tabs[n]);
+    (e.currentTarget.children[n] as HTMLElement).focus();
+  };
+  return (
+    <div className={`tabs ${className}`} onWheel={(e) => void (e.currentTarget.scrollLeft += e.deltaY)}>
+      <div className="flex w-max gap-5" role="tablist" onKeyDown={key}>
+        {tabs.map((t) => <button key={t} role="tab" aria-selected={tab === t} tabIndex={tab === t ? 0 : -1} className="tab" onClick={(e) => (set(t), e.currentTarget.scrollIntoView({ block: "nearest", inline: "center" }))}>{t}</button>)}
+      </div>
+    </div>
+  );
+}
+
+/** Keeps the newest in view for a reader who's at the bottom, and leaves everyone else where they are. `open` starts a pane there. */
+export function useFollow(on: boolean, open = false) {
+  const inner = useRef<HTMLDivElement>(null);
+  const end = useRef(open);
+  useEffect(() => {
+    const el = inner.current;
+    if (!on || !el) return;
+    const pane = el.closest("[data-scroll]");
+    // On a narrow screen the whole page scrolls instead, and opens at its top.
+    const box = () => (pane && getComputedStyle(pane).overflowY === "auto" ? pane : document.scrollingElement!);
+    if (box() !== pane) end.current = false;
+    let was = 0;
+    const look = () => {
+      if (!el.clientHeight) return; // behind another tab
+      const { scrollTop, clientHeight, scrollHeight } = box();
+      // Only scrolling up leaves the bottom. More text arriving doesn't.
+      if (scrollTop + clientHeight > scrollHeight - 40) end.current = true;
+      else if (scrollTop < was) end.current = false;
+      was = scrollTop;
+    };
+    look();
+    document.addEventListener("scroll", look, { capture: true, passive: true });
+    const watch = new ResizeObserver(() => {
+      if (!el.clientHeight || !end.current) return;
+      box().scrollTop = box().scrollHeight;
+      was = box().scrollTop;
+    });
+    watch.observe(el);
+    if (pane) watch.observe(pane);
+    return () => (document.removeEventListener("scroll", look, { capture: true }), watch.disconnect());
+  }, [on]);
+  return { inner, toEnd: () => void (end.current = true) };
+}
 
 type Block =
   | { kind: "text"; key: number; text: string }
@@ -65,27 +119,17 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
   const { data, reload } = usePoll<{ run: Run | null }>(`/api/runs/${id}`, 2500);
   const events = useRunEvents(id, () => (void reload(), onChange()));
   const { lead, members } = useMemo(() => group(events), [events]);
-  const [tab, setTab] = useState<"work" | "changes">("work");
+  const [tab, setTab] = useState<"Work" | "Changes">("Work");
   const { busy, error, act } = useAction();
-  const end = useRef<HTMLDivElement>(null);
   const run = data?.run;
   const running = run?.state === "running";
-
-  // Follow the output only while the reader is already at the bottom.
-  useEffect(() => {
-    const inner = end.current?.closest("[data-scroll]");
-    // On a narrow screen the whole page scrolls instead.
-    const box = inner && getComputedStyle(inner).overflowY === "auto" ? inner : document.scrollingElement;
-    if (running && box && box.scrollTop + box.clientHeight > box.scrollHeight - 260) box.scrollTop = box.scrollHeight;
-  }, [lead, running]);
+  const { inner } = useFollow(running && !inThread); // the conversation does its own following
 
   if (!run) return <p className="text-soft">{data ? "That run no longer exists." : "Loading…"}</p>;
-  const passed = new Set(events.flatMap((e) => (e.type === "stage" ? [e.data.stage] : [])));
-  const latest = events.findLast((e) => e.type === "stage");
   const elapsed = ((run.finishedAt ?? Date.now()) - run.startedAt) / 60_000;
 
   return (
-    <article>
+    <article ref={inner}>
       {!inThread && <header>
         <a href={repo ? `#/repo/${repo.id}` : "#/"} className="btn"><ArrowLeft className="size-4" /> {repo ? `Back to ${repo.name}` : "All apps"}</a>
         <h1 className="mt-4 line-clamp-4 max-w-prose text-xl font-semibold whitespace-pre-wrap">{run.prompt || "Ship the current version"}</h1>
@@ -93,10 +137,11 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
       </header>}
 
       {run.pull && <p className="mt-4"><a className="btn-go" href={run.pull} target="_blank" rel="noreferrer">Look over the fix on GitHub</a></p>}
-      <div className="sticky top-0 z-10 -mx-2 mt-3 border-b border-line bg-bg px-2 py-3">
-      <Flow run={run} passed={passed} detail={latest?.type === "stage" ? latest.data.detail : undefined} />
+      <div className={`sticky top-0 z-10 border-b border-line bg-bg py-2 ${inThread ? "" : "mt-3"}`}>
+      {/* In an app, the steps are across the top of its page. */}
+      {!repo && <div className="pt-1 pb-3"><Flow run={run} /></div>}
 
-      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-soft">
+      <div className="flex min-h-9 flex-wrap items-center gap-x-5 gap-y-1 text-soft">
         {run.auto && <span>{run.auto === "review" ? "Reviewer" : "Auto-debug"}</span>}
         {run.route && <span>{run.team ? `${run.team.length} agents led by ` : ""}{run.route.chosen.label}, {run.route.chosen.effort} effort</span>}
         <span>{minutes(elapsed)}</span>
@@ -125,19 +170,12 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
 
       <Then run={run} repo={repo} onChange={onChange} />
 
-      {run.snapshot && (
-        <div className="mt-6 flex gap-5 border-b border-line" role="tablist">
-          {(["work", "changes"] as const).map((t) => (
-            <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className="-mb-px border-b-2 border-transparent pb-2 font-medium text-soft aria-selected:border-ink aria-selected:text-ink">{t === "work" ? "Work" : "Changes"}</button>
-          ))}
-        </div>
-      )}
-      {tab === "changes" ? <Diff id={id} version={run.after} /> : (
+      {run.snapshot && <Tabs className="mt-4" tabs={["Work", "Changes"]} tab={tab} set={setTab} />}
+      {tab === "Changes" ? <Diff id={id} version={run.after} /> : (
         <div className="mt-5 space-y-4" aria-live="off">
           <Blocks blocks={lead} team={<Team members={run.team ?? []} blocks={members} live={running} />} />
           {running && run.stage !== "team" && <p className="flex items-center gap-2 text-soft"><span className="pulsing size-2 rounded-full bg-ink" />{stageName(run, run.stage ?? "plan")}…</p>}
           {!running && run.next && <p><a href={`#/run/${run.next}`} className="link font-medium">What you added near the end carried on as its own request</a></p>}
-          <div ref={end} />
         </div>
       )}
       {running && !inThread && run.mode !== "ship" && <div className="mt-8"><Steer run={run} onChange={reload} /></div>}
@@ -150,7 +188,7 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
   );
 }
 
-/** What a finished run leaves to do: open the app, debug it, ship it, connect something, or carry out its plan. */
+/** What a finished run leaves to do: open the app, debug it, ship it, or carry out its plan. What it still needs connected is said at the top of the page. */
 export function Then({ run, repo, onChange }: { run: Run; repo?: LiveRepo; onChange: () => void }) {
   const { busy, error, act } = useAction();
   if (run.state === "running") return null;
@@ -168,11 +206,9 @@ export function Then({ run, repo, onChange }: { run: Run; repo?: LiveRepo; onCha
     go(`/repo/${repo.id}`);
   });
   const dirty = repo.status?.dirty ?? 0;
-  const connect = run.needs.map((n) => ({ vercel: "Vercel", neon: "Neon", fly: "Fly.io", github: "GitHub" })[n]).filter(Boolean);
   return (
     <>
       {run.url && <div className="mt-5"><Share repoId={repo.id} url={run.url} /></div>}
-      {connect.length > 0 && <p className="mt-5 rounded-md border border-line bg-panel px-4 py-3">The app is built but not online yet. Connect {connect.join(" and ")} in <a href="#/settings" className="link font-medium">Settings</a>, then press Ship.</p>}
       {unfinished}
       {!repo.busy && run.state === "failed" && run.mode === "ship" && (
         <Next text="Debug tries the deploy again, reads the log if it still fails, and fixes the cause." button={<><Bug className="size-4" /> Debug</>} busy={busy} onClick={() => send({ mode: "ship", prompt: DEBUG, debug: true })} />

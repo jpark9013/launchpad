@@ -247,6 +247,13 @@ export interface Run {
   state: RunState;
   stage: Stage | null;
   stages: Stage[];
+  /** The stages it got to, and what the current one is doing. Runs from before these were kept have neither. */
+  passed?: Stage[];
+  doing?: string;
+  /** Where it puts the app: GitHub, then each service that gets it from there. */
+  services?: HostedService[];
+  /** The commit it put online. */
+  commit?: string;
   route: Route | null;
   startedAt: number;
   finishedAt: number | null;
