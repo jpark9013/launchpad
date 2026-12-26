@@ -82,7 +82,8 @@ export interface Repo {
   /** Left out, the choice in Settings applies. */
   review?: Review | null;
   /** The last look: when, at which code, about what, and how many in a row found the code unchanged. */
-  reviewed?: { at: number; code: string; topic: number; same: number };
+  /** The last look: when, at which commit, and what the one before had seen. */
+  reviewed?: { at: number; commit?: string; before?: string };
   /** Whether it was working when last seen so, since when it isn't, and when it was last put right by itself. */
   up?: boolean;
   downAt?: number | null;

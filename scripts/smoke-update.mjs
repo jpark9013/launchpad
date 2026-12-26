@@ -83,7 +83,7 @@ else process.exit(1);`);
   assert.throws(() => process.kill(/** @type {number} */ (pid), 0), `${kind}: the old one is still running`);
   if (target && !WINDOWS) for (const left of [".new", ".old"]) assert.ok(!existsSync(target + left), `${kind}: ${left} was left behind`);
   // Only the copy this test started: found by its own folder.
-  if (WINDOWS) run("taskkill", "/F", "/T", "/IM", "Launchpad.exe");
+  if (WINDOWS) try { run("taskkill", "/F", "/T", "/IM", "Launchpad.exe"); } catch { /* some end with their parent before their turn */ }
   else {
     const ours = run("ps", "-axo", "pid=,command=").split("\n").filter((l) => l.includes(kind === "mac" ? exe : "--no-sandbox") && !l.includes("--type=") && !l.includes("smoke-update"));
     for (const l of ours) try { process.kill(Number(l.trim().split(" ")[0]), "SIGTERM"); } catch { /* gone with its parent */ }

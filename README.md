@@ -61,7 +61,7 @@ This all happens while Launchpad is open, and shows up in the app's conversation
 
 Only when something is found does it act, cheapest first. A crashed program is restarted. An app that Launchpad would now set up differently is deployed again as it is. Then a low-cost model gets the few lines of the log that matter, and if its fix doesn't hold, a stronger one that hears what the first tried. It stops after two tries, doesn't work on the same fault twice, and doesn't touch your code while the folder has changes that aren't online yet. A missing secret is reported without asking a model at all. With the switch off you still see what was found, with a **Debug** button.
 
-**Reviewer**, per app or for all of them in Settings, has a model other than the one that built the app look it over every few hours, day or week: for bugs, then security, then how it is to use, then simplicity. It either suggests or makes the changes. It holds off when your AI limits are low and stops after a full round until the code changes. Pause it on the app's page, or all of them under **Running and limits**.
+**Reviewer**, per app or for all of them in Settings, has a model other than the one that built the app look it over for bugs, security, ease of use and simplicity. After the first look it only reads what changed since, at most every few hours, day or week, and skips small changes. It uses your ChatGPT plan if you're signed in; otherwise a look stops at 50¢, and so does making the changes. It either suggests or makes them, and holds off when your AI limits are low. Pause it on the app's page, or all of them under **Running and limits**.
 
 **Instructions for every app**, in Settings, go to every model in every app, such as how the design should and shouldn't look.
 

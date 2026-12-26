@@ -24,7 +24,14 @@ const PLANNING = `You are planning a change, not making it: your tools are read-
 
 Start with one or two sentences on the approach. Then number the steps, each naming the files it touches and what changes in them. End with how you'd check it works, and any decision the person should make first, with your recommendation. Keep it as short as the change allows. Someone else will carry it out from your words alone.`;
 
-export function systemFor(repo: Repo, mode: Run["mode"], plan = false) {
+const REVIEWING = `You are looking over an app that another model built. Your tools are read-only. Look for what would go wrong for someone using it, who could see or change what they shouldn't, steps and screens that are confusing or missing, and code or packages that could go.
+
+This has a small budget. Go to the likeliest trouble spots instead of reading everything, and stop as soon as you have up to three findings that the code itself makes certain. Leave out matters of taste and anything suggested or done before.
+
+Reply with the findings only, worst first, as one small change that someone else can make from your words alone: the file, what goes wrong and what to change. If nothing is worth changing, reply only: Nothing worth changing.`;
+
+export function systemFor(repo: Repo, mode: Run["mode"], plan = false, review = false) {
+  if (plan && review) return `${core()}\n\n${REVIEWING}`;
   if (plan) return `${core()}\n\n${PLANNING}`;
   if (mode === "ask") return `${core()}\n\nThis is a question, and your tools are read-only. Answer it directly in Markdown, naming the files you relied on.`;
   const gate = repo.template

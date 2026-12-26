@@ -134,12 +134,19 @@ export function crews(task: Task, parts: number, providers: Provider[], priority
   return out;
 }
 
-/** Everything the builder's own company makes, or failing that the builder's own model: whoever is left sees it differently. */
-export function otherEyes(builder: { provider: Provider; model: string }, providers: Provider[]): Set<string> {
+/**
+ * Who looks an app over: a model that didn't build it. One that comes with a plan costs nothing
+ * extra, so it goes first; then another company's, the cheapest that's good enough. Medium effort,
+ * because the highest once spent $5 on one app without finishing.
+ */
+export function secondOpinion(builder: { provider: Provider; model: string } | undefined, providers: Provider[]): Manual | null {
   const maker = (p: Provider) => (p === "chatgpt" ? "openai" : p);
-  const all = MODELS.filter((m) => providers.includes(m.provider));
-  const same = [all.filter((m) => maker(m.provider) === maker(builder.provider)), all.filter((m) => m.id === builder.model)].find((s) => s.length < all.length) ?? [];
-  return new Set(same.flatMap((m) => Object.keys(m.ability).map((e) => `${m.id}:${e}`)));
+  const price = (m: Model) => (m.provider === "chatgpt" ? 0 : m.price.in + m.price.out);
+  const good = MODELS.filter((m) => providers.includes(m.provider) && (m.ability.medium ?? 0) >= 50);
+  const kin = (m: Model) => Number(price(m) > 0 && builder !== undefined && maker(m.provider) === maker(builder.provider));
+  const others = good.filter((m) => m.id !== builder?.model);
+  const [m] = (others.length ? others : good).sort((a, b) => Number(price(a) > 0) - Number(price(b) > 0) || kin(a) - kin(b) || price(a) - price(b) || b.ability.medium! - a.ability.medium!);
+  return m ? { provider: m.provider, model: m.id, effort: "medium" } : null;
 }
 
 export interface Manual { model: string; provider: Provider; effort?: Effort }
