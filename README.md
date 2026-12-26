@@ -111,9 +111,16 @@ Both are at the top of the page of any app that's online. The **Services** tab d
 
 ## AI inside your apps
 
-An app never uses AI on your account, because then strangers could spend your money. Generated web apps have a ready-made sign-in (`lib/ai.ts`) where each visitor connects their own [OpenRouter](https://openrouter.ai) account, which covers Claude, OpenAI and Gemini models. In other repos, models are told to build the same OpenRouter sign-in rather than ask people for keys, unless you ask for something else. Claude and Gemini don't let other sites use a visitor's subscription, and OpenAI does so for hosted sites only with its approval.
+An app doesn't use AI on your account, because then strangers could spend your money. Generated web apps have a ready-made sign-in (`lib/ai.ts`) with two choices and nothing to paste:
 
-It holds in the other direction too: you can't use a visitor's AI account for anything but answering what they just asked. Their key stays encrypted on their own device, Launchpad keeps no copy of the secret that opens it, and it runs out after 30 days. AI refuses to run from a page load, another site or a schedule, one request can't ask for more than 16,000 tokens, and each visitor sets a spending limit when signing in. In web apps made here, code that touches the key, or reaches an AI service any way but `lib/ai.ts`, isn't deployed.
+- **ChatGPT** uses the plan a visitor already has, and is used first when they're signed in with both. OpenAI has to [approve each public website](https://openai.com/form/sign-in-with-chatgpt-interest/) before it may offer this, so the button stays hidden until you save the client ID OpenAI gives you as `CHATGPT_CLIENT_ID` under Secrets.
+- **OpenRouter** works right away. It covers Claude, OpenAI and Gemini models, and the visitor pays there for what they use. It also takes over when a visitor's ChatGPT plan is at its limit, if they signed in with both.
+
+In other repos, models are told to offer the same two choices rather than ask people for keys, unless you ask for something else.
+
+The one exception is **free uses**, off until you turn them on in the app's **AI** tab: a few a day for visitors who haven't signed in, on your OpenRouter credit. You approve a key for that app on OpenRouter's page, and Launchpad keeps it only if OpenRouter itself will stop it at the amount you chose. That amount is a total, unless you set the key to renew monthly in OpenRouter's settings. The daily count per visitor is a courtesy that someone determined can get around; the amount isn't.
+
+It holds in the other direction too: you can't use a visitor's AI account for anything but answering what they just asked. Their sign-in stays encrypted on their own device, Launchpad keeps no copy of the secret that opens it, and it runs out after 30 days. AI refuses to run from a page load, another site or a schedule. On OpenRouter, one request can't ask for more than 16,000 tokens and each visitor sets a spending limit when signing in. In web apps made here, code that touches the sign-in, or reaches an AI service any way but `lib/ai.ts`, isn't deployed.
 
 `server/guardrail.ts` enforces the first rule for every repo, imported ones too: Launchpad won't store an AI key for an app, sends a model's work back if it uses one, and won't deploy code that reads one or relies on Vercel's AI Gateway. It works by recognising names, key formats and common libraries, so code that hides a key on purpose could get past it, and so could an app you deploy without Launchpad.
 

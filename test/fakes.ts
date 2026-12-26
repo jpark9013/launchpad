@@ -10,7 +10,7 @@ export interface Turn {
 export type Script = (turn: { provider: string; model: string; body: any; n: number }) => Turn | Promise<Turn>;
 
 export async function fakes(script: Script, plan: () => object) {
-  const seen = { requests: [] as { path: string; method: string; body: any }[], uploads: new Map<string, string>(), env: {} as Record<string, string>, fly: { apps: ["taken"], secrets: {} as Record<string, string | null>, state: "started", events: [] as object[], image: () => undefined as string | undefined, auth: new Set<string>() }, gone: [] as string[], power: [] as string[], limits: {} as Record<string, string>, siteHeaders: { "content-type": "text/html" } as Record<string, string>, site: {} as Record<string, [number, string]>, envTargets: [] as any[], deploys: [] as any[], online: "", promoted: [] as string[], models: [] as string[] };
+  const seen = { requests: [] as { path: string; method: string; body: any }[], uploads: new Map<string, string>(), env: {} as Record<string, string>, fly: { apps: ["taken"], secrets: {} as Record<string, string | null>, state: "started", events: [] as object[], image: () => undefined as string | undefined, auth: new Set<string>() }, gone: [] as string[], power: [] as string[], limits: {} as Record<string, string>, siteHeaders: { "content-type": "text/html" } as Record<string, string>, site: {} as Record<string, [number, string]>, envTargets: [] as any[], deploys: [] as any[], online: "", promoted: [] as string[], models: [] as string[], openrouter: { limit: 5 as number | null, left: 5 } };
   let n = 0;
   let failBuilds = 0;
   const read = async (q: IncomingMessage) => {
@@ -69,6 +69,8 @@ export async function fakes(script: Script, plan: () => object) {
     }
     if (/:generateContent$/.test(p)) return json({ candidates: [{ content: { role: "model", parts: [{ text: JSON.stringify(plan()) }] }, finishReason: "STOP" }] });
 
+    if (p === "/openrouter/api/v1/auth/keys") return body.code === "good" ? json({ key: "sk-or-v1-madeforthisapp0123456789" }) : json({ error: { message: "Invalid code" } }, 403);
+    if (p === "/openrouter/api/v1/key") return json({ data: { limit: seen.openrouter.limit, limit_remaining: seen.openrouter.left, limit_reset: null } });
     if (p === "/neon/users/me/organizations") return json({ organizations: [{ id: "org-1", name: "me" }] });
     if (p === "/neon/users/me") return json({ email: "tester" });
     if (p === "/neon/projects" && q.method === "GET") return json({ projects: [{ id: "neon-1", name: "shop" }] });

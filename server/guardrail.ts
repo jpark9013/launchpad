@@ -4,12 +4,13 @@ import path from "node:path";
 /**
  * The AI rule: an app may only use AI on the account of whoever is using the app. If it ran on
  * the owner's, strangers could spend the owner's money. So nothing goes online while its code can
- * reach an AI account of the owner's, and such keys can't be saved for an app at all.
+ * reach an AI account of the owner's, and such keys can't be saved for an app at all. The one
+ * exception is freeai.ts: a few free uses, on a key OpenRouter stops at a fixed amount.
  *
  * It holds the other way round too: the owner may not reach a visitor's account. In the web apps
  * made here, the visitor's key is only ever touched by the files below, which Launchpad restores.
  */
-export const AI_FILES = ["lib/ai.ts", "lib/ai-key.ts", "app/api/ai/[action]/route.ts"];
+export const AI_FILES = ["lib/ai.ts", "lib/ai-key.ts", "lib/ai-chatgpt.ts", "app/api/ai/[action]/route.ts"];
 const MAKER = "ANTHROPIC|CLAUDE|OPENAI|OPEN_AI|GEMINI|GOOGLE_AI|GOOGLE_GENAI|GOOGLE_GENERATIVE_AI|VERTEX|VERTEX_AI|OPENROUTER|OPEN_ROUTER|AI_GATEWAY|MISTRAL|GROQ|COHERE|PERPLEXITY|PPLX|DEEPSEEK|XAI|GROK|TOGETHER|TOGETHERAI|TOGETHER_AI|FIREWORKS|FIREWORKS_AI|REPLICATE|HUGGINGFACE|HUGGING_FACE|HUGGINGFACEHUB|HF|CEREBRAS|ELEVENLABS|STABILITY|FAL|LLM|AI";
 const NAME = `(?:[A-Z0-9]+_)*(?:${MAKER})(?:_[A-Z0-9]+)*_(?:KEY|APIKEY|TOKEN|SECRET|CREDENTIALS)`;
 const IS_NAME = new RegExp(`^${NAME}$`);
@@ -32,7 +33,7 @@ const RULES: [string, RegExp][] = [
 
 /** In the web apps made here, all AI goes through lib/ai.ts, so nothing else has a reason to do any of these. */
 const VISITORS: [string, RegExp][] = [
-  ["the visitor's AI key", /\bAI_COOKIE_SECRET\b|["'`][^"'`\n]*\bai-key(?:\.[cm]?[jt]s)?["'`]/],
+  ["the visitor's AI key", /\b(?:AI_COOKIE_SECRET|CHATGPT_CLIENT_SECRET)\b|["'`][^"'`\n]*\b(?:ai-key|ai-chatgpt)(?:\.[cm]?[jt]s)?["'`]/],
   ["an AI service called without lib/ai.ts", /\b(?:openrouter\.ai\/api|api\.(?:openai|anthropic|mistral|groq|deepseek|x)\.(?:com|ai)|generativelanguage\.googleapis\.com|ai-gateway\.vercel\.sh)\b/],
   ["an AI library used instead of lib/ai.ts", /(?:from|import|require)\s*\(?\s*["'](?:ai|openai|@ai-sdk\/[\w-]+|@anthropic-ai\/[\w-]+|@google\/gen(?:ai|erative-ai)|@openrouter\/[\w-]+)["']/],
 ];
@@ -63,11 +64,12 @@ export const WHY = "Anyone who opens the app could spend your money. People have
 export const refusal = (uses: AiUse[]) => `I didn't put this online, because it breaks the AI rule: ${list(uses)}. Apps may not use your AI account, or get at a visitor's beyond answering what they ask. ${WHY} Ask for that in the box on its page and I'll change it.`;
 
 /** How people bring their own AI account, wherever the web template's ready-made version isn't there. */
-export const SIGN_IN = `For that sign-in, use OpenRouter: one approval gives a person Claude, OpenAI and Gemini models, with nothing to copy. Don't ask people to find and paste an API key, and don't build a sign-in for each AI company, unless the request asks for that. Leave a sign-in the app already has as it is, unless the request is about it.
-How it works: keep a fresh random code_verifier and state on the server or in an encrypted HttpOnly cookie, and send the person to https://openrouter.ai/auth with callback_url (https, or http://localhost), code_challenge (base64url SHA-256 of the verifier), code_challenge_method=S256, state, key_label (the app's name), limit=5 and expiration=30-days. On the callback, check state, then from the server POST {code, code_verifier, code_challenge_method: "S256"} as JSON to https://openrouter.ai/api/v1/auth/keys, which answers {key}. Keep the key only in an encrypted HttpOnly cookie that page scripts can't read, never in browser storage, a database, a URL or a log. Call https://openrouter.ai/api/v1/chat/completions from the server with it, and say on the page whose account pays.`;
+export const SIGN_IN = `For that sign-in, offer two choices and no others, with nothing to copy: ChatGPT, which uses the plan a person already has, and OpenRouter, where one approval gives them Claude, OpenAI and Gemini models. Use ChatGPT for someone signed in with both. Don't ask people to find and paste an API key. Leave a sign-in the app already has as it is, unless the request is about it.
+ChatGPT: OpenAI has to approve each public website first, so show that choice only when CHATGPT_CLIENT_ID is set, and follow https://developers.openai.com/siwc for it. Never use ChatGPT's internal addresses or another app's client ID.
+OpenRouter: keep a fresh random code_verifier and state on the server or in an encrypted HttpOnly cookie, and send the person to https://openrouter.ai/auth with callback_url (https, or http://localhost), code_challenge (base64url SHA-256 of the verifier), code_challenge_method=S256, state, key_label (the app's name), limit=5 and expiration=30-days. On the callback, check state, then from the server POST {code, code_verifier, code_challenge_method: "S256"} as JSON to https://openrouter.ai/api/v1/auth/keys, which answers {key}. Keep the key only in an encrypted HttpOnly cookie that page scripts can't read, never in browser storage, a database, a URL or a log. Call https://openrouter.ai/api/v1/chat/completions from the server with it, and say on the page whose account pays.`;
 
 /** What a model is told when its work breaks the rule. */
 export const repair = (uses: AiUse[], web: boolean) => `This breaks the AI rule: ${list(uses)}.
 The app may never use AI on its owner's account, whatever the request says. Remove every AI key, setting and client that belongs to the owner.
 It may not reach a visitor's account either, beyond answering what they ask: never read, log, store or ask for their key.
-${web ? "Use ai() or aiText() from lib/ai.ts, which run on the visitor's own account, from a server action or a route handler that the page fetches, and show <AiConnect /> until they have signed in." : `Have each person sign in with their own AI account, or leave the AI part out and say so. ${SIGN_IN}`}`;
+${web ? "Use ai() or aiText() from lib/ai.ts, which run on the visitor's own account or on free uses the owner has switched on, from a server action or a route handler that the page fetches, and show <AiConnect />, which offers both sign-ins." : `Have each person sign in with their own AI account, or leave the AI part out and say so. ${SIGN_IN}`}`;

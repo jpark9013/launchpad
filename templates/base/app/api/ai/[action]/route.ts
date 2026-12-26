@@ -1,14 +1,16 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
-import { COOKIE, cookieOptions, DAYS, seal, unseal } from "@/lib/ai-key";
+import { chatgptOffered, redeem, revoke, signInUrl, type Plan } from "@/lib/ai-chatgpt";
+import { CHATGPT, COOKIE, cookieOptions, DAYS, readLong, seal, unseal, writeLong } from "@/lib/ai-key";
 
-/** The visitor signs in with their own AI account: connect, callback, disconnect. See lib/ai.ts. */
+/** The visitor signs in with their own AI account: connect, callback, chatgpt (its callback), disconnect. See lib/ai.ts. */
 const PENDING = "ai_pending";
 const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 /** Only a page of this site. */
 const local = (path: string | null) => (path && /^\/(?![/\\])[^\\\r\n]*$/.test(path) ? path : "/");
 const none = () => NextResponse.json({ error: "Not found" }, { status: 404 });
 type Context = { params: Promise<{ action: string }> };
+interface Pending { with: "chatgpt" | "openrouter"; verifier: string; state: string; nonce: string; back: string }
 
 export async function GET(req: NextRequest, { params }: Context) {
   const { action } = await params;
@@ -16,36 +18,44 @@ export async function GET(req: NextRequest, { params }: Context) {
   const site = req.headers.get("host") ? `${process.env.VERCEL ? "https" : "http"}://${req.headers.get("host")}` : req.nextUrl.origin;
 
   if (action === "connect") {
-    const verifier = randomBytes(32).toString("base64url");
-    const state = randomBytes(16).toString("base64url");
-    const to = new URL("https://openrouter.ai/auth");
-    to.search = new URLSearchParams({
-      callback_url: `${site}/api/ai/callback`,
-      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-      code_challenge_method: "S256",
-      state,
-      key_label: "__APP_NAME__",
-      // Starting values. The visitor can change both on OpenRouter's page.
-      limit: "5",
-      expiration: `${DAYS}-days`,
-    }).toString();
+    const chatgpt = q.get("with") === "chatgpt";
+    if (chatgpt && !chatgptOffered()) return none();
+    const random = () => randomBytes(32).toString("base64url");
+    const pending: Pending = { with: chatgpt ? "chatgpt" : "openrouter", verifier: random(), state: random(), nonce: random(), back: local(q.get("back")) };
+    const challenge = createHash("sha256").update(pending.verifier).digest("base64url");
+    const to = chatgpt
+      ? signInUrl({ redirect: `${site}/api/ai/chatgpt`, state: pending.state, nonce: pending.nonce, challenge })
+      : `https://openrouter.ai/auth?${new URLSearchParams({
+          callback_url: `${site}/api/ai/callback`,
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+          state: pending.state,
+          key_label: "__APP_NAME__",
+          // Starting values. The visitor can change both on OpenRouter's page.
+          limit: "5",
+          expiration: `${DAYS}-days`,
+        })}`;
     const res = NextResponse.redirect(to, 303);
-    res.cookies.set(PENDING, seal(JSON.stringify({ verifier, state, back: local(q.get("back")) })), cookieOptions(600));
+    res.cookies.set(PENDING, seal(JSON.stringify(pending)), cookieOptions(600));
     return res;
   }
 
-  if (action === "callback") {
-    const pending = JSON.parse(unseal(req.cookies.get(PENDING)?.value) ?? "null") as { verifier: string; state: string; back: string } | null;
+  if (action === "callback" || action === "chatgpt") {
+    const pending = JSON.parse(unseal(req.cookies.get(PENDING)?.value) ?? "null") as Pending | null;
     const back = new URL(pending?.back ?? "/", site);
     const code = q.get("code");
-    let ok = false;
-    const res = () => {
-      if (!ok) back.searchParams.set("ai", "failed");
-      const r = NextResponse.redirect(back, 303);
-      r.cookies.delete(PENDING);
-      return r;
+    const finish = (save?: (res: NextResponse) => void) => {
+      if (!save) back.searchParams.set("ai", "failed");
+      const res = NextResponse.redirect(back, 303);
+      res.cookies.delete(PENDING);
+      save?.(res);
+      return res;
     };
-    if (!pending || !code || !same(q.get("state") ?? "", pending.state)) return res();
+    if (!pending || !code || pending.with !== (action === "chatgpt" ? "chatgpt" : "openrouter") || !same(q.get("state") ?? "", pending.state)) return finish();
+    if (pending.with === "chatgpt") {
+      const plan = await redeem({ code, verifier: pending.verifier, redirect: `${site}/api/ai/chatgpt`, nonce: pending.nonce });
+      return finish(plan ? (res) => writeLong(res.cookies, CHATGPT, JSON.stringify(plan)) : undefined);
+    }
     const r = await fetch("https://openrouter.ai/api/v1/auth/keys", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -53,19 +63,22 @@ export async function GET(req: NextRequest, { params }: Context) {
       signal: AbortSignal.timeout(20_000),
     }).catch(() => null);
     const key = r?.ok ? ((await r.json()) as { key?: string }).key : undefined;
-    if (!key) return res();
-    ok = true;
-    const done = res();
-    done.cookies.set(COOKIE, seal(key), cookieOptions());
-    return done;
+    return finish(key ? (res) => res.cookies.set(COOKIE, seal(key), cookieOptions()) : undefined);
   }
   return none();
 }
 
+/** Signs out of both, or of the one named with ?with=. */
 export async function POST(req: NextRequest, { params }: Context) {
   if ((await params).action !== "disconnect") return none();
-  // The cookie isn't sent with other sites' posts, so there is nothing for them to end.
+  const only = req.nextUrl.searchParams.get("with");
+  // The cookies aren't sent with other sites' posts, so there is nothing for them to end.
   const res = NextResponse.json({ ok: true });
-  res.cookies.delete(COOKIE);
+  if (only !== "chatgpt") res.cookies.delete(COOKIE);
+  if (only !== "openrouter") {
+    const plan = JSON.parse(readLong(req.cookies, CHATGPT) ?? "null") as Plan | null;
+    if (plan) await revoke(plan);
+    writeLong(res.cookies, CHATGPT, null);
+  }
   return res;
 }

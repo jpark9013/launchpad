@@ -293,3 +293,16 @@ export interface SignIn {
   code?: string;
   error?: string;
 }
+
+/** Free uses of an app's AI, paid for by its owner up to a fixed amount. */
+export type FreeAi = { waiting: boolean; error: string | null } & ({ on: false } | {
+  on: true;
+  /** Per visitor. */
+  daily: number;
+  /** The key was deleted at OpenRouter. */
+  gone: boolean;
+  /** In dollars; null when OpenRouter couldn't be asked. */
+  limit: number | null;
+  left: number | null;
+  monthly: boolean;
+});

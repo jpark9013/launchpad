@@ -29,7 +29,7 @@ test("the AI rule leaves alone visitors' own accounts and everything that isn't 
     "README.md": "This never reads OPENAI_API_KEY.",
     "test/x.ts": "process.env.OPENAI_API_KEY",
   })).toEqual([]);
-  expect(["OPENAI_API_KEY", "HF_TOKEN", "NEXT_PUBLIC_GEMINI_API_KEY", "AI_GATEWAY_API_KEY"].every((n) => isAiKey(n))).toBe(true);
+  expect(["OPENAI_API_KEY", "HF_TOKEN", "NEXT_PUBLIC_GEMINI_API_KEY", "AI_GATEWAY_API_KEY", "AI_FREE_KEY"].every((n) => isAiKey(n))).toBe(true);
   expect(["STRIPE_SECRET_KEY", "DATABASE_URL", "AI_COOKIE_SECRET", "GOOGLE_MAPS_KEY"].some((n) => isAiKey(n))).toBe(false);
 });
 
@@ -41,6 +41,8 @@ test("in an app made here, a visitor's AI account is reached only through lib/ai
     "c.ts": "process.env.AI_COOKIE_SECRET",
     "d.ts": 'fetch("https://openrouter.ai/api/v1/chat/completions", { headers: { authorization: pasted } })',
     "e.ts": 'import { createOpenAI } from "@ai-sdk/openai"; createOpenAI({ apiKey: pasted });',
+    "g.ts": 'import { askPlan } from "@/lib/ai-chatgpt";',
+    "h.ts": "process.env.AI_FREE_KEY",
     "f.ts": 'import OpenAI from "openai"; new OpenAI({ apiKey: pasted });',
   };
   const fine = { "lib/ai.ts": 'import { unseal } from "@/lib/ai-key";', "lib/ai-key.ts": "process.env.AI_COOKIE_SECRET", "app/page.tsx": 'import { aiConnected } from "@/lib/ai"; const a = "openrouter.ai/settings/keys";' };
@@ -57,9 +59,9 @@ test("who may show a site in a frame", () => {
   expect(ok({ "content-security-policy": "frame-ancestors 'self' http://127.0.0.1:*; object-src 'none'", "x-frame-options": "DENY" })).toBe(true);
 });
 
-test("without the template, a model is told to use OpenRouter's sign-in instead of asking for keys", () => {
+test("without the template, a model is told to offer ChatGPT and OpenRouter instead of asking for keys", () => {
   const told = (over: object) => systemFor(repo("/x", over), "edit");
-  expect(told({})).toMatch(/use OpenRouter.*Don't ask people to find and paste an API key/s);
+  expect(told({})).toMatch(/ChatGPT, which uses the plan.*and OpenRouter.*Don't ask people to find and paste an API key/s);
   expect(told({ template: "base" })).not.toContain("code_challenge");
   expect(repair([{ file: "a.js", line: 1, what: "OPENAI_API_KEY" }], false)).toContain("https://openrouter.ai/auth");
 });

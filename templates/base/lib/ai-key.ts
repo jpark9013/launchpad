@@ -2,12 +2,14 @@ import "server-only";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 
 /**
- * The visitor's key, encrypted in a cookie on their own device that page scripts can't read, and
- * kept nowhere else. Only lib/ai.ts and app/api/ai may use this file: Launchpad won't deploy an
+ * The visitor's AI sign-ins, encrypted in cookies on their own device that page scripts can't read,
+ * and kept nowhere else. Only lib/ai.ts and app/api/ai may use this file: Launchpad won't deploy an
  * app where anything else does. The secret is made for the app's hosting, where it can't be read
  * back, and Launchpad keeps no copy.
  */
 export const COOKIE = "ai";
+export const CHATGPT = "ai_chatgpt";
+export const FREE = "ai_free";
 export const DAYS = 30;
 
 function secret() {
@@ -33,3 +35,27 @@ export function unseal(sealed: string | undefined): string | null {
   }
 }
 export const cookieOptions = (seconds = DAYS * 86_400) => ({ httpOnly: true, secure: Boolean(process.env.VERCEL), sameSite: "lax" as const, path: "/", maxAge: seconds });
+
+/* ChatGPT's tokens are longer than one cookie may be, so they are spread over a few. */
+const PART = 3500;
+const PARTS = 4;
+interface Jar { get(name: string): { value: string } | undefined }
+interface WritableJar { set(name: string, value: string, options: ReturnType<typeof cookieOptions>): unknown; delete(name: string): unknown }
+export function readLong(jar: Jar, name: string) {
+  let all = "";
+  for (let i = 0; i < PARTS; i++) {
+    const part = jar.get(`${name}.${i}`)?.value;
+    if (!part) break;
+    all += part;
+  }
+  return unseal(all);
+}
+export function writeLong(jar: WritableJar, name: string, value: string | null) {
+  const sealed = value === null ? "" : seal(value);
+  if (sealed.length > PART * PARTS) throw new Error("The sign-in is too long to keep in cookies.");
+  for (let i = 0; i < PARTS; i++) {
+    const part = sealed.slice(i * PART, (i + 1) * PART);
+    if (part) jar.set(`${name}.${i}`, part, cookieOptions());
+    else jar.delete(`${name}.${i}`);
+  }
+}

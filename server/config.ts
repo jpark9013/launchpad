@@ -22,5 +22,6 @@ export const endpoints = {
   fly: process.env.LAUNCHPAD_FLY_URL ?? "https://api.machines.dev",
   flyHost: (app: string) => process.env.LAUNCHPAD_FLY_HOST ?? `${app}.fly.dev`,
   liveScheme: process.env.LAUNCHPAD_LIVE_SCHEME ?? "https",
+  openrouter: process.env.LAUNCHPAD_OPENROUTER_URL ?? "https://openrouter.ai",
   neon: process.env.LAUNCHPAD_NEON_URL ?? "https://console.neon.tech/api/v2",
 };
