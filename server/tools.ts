@@ -122,7 +122,7 @@ async function fromNpm(name: keyof typeof PACKAGES): Promise<[string, ...string[
 }
 
 /** npm as a script beside the Node that is running us, so no shell or .cmd file is involved. */
-function npmCli(): [string, string] {
+export function npmCli(): [string, string] {
   const bin = path.dirname(process.execPath);
   const near = [path.join(bin, "node_modules/npm/bin/npm-cli.js"), path.join(bin, "../lib/node_modules/npm/bin/npm-cli.js"), "/opt/homebrew/lib/node_modules/npm/bin/npm-cli.js", "/usr/lib/node_modules/npm/bin/npm-cli.js", "/usr/share/nodejs/npm/bin/npm-cli.js"];
   const found = near.find((f) => existsSync(f));

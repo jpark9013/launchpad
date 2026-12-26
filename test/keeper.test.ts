@@ -127,10 +127,38 @@ test("the reviewer is another model, suggests, and can be paused", { timeout: pa
   const review = await until(async () => (await page(id)).runs.find((r) => r.auto === "review" && r.state !== "running"));
   expect(review.route!.chosen.model).not.toBe("claude-sonnet-5-6");
   expect(review).toMatchObject({ state: "succeeded", plan: true, changed: [] });
-  await call("PATCH", `/api/repos/${id}`, { review: { every: 0.0001, does: "suggest", paused: true } });
+  expect((await call("PATCH", `/api/repos/${id}`, { review: { every: 4, does: "suggest", paused: true } })).status).toBe(200);
   const count = (await page(id)).runs.length;
   await new Promise((r) => setTimeout(r, 1500));
   expect((await page(id)).runs).toHaveLength(count);
+});
+
+test("a review only looks at what changed, wraps up within its budget, and its own changes don't start another", { timeout: patient(120_000) }, async () => {
+  const reviews = async () => (await page(id)).runs.filter((r) => r.auto === "review");
+  const before = (await reviews()).length;
+  const review = (paused: boolean) => call("PATCH", `/api/repos/${id}`, { review: { every: 4, does: "change", paused } });
+  sh(dir, "add", "-A"); sh(dir, "commit", "-qm", "tidy", "--allow-empty");
+  writeFileSync(path.join(dir, "fresh.js"), "// one\n// two\n// three\n");
+  sh(dir, "add", "-A"); sh(dir, "commit", "-qm", "fresh");
+  app.services.seen.requests.length = 0;
+  // It would go on reading for ever.
+  app.script = ({ body }) => {
+    const sent = JSON.stringify(body.input ?? body.messages);
+    if (sent.includes("approved this plan")) return sent.includes("Wrote ") ? { text: "Done." } : { calls: [{ name: "write_file", input: { path: "better.js", content: "// a\n// b\n// c\n// d\n" } }] };
+    return sent.includes("enough reading") ? { text: "1. fresh.js does nothing." } : { calls: [{ name: "read_file", input: { path: "fresh.js" } }] };
+  };
+  expect((await review(false)).status).toBe(200);
+  const done = await until(async () => { const all = await reviews(); return all.length === before + 2 && all.every((r) => r.state !== "running") && all; });
+  const [change, look] = done;
+  expect(look).toMatchObject({ state: "succeeded", plan: true, prompt: "Look over what changed since the last review", summary: "1. fresh.js does nothing." });
+  expect(look.cost).toBeLessThan(0.5);
+  expect(look.route!.chosen.effort).toBe("medium");
+  expect(JSON.stringify(asked()[0].body)).toContain("+// two");
+  expect(change).toMatchObject({ state: "succeeded", follows: look.id, changed: ["better.js"] });
+  sh(dir, "add", "-A"); sh(dir, "commit", "-qm", "better");
+  await new Promise((r) => setTimeout(r, 2500));
+  expect(await reviews()).toHaveLength(before + 2);
+  await review(true);
 });
 
 test("standing instructions and an MCP server's tools reach the model, and work can be rolled back", { timeout: patient(90_000) }, async () => {

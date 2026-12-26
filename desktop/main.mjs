@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { app, BrowserWindow, dialog, Menu, safeStorage, session, shell } from "electron";
 import { findRunning, stopRunning } from "./running.mjs";
+import { install, installation } from "./update.mjs";
 
 /**
  * The desktop shell. It starts the same server that `npm start` runs, using the Node that ships
@@ -21,6 +22,10 @@ const WINDOWS = process.platform === "win32";
 /** @type {import("node:child_process").ChildProcess | undefined} */ let server;
 let origin = "";
 let quitting = false;
+/** A downloaded update, and whether the person asked for it now or it can wait until they quit. */
+/** @type {import("./update.mjs").Ready | null} */ let update = null;
+let reopen = false;
+const installed = app.isPackaged ? installation() : null;
 let log = "";
 
 if (process.env.LAUNCHPAD_USER_DATA) app.setPath("userData", process.env.LAUNCHPAD_USER_DATA);
@@ -106,10 +111,16 @@ async function launch() {
   const key = process.env.LAUNCHPAD_MASTER_KEY || process.platform === "darwin" ? null : masterKey();
   const child = spawn(node, ["--disable-warning=ExperimentalWarning", path.join(ROOT, "server/index.ts")], {
     cwd: ROOT, windowsHide: true, stdio: ["pipe", "pipe", "pipe", "ipc"],
-    env: { ...process.env, LAUNCHPAD_DATA: DATA, LAUNCHPAD_PORT: String(port), LAUNCHPAD_NO_OPEN: "1", LAUNCHPAD_DESKTOP: "1", ...(key ? { LAUNCHPAD_KEY_STDIN: "1" } : {}) },
+    env: { ...process.env, LAUNCHPAD_DATA: DATA, LAUNCHPAD_PORT: String(port), LAUNCHPAD_NO_OPEN: "1", LAUNCHPAD_DESKTOP: "1", ...(installed ? { LAUNCHPAD_INSTALLED: JSON.stringify(installed) } : {}), ...(key ? { LAUNCHPAD_KEY_STDIN: "1" } : {}) },
   });
   server = child;
   child.stdin?.end(key ?? "");
+  child.on("message", (/** @type {{ ready?: import("./update.mjs").Ready | null, install?: import("./update.mjs").Ready }} */ m) => {
+    if ("ready" in m) update = m.ready ?? null;
+    if (!m.install) return;
+    [update, reopen] = [m.install, true];
+    void leave();
+  });
   return new Promise((/** @type {(link: string) => void} */ resolve, reject) => {
     const read = (/** @type {Buffer} */ d) => {
       log = (log + d).slice(-8000);
@@ -149,8 +160,17 @@ async function leave() {
     const state = await fetch(`${origin}/api/state`, { headers: { cookie: `launchpad=${token}` }, signal: AbortSignal.timeout(3000) }).then((r) => r.json(), () => null);
     const working = /** @type {{state: string}[]} */ (state?.runs ?? []).filter((r) => r.state === "running").length;
     if (working) {
-      const { response } = await dialog.showMessageBox({ type: "warning", message: working === 1 ? "A run is still going." : `${working} runs are still going.`, detail: "Quitting stops it. The files changed so far are kept.", buttons: ["Keep working", "Quit anyway"], defaultId: 0, cancelId: 0 });
-      if (response === 0) return show();
+      const { response } = await dialog.showMessageBox({ type: "warning", message: working === 1 ? "A run is still going." : `${working} runs are still going.`, detail: `${reopen ? "Restarting to update" : "Quitting"} stops it. The files changed so far are kept.`, buttons: ["Keep working", reopen ? "Update anyway" : "Quit anyway"], defaultId: 0, cancelId: 0 });
+      if (response === 0) return (reopen = false), child.send({ updateProblem: "" }), show();
+    }
+  }
+  // The .deb asks for a password, which nobody expects from quitting.
+  const deb = installed?.kind === "deb";
+  if (update && installed && deb && reopen) {
+    try {
+      await install(installed, update, DATA);
+    } catch (e) {
+      return (reopen = false), child?.send({ updateProblem: e instanceof Error ? e.message : String(e) }), show();
     }
   }
   quitting = true;
@@ -160,6 +180,7 @@ async function leave() {
     await Promise.race([new Promise((r) => child.once("exit", r)), new Promise((r) => setTimeout(r, 8000))]);
   }
   child?.kill();
+  if (update && installed && !deb) await install(installed, update, DATA, reopen).catch((e) => console.error("Updating failed:", e));
   app.quit();
 }
 

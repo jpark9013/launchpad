@@ -5,6 +5,7 @@ import { Appearance } from "./Appearance.tsx";
 import { api, useAction, type Choice, type Connections } from "./api.ts";
 import { Dot, Err, Section } from "./bits.tsx";
 import { Mcp } from "./Mcp.tsx";
+import { Updates } from "./Update.tsx";
 import { ReviewChoice, type Prefs as Habits } from "./Reviews.tsx";
 
 interface Info { name: string; about: string; key?: string; button?: string; forget?: string }
@@ -37,6 +38,7 @@ export function SettingsPage({ connections: c, reload }: { connections: Connecti
         <Mcp />
       </Section>
       <Prefs />
+      <Updates />
     </div>
   );
 }

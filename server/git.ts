@@ -19,7 +19,7 @@ export const git = (cwd: string, args: string[], env?: Record<string, string>) =
 
 /** LAUNCHPAD_GH lets the tests stand in for GitHub's tool. */
 const [GH, ...ghFirst]: [string, ...string[]] = process.env.LAUNCHPAD_GH ? [process.execPath, process.env.LAUNCHPAD_GH] : ["gh"];
-export const gh = (args: string[]) => exec(GH, [...ghFirst, ...args], { env: { GH_HOST: "github.com" } });
+export const gh = (args: string[], timeout?: number) => exec(GH, [...ghFirst, ...args], { env: { GH_HOST: "github.com" }, timeout });
 
 export const isRepo = (dir: string) => existsSync(path.join(dir, ".git"));
 

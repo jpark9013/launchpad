@@ -82,7 +82,8 @@ export interface Repo {
   /** Left out, the choice in Settings applies. */
   review?: Review | null;
   /** The last look: when, at which code, about what, and how many in a row found the code unchanged. */
-  reviewed?: { at: number; code: string; topic: number; same: number };
+  /** The last look: when, at which commit, and what the one before had seen. */
+  reviewed?: { at: number; commit?: string; before?: string };
   /** Whether it was working when last seen so, since when it isn't, and when it was last put right by itself. */
   up?: boolean;
   downAt?: number | null;
@@ -93,6 +94,13 @@ export interface Repo {
   /** The last time a browser went through the live app, what broke, and which of that was already worked on. */
   tried?: { at: number; faults: Fault[]; known: string[]; /** No browser here to do it with. */ blind?: boolean };
 }
+
+/** Where Launchpad's own update stands. */
+export type UpdateState =
+  | { stage: "none" }
+  | { stage: "available" | "ready"; version: string; url: string; problem?: string }
+  | { stage: "downloading"; version: string; url: string; percent: number }
+  | { stage: "problem"; problem: string };
 
 /** Something that broke when a visitor's steps were followed. The key stays the same from one visit to the next. */
 export interface Fault { key: string; did: string; saw: string }

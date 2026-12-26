@@ -12,9 +12,9 @@ Download the file for your system from [Releases](https://github.com/jpark9013/l
 - **Windows:** choose More info, then Run anyway.
 - **Linux:** the `.deb` also installs what the sandbox needs. With the `.AppImage`, install `bubblewrap` yourself.
 
-When a newer version exists, a link to it appears at the bottom left.
+After that it updates itself. New versions download in the background, through the GitHub sign-in in Settings since this repo is private, and are checked against the checksum GitHub gives. **Restart to update** at the bottom left closes Launchpad, swaps it and opens it again; otherwise the new version is put in place when you quit. The `.deb` only updates when you press the button, because it asks for your password. Turn the background part off under **Updates** in Settings. On a Mac, Launchpad has to be in Applications, not opened from the disk image.
 
-Or run it from source on a Mac, with Node 24 or newer: `npm install`, then `npm start`. The app and the source version share the same data, so only one runs at a time. If a different version is already running when you open the app, it offers to close that one.
+Or run it from source on a Mac, with Node 24 or newer: `npm install`, then `npm start`. Its **Update** button brings in the newest `main`, rebuilds and restarts in place, as long as that folder is on `main` without changes of its own. The app and the source version share the same data, so only one runs at a time. If a different version is already running when you open the app, it offers to close that one.
 
 ## Connect
 
@@ -61,7 +61,7 @@ This all happens while Launchpad is open, and shows up in the app's conversation
 
 Only when something is found does it act, cheapest first. A crashed program is restarted. An app that Launchpad would now set up differently is deployed again as it is. Then a low-cost model gets the few lines of the log that matter, and if its fix doesn't hold, a stronger one that hears what the first tried. It stops after two tries, doesn't work on the same fault twice, and doesn't touch your code while the folder has changes that aren't online yet. A missing secret is reported without asking a model at all. With the switch off you still see what was found, with a **Debug** button.
 
-**Reviewer**, per app or for all of them in Settings, has a model other than the one that built the app look it over every few hours, day or week: for bugs, then security, then how it is to use, then simplicity. It either suggests or makes the changes. It holds off when your AI limits are low and stops after a full round until the code changes. Pause it on the app's page, or all of them under **Running and limits**.
+**Reviewer**, per app or for all of them in Settings, has a model other than the one that built the app look it over for bugs, security, ease of use and simplicity. After the first look it only reads what changed since, at most every few hours, day or week, and skips small changes. It uses your ChatGPT plan if you're signed in; otherwise a look stops at 50¢, and so does making the changes. It either suggests or makes them, and holds off when your AI limits are low. Pause it on the app's page, or all of them under **Running and limits**.
 
 **Instructions for every app**, in Settings, go to every model in every app, such as how the design should and shouldn't look.
 

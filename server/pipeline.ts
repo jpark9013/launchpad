@@ -20,7 +20,7 @@ import { cloneDir } from "./platform.ts";
 import { createPrompt, editPrompt, joinPrompt, repairPrompt, splitPrompt, systemFor, takeoverPrompt, withPlan, workerPrompt } from "./prompts.ts";
 import { clearFiles, describe, expand, findFiles, mediaOf, placeFiles } from "./files.ts";
 import { limitNotes, noteFailure, readPlan } from "./limits.ts";
-import { choose, crews, escalate, otherEyes, recordOutcome, shares, type Manual, type Task } from "./router.ts";
+import { choose, crews, escalate, recordOutcome, shares, type Manual, type Task } from "./router.ts";
 import { runSandboxed, sandboxProblem } from "./sandbox.ts";
 import { installTemplate, restoreGate, writeTemplate } from "./scaffold.ts";
 import { redact } from "./scan.ts";
@@ -58,21 +58,19 @@ export interface RunRequest {
   debug?: boolean;
   /** A live app that stopped working: what was seen, and whether a restart was tried already today. */
   outage?: { seen: string; again: boolean; faults?: Fault[] };
-  /** Who built it, to have somebody else look. */
-  not?: { provider: Provider; model: string };
+  /** For the model only, such as the code that changed since the last review. */
+  about?: string;
 }
 
+/** The most one review may spend, in dollars. */
+export const LOOK = 0.5;
+
 /** Every setting for a request, decided in one place: what to optimise for, which model, how hard it thinks, how many agents. */
-export function staff(prompt: string, mode: Mode, size: Size, repoTokens: number, providers: Provider[], o: { choice: Choice; agents?: number; manual?: Manual; cap?: number; not?: RunRequest["not"] }): { route: Route; task: Task } {
+export function staff(prompt: string, mode: Mode, size: Size, repoTokens: number, providers: Provider[], o: { choice: Choice; agents?: number; manual?: Manual; cap?: number }): { route: Route; task: Task } {
   const { priority, why } = settle(o.choice, prompt, mode, size);
   const task = toTask(mode === "ask" ? { ...size, size: Math.max(1, size.size - 1) } : size, repoTokens);
   const manual = o.manual && providers.includes(o.manual.provider) ? o.manual : undefined;
-  let base = choose(task, providers, priority, { cap: o.cap, manual });
-  if (o.not) {
-    try {
-      base = choose(task, providers, priority, { cap: o.cap, exclude: otherEyes(o.not, providers) });
-    } catch { /* the others are at their limits, so the builder's own will do */ }
-  }
+  const base = choose(task, providers, priority, { cap: o.cap, manual });
   const max = o.agents ?? settings.get("maxAgents", 5);
   const options = crews(task, o.agents ?? size.parts, providers, priority, { cap: o.agents ? undefined : o.cap, max, manual });
   const best = o.agents ? options.at(-1) : options.toSorted((a, b) => a.score - b.score)[0];
@@ -240,9 +238,22 @@ class Job {
     runs.update(this.id, { needs: [...new Set([...this.run.needs, what])] });
   }
 
-  private waiting = () => Boolean(this.run.notes?.some((n) => !n.read));
+  /** A review that looks and changes nothing. Halfway through its budget it's told to wrap up, since one that runs out has nothing to show. */
+  private get look() {
+    return this.req.auto === "review" && Boolean(this.req.plan);
+  }
+  private steps = 0;
+  private midway = false;
+  private told = false;
+  private enough = () => this.look && this.midway && !this.told && (this.run.cost > LOOK / 2 || this.steps >= 40);
+
+  private waiting = () => this.enough() || Boolean(this.run.notes?.some((n) => !n.read));
   /** Hands over what the person added since the model last looked. */
   private inbox = (): Arrival | null => {
+    if (this.enough()) {
+      this.told = true;
+      return { text: "That's enough reading. Reply now with what you have found so far, in the form asked for, without opening anything else.", files: [] };
+    }
     const { notes = [] } = this.run;
     const fresh = notes.filter((n) => !n.read);
     if (!fresh.length) return null;
@@ -341,9 +352,10 @@ class Job {
     this.learnFromComplaint(history[0]);
     const files = isRepo(repo.path) ? await trackedAndNew(repo.path) : [];
     const repoTokens = await estimateTokens(repo.path, files);
-    const { size, cost } = await sizeEdit(this.req.prompt, files, repoTokens, providers, this.signal);
+    // A review is small by design, so nobody is paid to size it.
+    const { size, cost } = this.req.auto === "review" ? { size: { level: 3, size: 2, parts: 1 }, cost: 0 } : await sizeEdit(this.req.prompt, files, repoTokens, providers, this.signal);
     this.spend({ cost, input: 0, output: 0 });
-    const prompt = editPrompt(this.request, history);
+    const prompt = [editPrompt(this.request, history), this.req.about].filter(Boolean).join("\n\n");
     placeFiles(repo.path, this.files());
 
     if (this.req.mode === "ask") {
@@ -445,7 +457,8 @@ class Job {
 
   /** Staffs the task. For a team this also does the split, the parallel work and the merge. */
   private async begin(repo: Repo, size: Size, repoTokens: number, providers: Provider[], prompt: string): Promise<{ task: Task; candidate: Candidate; session: Session; message: string; team: number }> {
-    const { task, route } = staff(this.req.prompt, this.req.plan ? "edit" : this.req.mode, size, repoTokens, providers, { choice: this.req.priority ?? settings.get<Choice>("priority", "auto"), agents: this.req.plan ? 1 : this.req.agents, manual: this.req.manual, cap: this.cap() ?? undefined, not: this.req.not });
+    const { task, route } = staff(this.req.prompt, this.req.plan ? "edit" : this.req.mode, size, repoTokens, providers, { choice: this.req.priority ?? settings.get<Choice>("priority", "auto"), agents: this.req.plan ? 1 : this.req.agents, manual: this.req.manual, cap: this.cap() ?? undefined });
+    if (this.look) route.reason = "A model that didn't build the app looks it over, on a plan you already pay for if there is one.";
     this.chosen = route.priority!;
     runs.update(this.id, { route });
     this.emit("route", route);
@@ -947,16 +960,20 @@ ${log}
     if (this.overCap()) throw new AgentError(this.capMessage());
     return openSession(c, {
       repo,
-      system: systemFor(repo, this.req.mode, this.req.plan),
+      system: systemFor(repo, this.req.mode, this.req.plan, this.look),
       readOnly: this.req.mode === "ask",
       signal: this.signal,
       onSpend: this.spend,
       // In a team the lead hears it, since only the lead can move work between parts.
       ...(agent ? {} : { waiting: this.waiting, inbox: this.inbox }),
       files: this.files,
-      onText: (text) => this.say(text, agent),
+      onText: (text) => ((this.midway = false), this.say(text, agent)),
       onThinking: (text) => this.emit("thinking", agent ? { text, agent } : { text }),
-      onTool: (e) => this.emit("tool", agent ? { ...e, agent } : e),
+      onTool: (e) => {
+        this.steps++;
+        this.midway = true;
+        this.emit("tool", agent ? { ...e, agent } : e);
+      },
     });
   }
 

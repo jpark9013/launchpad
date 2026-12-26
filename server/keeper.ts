@@ -1,11 +1,12 @@
-import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { endpoints } from "./config.ts";
 import { availableProviders } from "./connections.ts";
 import { repos, runs, settings } from "./db.ts";
 import { git, isRepo } from "./git.ts";
 import { readPlan, usage } from "./limits.ts";
-import { busy, going, noteFaults, start } from "./pipeline.ts";
+import { busy, going, LOOK, noteFaults, start } from "./pipeline.ts";
+import { secondOpinion } from "./router.ts";
+import { redact } from "./scan.ts";
 import { refresh } from "./tracker.ts";
 import { inShort, tryOut } from "./tryout.ts";
 import type { Repo, Review } from "./types.ts";
@@ -13,6 +14,8 @@ import type { Repo, Review } from "./types.ts";
 /** What Launchpad does without being asked: puts right an app that went down or has something broken in it, and has another model look apps over. */
 const MIN = 60_000;
 const HOUR = 60 * MIN;
+/** The most a fix nobody asked for may spend, in dollars. */
+const UNWATCHED = 1;
 const QUICK = endpoints.liveScheme === "http"; // the tests can't wait minutes
 
 export async function tend() {
@@ -48,7 +51,7 @@ async function outage(id: string) {
   r = await refresh(id);
   const seen = trouble(r);
   if (!seen || !settings.get("autoDebug", true) || going() >= 3 || !(await online(r))) return;
-  start({ mode: "ship", repoId: id, prompt: `${r.name} stopped working`, auto: "debug", debug: true, outage: { seen, again: Date.now() - (r.fixedAt ?? 0) < 24 * HOUR } });
+  start({ mode: "ship", repoId: id, prompt: `${r.name} stopped working`, auto: "debug", debug: true, cap: UNWATCHED, outage: { seen, again: Date.now() - (r.fixedAt ?? 0) < 24 * HOUR } });
   repos.update(id, { up: false, downAt: null, fixedAt: Date.now() });
 }
 /** A laptop without internet sees every site as down. */
@@ -68,7 +71,7 @@ async function visit() {
   if (!now || now.liveUrl !== r.liveUrl || now.paused?.length || busy(r.id)) return;
   const fresh = noteFaults(now, faults);
   if (!fresh.length || !settings.get("autoDebug", true) || !(now.flyApp || now.vercelProjectId) || !existsSync(now.path)) return;
-  start({ mode: "ship", repoId: r.id, prompt: `Something in ${r.name} doesn't work`, auto: "debug", debug: true, outage: { seen: inShort(fresh), again: false, faults: fresh } });
+  start({ mode: "ship", repoId: r.id, prompt: `Something in ${r.name} doesn't work`, auto: "debug", debug: true, cap: UNWATCHED, outage: { seen: inShort(fresh), again: false, faults: fresh } });
 }
 
 /* ---------- Another model's view ---------- */
@@ -76,38 +79,51 @@ async function visit() {
 export const OFF: Review = { every: 0, does: "suggest" };
 export const reviewOf = (r: Repo): Review => r.review ?? settings.get<Review>("review", OFF);
 
-const TOPICS = [
-  "bugs: things that would go wrong for someone using it, such as wrong results, lost input, races, and errors nobody handles",
-  "security: who can see or change what, what outside input can do, and packages with known holes",
-  "how it is to use: confusing steps, missing empty, loading and error states, small screens, keyboard and screen readers",
-  "simplicity and speed: code, packages and setup that could go without losing anything, and what makes it slow",
-];
+/** Smaller changes than this wait until there's more to look at. */
+const WORTH = QUICK ? 2 : 20;
+const NOTHING = /^\W*nothing worth changing/i;
 
 async function review() {
   if (settings.get("reviewPaused", false) || going() >= 2) return;
-  const due = repos.all().filter((r) => {
+  const on = repos.all().filter((r) => {
     const { every, paused } = reviewOf(r);
-    return every && !paused && !busy(r.id) && existsSync(r.path) && isRepo(r.path) && Date.now() - (r.reviewed?.at ?? 0) > every * HOUR;
-  }).sort((a, b) => (a.reviewed?.at ?? 0) - (b.reviewed?.at ?? 0));
+    return every && !paused && !busy(r.id) && existsSync(r.path) && isRepo(r.path);
+  });
+  const headOf = (r: Repo) => git(r.path, ["rev-parse", "HEAD"]).then((s) => s.trim(), () => "");
+  for (const r of on) {
+    const last = runs.forRepo(r.id, 1)[0];
+    if (last?.auto !== "review" || last.state !== "succeeded") continue;
+    // What a review changed was looked at by the review.
+    if (!last.plan) repos.update(r.id, { reviewed: { ...r.reviewed!, commit: await headOf(r) } });
+    else if (reviewOf(r).does === "change" && last.summary && !NOTHING.test(last.summary) && r.reviewed?.commit === (await headOf(r)) && !(await git(r.path, ["status", "--porcelain"])).trim())
+      return void start({ mode: "edit", repoId: r.id, prompt: "Make the improvements from the last review", follows: last.id, auto: "review", agents: 1, priority: "cheap", cap: LOOK });
+  }
+
+  const due = on.filter((r) => Date.now() - (r.reviewed?.at ?? 0) > reviewOf(r).every * (QUICK ? 100 : HOUR)).sort((a, b) => (a.reviewed?.at ?? 0) - (b.reviewed?.at ?? 0));
   if (!due.length) return;
   const providers = await availableProviders();
   if (providers.includes("chatgpt")) await readPlan();
-  // Reviews use what's spare. Work you ask for comes first.
-  if (!usage(providers).some((u) => !u.full && !u.low)) return;
-  for (const r of due) {
-    const past = runs.forRepo(r.id, 30);
+  for (const { id } of due) {
+    const r = repos.get(id)!;
+    const past = runs.forRepo(id, 30);
     if (past[0] && Date.now() - (past[0].finishedAt ?? Date.now()) < (QUICK ? 0 : 10 * MIN)) continue; // someone's at work here
-    const changes = await git(r.path, ["status", "--porcelain"]);
-    const code = createHash("sha256").update(changes + (await git(r.path, ["rev-parse", "HEAD"]).catch(() => ""))).digest("hex").slice(0, 16);
-    const same = r.reviewed?.code === code ? r.reviewed.same + 1 : 0;
-    if (same >= TOPICS.length) continue; // everything was looked at and nothing has changed since
-    const topic = ((r.reviewed?.topic ?? -1) + 1) % TOPICS.length;
+    const head = await headOf(r);
+    // One that never got as far as reading anything doesn't count.
+    const lost = past[0]?.auto === "review" && past[0].plan && past[0].state === "failed" && !past[0].tokensIn;
+    const seen = lost ? r.reviewed?.before : r.reviewed?.commit;
+    if (!head || head === seen) continue;
     const builder = past.find((p) => p.route && p.auto !== "review" && (p.mode === "create" || p.mode === "edit"))?.route?.chosen;
-    // Someone's unfinished work isn't a good place to make changes.
-    const change = reviewOf(r).does === "change" && !changes.trim();
-    const prompt = `Look this app over with fresh eyes for ${TOPICS[topic]}.\n\nPick at most three things that are really worth doing, worst first, and be sure of each by reading the code it's in. Leave out matters of taste and anything suggested or done before. ${change ? "Then do them, keeping each change small. If nothing is worth changing, change nothing" : "Plan them as one small change. If nothing is worth changing, reply only: Nothing worth changing"}.`;
-    start({ mode: change ? "edit" : "ask", plan: !change || undefined, repoId: r.id, prompt, auto: "review", agents: 1, not: builder && { provider: builder.provider, model: builder.model } });
-    repos.update(r.id, { reviewed: { at: Date.now(), code, topic, same } });
+    const manual = secondOpinion(builder, providers);
+    // Reviews use what's spare. When a plan runs low they wait, instead of moving on to what's paid for by the piece.
+    if (!manual || !usage([manual.provider]).some((u) => !u.full && !u.low)) continue;
+    const diff = seen ? await git(r.path, ["diff", "--no-ext-diff", seen, head, "--", ".", ":(exclude)*lock*", ":(exclude)*.svg", ":(exclude)*.min.*", ":(exclude)*.map"]).catch(() => null) : null;
+    if (diff !== null && (diff.match(/^[+-](?![+-]{2} )/gm)?.length ?? 0) < WORTH) continue;
+    start({
+      mode: "ask", plan: true, repoId: id, auto: "review", agents: 1, manual, cap: LOOK,
+      prompt: diff === null ? "Look this app over with fresh eyes" : "Look over what changed since the last review",
+      about: diff === null ? undefined : `Judge these changes, and open only the files you need to understand them:\n<changes>\n${redact(diff).slice(0, 60_000)}${diff.length > 60_000 ? "\n[cut off here; the rest is in the files]" : ""}\n</changes>`,
+    });
+    repos.update(id, { reviewed: { at: Date.now(), commit: head, before: seen } });
     return; // one at a time
   }
 }

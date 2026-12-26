@@ -22,7 +22,7 @@ export function ReviewChoice({ value, onChange, disabled }: { value: Review; onC
   );
 }
 
-const ABOUT = "A model from another company than the one that built the app, or at least a different model, looks it over for bugs, then security, then how it is to use, then simplicity. It stops after a full round until the code changes, and waits when your AI limits are low. It works while Launchpad is open.";
+const ABOUT = "A different model than the one that built the app looks it over once for bugs, security, ease of use and simplicity. After that it only looks at what changed, and does nothing while little has. With a ChatGPT sign-in it uses that plan and costs nothing extra. Otherwise each look stops at 50¢, and so does carrying out what it found. It waits when your AI limits are low, and works while Launchpad is open.";
 
 /** One repo's reviewer. */
 export function Reviewer({ repo, again }: { repo: LiveRepo; again: () => Promise<void> }) {

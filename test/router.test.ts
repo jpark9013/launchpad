@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { allFull, limitNotes, pressure, recordSpending, setBudget, setWindows } from "../server/limits.ts";
 import { MODELS, priceOf, findModel } from "../server/models.ts";
-import { choose, difficultyOf, escalate, rank, recordOutcome, type Task } from "../server/router.ts";
+import { choose, difficultyOf, escalate, rank, recordOutcome, secondOpinion, type Task } from "../server/router.ts";
 import { sizeByRules, toTask } from "../server/triage.ts";
 import type { Provider } from "../server/types.ts";
 
@@ -92,4 +92,12 @@ test("an account that's running out costs more to pick, and one that's out isn't
   expect(choose(easy, both, "balanced", { manual: { provider: "claude", model: "claude-sonnet-5-6" } }).chosen.provider).toBe("claude");
   setBudget("claude", null);
   setWindows("chatgpt", []);
+});
+
+test("a review goes to a model that didn't build it: on a plan first, never at the highest effort", () => {
+  const astra = { provider: "chatgpt" as const, model: "gpt-6.3-astra" };
+  expect(secondOpinion(astra, ["claude", "chatgpt"])).toEqual({ provider: "chatgpt", model: "gpt-6.2-sol", effort: "medium" });
+  expect(secondOpinion({ provider: "claude", model: "claude-opus-5-6" }, ["claude", "openai"])).toEqual({ provider: "openai", model: "gpt-6.2-sol", effort: "medium" });
+  expect(secondOpinion({ provider: "claude", model: "claude-opus-5-6" }, ["claude"])).toEqual({ provider: "claude", model: "claude-sonnet-5-6", effort: "medium" });
+  expect(secondOpinion(undefined, [])).toBeNull();
 });
