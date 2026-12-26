@@ -130,7 +130,7 @@ export interface OwnFault {
 }
 
 /** A change to Launchpad made from inside it, waiting to be released. */
-export interface OwnChange { state: "open" | "merged" | "closed"; url: string; title: string; head: string; /** What its release is doing now. */ step: string | null; problem: string | null; version: string | null; done: boolean }
+export interface OwnChange { state: "open" | "merged" | "closed"; url: string; title: string; head: string; /** What testing or releasing it is doing now. */ step: string | null; /** This commit is tested and built, so releasing it only changes GitHub. */ tested: boolean; problem: string | null; version: string | null; done: boolean }
 
 /** One block of standing instructions. Models only see it while it's on. */
 export interface Instruction { id: string; title: string; text: string; on: boolean }

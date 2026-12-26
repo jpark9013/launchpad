@@ -1,12 +1,15 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { expect, test, vi } from "vitest";
 import { nextVersion, notes, wellFormed } from "../scripts/release.mjs";
 import { repos, runs } from "../server/db.ts";
 import { carriesOn, going, recoverInterrupted, start, stopAll } from "../server/pipeline.ts";
-import { ABOUT, progressOf } from "../server/source.ts";
+import { ABOUT, progressOf, releasing, stopTesting, testing, testPushed } from "../server/source.ts";
 import { newer } from "../server/platform.ts";
 import type { Run, Stage } from "../server/types.ts";
 import { lineOf, outcomeOf, passedOf, servicesOf, stageName, stepsOf, triesToShip } from "../web/steps.ts";
-import { gitRepo, repo } from "./helpers.ts";
+import { gitRepo, put, repo, tmp } from "./helpers.ts";
 
 /** Every run waits here first, and then ends without asking a model or the network for anything. */
 const door = vi.hoisted(() => ({ open: () => {}, shut: Promise.resolve() }));
@@ -163,4 +166,38 @@ test("how far a release is can be told from its log alone, and a failure says wh
   expect(problem).toMatch(/stopped at "Testing 1\.7\.0"[\s\S]*every screen opens/); // however much came after it
   expect(progressOf(`${log}== Publishing 1.7.0\n== Published 1.7.0\n`, false)).toEqual({ step: null, version: "1.7.0", done: true, problem: null });
   expect(progressOf("== Merged. Nothing in it needs a new version.\n", false)).toMatchObject({ done: true, version: null, problem: null });
+  expect(progressOf(`${log}== Tested 1.7.0\n`, false)).toEqual({ step: null, version: "1.7.0", done: false, problem: null });
+});
+
+test.skipIf(process.platform !== "darwin")("a pushed change is tested by itself, and more work stops that", async () => {
+  const own = repo(gitRepo({ "scripts/publish.mjs": 'console.log("== Testing 1.7.0"); setInterval(() => {}, 1000);' }));
+  await testPushed(own, "https://github.com/x/pull/1");
+  expect([testing(), releasing()]).toEqual([true, false]);
+  await expect(testPushed(own, "https://github.com/x/pull/1")).rejects.toThrow(/already being tested/);
+  await stopTesting();
+  expect(testing()).toBe(false);
+});
+
+test.skipIf(process.platform !== "darwin")("releasing only merges and publishes what was built, and nothing that wasn't", () => {
+  const dir = tmp();
+  const log = path.join(dir, "log");
+  put(dir, {
+    "bin/gh": `#!/bin/sh
+echo "$*" >> "${log}"
+case "$*" in
+  *headRefOid*) echo '{"state":"OPEN","url":"https://github.com/x/pull/1","headRefOid":"abc","baseRefName":"main"}' ;;
+  *behind_by*) echo 0 ;;
+  *mergeCommit*) echo def ;;
+esac
+`,
+    "built/build.json": JSON.stringify({ head: "old", version: "1.7.0" }), "built/Launchpad-1.7.0.dmg": "x", "built/notes.md": "n",
+  });
+  execFileSync("chmod", ["+x", path.join(dir, "bin/gh")]);
+  const go = () => execFileSync(process.execPath, ["scripts/publish.mjs", "1", "abc", "release", path.join(dir, "built")], { encoding: "utf8", stdio: "pipe", env: { ...process.env, PATH: `${path.join(dir, "bin")}:${process.env.PATH}` } });
+  expect(go).toThrow(/hasn't been tested and built/);
+  expect(readFileSync(log, "utf8")).not.toContain("pr merge");
+  put(dir, { "built/build.json": JSON.stringify({ head: "abc", version: "1.7.0" }) });
+  expect([...go().matchAll(/^== (.+)$/gm)].map((m) => m[1])).toEqual(["Merging", "Publishing 1.7.0", "Published 1.7.0"]);
+  expect(readFileSync(log, "utf8")).toMatch(/pr merge \S+ --merge --match-head-commit abc\n[\s\S]*release create v1\.7\.0 \S+Launchpad-1\.7\.0\.dmg .*--target def/);
+  expect(existsSync(path.join(dir, "built"))).toBe(false);
 });

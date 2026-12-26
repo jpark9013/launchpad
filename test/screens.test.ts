@@ -212,12 +212,12 @@ test("Launchpad can be edited from inside it, and a stopped request has a Contin
   app.script = () => ({ text: "The header is taller now." });
   await more.click();
   await page.getByText("The header is taller now.").first().waitFor();
-  await page.getByText("Ready. Releasing it runs every test first.").waitFor({ timeout: 30_000 });
+  await page.getByText(process.platform === "darwin" ? "Launchpad 1.6.0 is tested and built." : "Not tested yet.").waitFor({ timeout: 30_000 });
   page.on("dialog", (d) => void d.accept());
   if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "own.png") });
   if (process.platform === "darwin") {
     await page.getByRole("button", { name: "Release it" }).click();
-    await page.getByText("Testing…").waitFor();
+    await page.getByText("Merging").waitFor();
     await page.getByText("Released.").waitFor();
   }
   const phone = await open(390);

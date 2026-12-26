@@ -74,20 +74,25 @@ test("a change to Launchpad becomes a pull request, more of it joins that, and i
   expect((await call("POST", `/api/runs/${run.id}/rollback`)).json.error).toMatch(/can't go back this way/);
 
   const now = async () => (await call("GET", "/api/self/change")).json.change as OwnChange;
-  expect(await now()).toMatchObject({ state: "open", step: null, problem: null });
   if (process.platform !== "darwin") {
-    expect((await call("POST", "/api/self/release")).json.error).toMatch(/on a Mac/);
+    expect(await now()).toMatchObject({ state: "open", step: null, problem: null, tested: false });
+    expect((await call("POST", "/api/self/test")).json.error).toMatch(/on a Mac/);
     writeFileSync(path.join(remotes, "merged"), "");
   } else {
+    // It's tested without asking, and can't be released before that has passed.
     writeFileSync(path.join(remotes, "broken"), "");
-    expect((await call("POST", "/api/self/release")).json).toEqual({ ok: true });
-    expect((await call("POST", "/api/self/release")).json.error).toMatch(/already being made/);
-    expect(await until(async () => { const c = await now(); return c.problem && c; })).toMatchObject({ state: "open", step: null, problem: expect.stringMatching(/stopped at "Testing"[\s\S]*one test failed/) });
+    expect(await now()).toMatchObject({ step: "Testing", tested: false });
+    expect((await call("POST", "/api/self/release")).json.error).toMatch(/already being tested/);
+    expect(await until(async () => { const c = await now(); return c.problem && c; })).toMatchObject({ state: "open", step: null, tested: false, problem: expect.stringMatching(/stopped at "Testing"[\s\S]*one test failed/) });
+    expect((await call("POST", "/api/self/release")).json.error).toMatch(/hasn't been tested/);
     rmSync(path.join(remotes, "broken"));
+    expect((await call("POST", "/api/self/test")).json).toEqual({ ok: true });
+    expect(await until(async () => { const c = await now(); return c.tested && c; })).toMatchObject({ state: "open", version: "1.6.0", problem: null });
+    expect(existsSync(path.join(remotes, "merged"))).toBe(false);
     expect((await call("POST", "/api/self/release")).json).toEqual({ ok: true });
     expect(await until(async () => { const c = await now(); return c.done && c; })).toMatchObject({ state: "merged", version: "1.6.0", problem: null });
     // Exactly the commit that was looked at, and none of the running copy's own settings.
-    expect(JSON.parse(readFileSync(path.join(remotes, "published"), "utf8"))).toEqual({ args: ["https://github.com/x/pull/1", sh(remote, "rev-parse", branch).trim()], own: [] });
+    expect(JSON.parse(readFileSync(path.join(remotes, "published"), "utf8"))).toEqual({ args: ["https://github.com/x/pull/1", sh(remote, "rev-parse", branch).trim(), "release", expect.stringMatching(/release-build$/)], own: [] });
   }
 
   // What comes next starts from the newest source on a branch of its own.

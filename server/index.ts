@@ -34,7 +34,7 @@ import { isInside, OS, openEditor, openWith, pickFolder, real } from "./platform
 import { isEnv, prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
 import { change as changeServices } from "./services.ts";
-import { change, release, releasing, source, readyToRelease } from "./source.ts";
+import { change, release, releasing, source, readyToRelease, test, testing } from "./source.ts";
 import { preview, refresh, refreshAll, refreshNow, web } from "./tracker.ts";
 import { cancelSignIn, signIn, signInState } from "./signin.ts";
 import { sizeByRules } from "./triage.ts";
@@ -144,7 +144,7 @@ app.post("/api/quit", (c) => {
 
 /** The update was asked for while something was going. It waits, so that nothing is cut off. */
 let queued = false;
-const idle = () => !going() && !releasing();
+const idle = () => !going() && !testing() && !releasing();
 const install = async () => {
   if ((await update()) === "restart") setTimeout(() => void stopAll().finally(again), 200);
 };
@@ -224,10 +224,10 @@ const own = () => {
   return repo;
 };
 app.get("/api/self/change", async (c) => c.json({ change: await change(own()) }));
-app.post("/api/self/release", async (c) => {
+app.post("/api/self/:what{test|release}", async (c) => {
   const repo = own();
   if (busy(repo.id)) throw new Error("Wait for the current run to finish first.");
-  await release(repo);
+  await (c.req.param("what") === "test" ? test : release)(repo);
   return c.json({ ok: true });
 });
 app.post("/api/self/faults", async (c) => {
