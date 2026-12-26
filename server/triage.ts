@@ -3,12 +3,15 @@ import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
 import { z } from "zod";
 import { isAiKey } from "./guardrail.ts";
 import { claudeClient } from "./agent/claude.ts";
+import { claudePlanJson } from "./agent/claudeplan.ts";
 import { codexJson } from "./agent/codex.ts";
+import { googlePlanJson } from "./agent/googleplan.ts";
 import { geminiClient } from "./agent/gemini.ts";
 import { openaiClient } from "./agent/openai.ts";
 import { forClaude, forGemini, forOpenAI, type Media } from "./files.ts";
 import { pressure, recordSpending } from "./limits.ts";
 import { findModel, priceOf, TRIAGE } from "./models.ts";
+import { onPlan } from "./plans.ts";
 import { difficultyOf, stretch, type Task } from "./router.ts";
 import type { Choice, Kind, Mode, Priority, Provider } from "./types.ts";
 
@@ -17,7 +20,7 @@ export async function askJson<T>(schema: z.ZodType<T>, prompt: string, providers
   const { $schema: _, ...json } = z.toJSONSchema(schema) as Record<string, unknown>;
   for (const { provider, id } of TRIAGE) {
     if (!providers.includes(provider) || pressure(provider).full) continue;
-    const limit = AbortSignal.any([AbortSignal.timeout(provider === "chatgpt" ? 120_000 : 60_000), ...(signal ? [signal] : [])]);
+    const limit = AbortSignal.any([AbortSignal.timeout(onPlan(provider) ? 120_000 : 60_000), ...(signal ? [signal] : [])]);
     const model = findModel(provider, id);
     try {
       let text = "";
@@ -39,7 +42,7 @@ export async function askJson<T>(schema: z.ZodType<T>, prompt: string, providers
         text = r.text ?? "";
         cost = priceOf(model, { input: r.usageMetadata?.promptTokenCount ?? 0, cached: 0, output: (r.usageMetadata?.candidatesTokenCount ?? 0) + (r.usageMetadata?.thoughtsTokenCount ?? 0) });
       } else {
-        text = await codexJson(id, prompt, json, media, limit);
+        text = await { chatgpt: codexJson, claudeplan: claudePlanJson, googleplan: googlePlanJson }[provider](id, prompt, json, media, limit);
       }
       recordSpending(provider, cost, 0);
       return { value: schema.parse(JSON.parse(text)), cost };
@@ -119,8 +122,8 @@ size: how much code will be written. 1 = under 50 lines. 2 = up to 200. 3 = up t
 parts: how many pieces different engineers could build at the same time, each in its own files, once they agree on the interfaces. 1 when each step depends on the one before, when it all happens in one or two files, or when the cause of a bug isn't known yet.`;
 
 export async function sizeEdit(prompt: string, files: string[], repoTokens: number, providers: Provider[], signal?: AbortSignal) {
-  // Sizing through the ChatGPT plan takes longer than it saves on an edit.
-  const quick = providers.filter((p) => p !== "chatgpt");
+  // Sizing through a plan takes longer than it saves on an edit.
+  const quick = providers.filter((p) => !onPlan(p));
   const r = await askJson(Sizing, `Rate this change request to a codebase.\n${SCALE}\n\nFiles:\n${files.slice(0, 200).join("\n")}\n\nRequest:\n${prompt}`, quick, signal);
   return { size: r?.value ?? sizeByRules(prompt, repoTokens), cost: r?.cost ?? 0 };
 }

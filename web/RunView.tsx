@@ -1,6 +1,7 @@
 import { ArrowLeft, Bug, Check, ChevronRight, Rocket, Square, ThumbsDown, ThumbsUp, Undo2, X, Play } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
+import { onPlan, PLANS } from "../server/plans.ts";
 import type { Stage, TeamMember } from "../server/types.ts";
 import { api, host, minutes, money, useAction, usePoll, useRunEvents, type LiveRepo, type Run, type RunEvent } from "./api.ts";
 import { go } from "./App.tsx";
@@ -99,7 +100,7 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
         {run.auto && <span>{run.auto === "review" ? "Reviewer" : "Auto-debug"}</span>}
         {run.route && <span>{run.team ? `${run.team.length} agents led by ` : ""}{run.route.chosen.label}, {run.route.chosen.effort} effort</span>}
         <span>{minutes(elapsed)}</span>
-        <span>{run.route?.chosen.provider === "chatgpt" && run.cost === 0 ? "On your ChatGPT plan" : money(run.cost)}</span>
+        <span>{run.route && onPlan(run.route.chosen.provider) && run.cost === 0 ? `On your ${PLANS[run.route.chosen.provider]}` : money(run.cost)}</span>
         {run.changed.length > 0 && <span>{run.changed.length} {run.changed.length === 1 ? "file" : "files"} changed</span>}
         <span className="ml-auto flex gap-2">
           {running && <button className="btn text-ink" disabled={busy} onClick={() => void act(() => api("POST", `/api/runs/${id}/stop`))}><Square className="size-3.5" /> Stop</button>}

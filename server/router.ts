@@ -1,6 +1,7 @@
 import { db } from "./db.ts";
 import { allFull, pressure } from "./limits.ts";
-import { MODELS, priceOf, type Model } from "./models.ts";
+import { MODELS, modelsFor, priceOf, type Model } from "./models.ts";
+import { onPlan, PLANS } from "./plans.ts";
 import type { Candidate, Crew, Effort, Priority, Provider, Route } from "./types.ts";
 
 /**
@@ -20,7 +21,7 @@ export const PRESETS: Record<Priority, { minute: number; prompt: number; floor: 
   fast: { minute: 0.4, prompt: 2, floor: 0.6 },
 };
 
-/** A ChatGPT plan costs nothing per call but has usage limits, so it is priced at a fraction. */
+/** A plan costs nothing per call but has usage limits, so it is priced at a fraction. */
 export const PLAN_WEIGHT = 0.15;
 
 export interface Task {
@@ -73,7 +74,7 @@ export function rank(task: Task, providers: Provider[], priority: Priority, o: {
   const w = PRESETS[priority];
   const all: Candidate[] = [];
   const limits = new Map(providers.map((p) => [p, o.ignoreLimits ? { factor: 1, full: null } : pressure(p)]));
-  for (const m of MODELS) {
+  for (const m of modelsFor(providers)) {
     const limit = limits.get(m.provider);
     if (!limit || limit.full || task.context * 2 > m.context) continue;
     for (const [e, ability] of Object.entries(m.ability)) {
@@ -81,13 +82,13 @@ export function rank(task: Task, providers: Provider[], priority: Priority, o: {
       if (o.exclude?.has(`${m.id}:${effort}`)) continue;
       const success = learned(m.id, effort, task.difficulty, prior(ability, task.difficulty));
       const { cost: list, minutes } = estimate(m, effort, task);
-      const cost = m.provider === "chatgpt" ? list * PLAN_WEIGHT : list;
+      const cost = onPlan(m.provider) ? list * PLAN_WEIGHT : list;
       const price = cost * limit.factor;
       const extraPrompts = (1 - success) / success;
       all.push({ model: m.id, label: m.label, provider: m.provider, effort, success, cost, minutes, extraPrompts, price, score: (price + minutes * w.minute) / success + extraPrompts * w.prompt });
     }
   }
-  const affordable = o.cap ? all.filter((c) => c.provider === "chatgpt" || c.cost <= o.cap!) : all;
+  const affordable = o.cap ? all.filter((c) => onPlan(c.provider) || c.cost <= o.cap!) : all;
   const pool = affordable.length ? affordable : all;
   const reliable = pool.filter((c) => c.success >= w.floor);
   // Nothing clears the bar: take the most likely to work rather than the cheapest to fail.
@@ -127,7 +128,7 @@ export function crews(task: Task, parts: number, providers: Provider[], priority
     const success = learned("team", `x${n}`, task.difficulty, guess);
     const cost = lead.cost + n * worker.cost + join.cost;
     const price = lead.price! + n * worker.price! + join.price!;
-    if (o.cap && cost > o.cap && lead.provider !== "chatgpt") break;
+    if (o.cap && cost > o.cap && !onPlan(lead.provider)) break;
     const minutes = lead.minutes + worker.minutes * 1.15 + join.minutes;
     out.push({ agents: n, success, cost, minutes, score: (price + minutes * w.minute) / success + ((1 - success) / success) * w.prompt });
   }
@@ -140,9 +141,9 @@ export function crews(task: Task, parts: number, providers: Provider[], priority
  * because the highest once spent $5 on one app without finishing.
  */
 export function secondOpinion(builder: { provider: Provider; model: string } | undefined, providers: Provider[]): Manual | null {
-  const maker = (p: Provider) => (p === "chatgpt" ? "openai" : p);
-  const price = (m: Model) => (m.provider === "chatgpt" ? 0 : m.price.in + m.price.out);
-  const good = MODELS.filter((m) => providers.includes(m.provider) && (m.ability.medium ?? 0) >= 50);
+  const maker = (p: Provider) => ({ chatgpt: "openai", claudeplan: "claude", googleplan: "gemini" } as Partial<Record<Provider, Provider>>)[p] ?? p;
+  const price = (m: Model) => (onPlan(m.provider) ? 0 : m.price.in + m.price.out);
+  const good = modelsFor(providers).filter((m) => (m.ability.medium ?? 0) >= 50);
   const kin = (m: Model) => Number(price(m) > 0 && builder !== undefined && maker(m.provider) === maker(builder.provider));
   const others = good.filter((m) => m.id !== builder?.model);
   const [m] = (others.length ? others : good).sort((a, b) => Number(price(a) > 0) - Number(price(b) > 0) || kin(a) - kin(b) || price(a) - price(b) || b.ability.medium! - a.ability.medium!);
@@ -158,7 +159,7 @@ export function choose(task: Task, providers: Provider[], priority: Priority, o:
   const ranked = rank(task, providers, priority, { ...o, ignoreLimits: Boolean(o.manual) });
   const full = ranked.length ? null : allFull(providers);
   if (full) throw new Error(full);
-  if (!ranked.length) throw new Error("No AI provider is connected. Add a key or sign in with ChatGPT in Settings.");
+  if (!ranked.length) throw new Error("No AI is connected. Sign in to one in Settings.");
   if (o.manual) {
     const own = manualOptions(task, o.manual);
     if (!own.length) throw new Error("That model can't take this task.");
@@ -166,7 +167,7 @@ export function choose(task: Task, providers: Provider[], priority: Priority, o:
   }
   const [best, next] = [ranked[0], ranked.find((c) => c.model !== ranked[0].model)];
   const pct = Math.round(best.success * 100);
-  let reason = `${pct}% likely to finish in one go, ${best.provider === "chatgpt" ? "within your ChatGPT plan" : `for about ${money(best.cost)}`}.`;
+  let reason = `${pct}% likely to finish in one go, ${onPlan(best.provider) ? `within your ${PLANS[best.provider]}` : `for about ${money(best.cost)}`}.`;
   if (next) {
     const d = Math.round((next.success - best.success) * 100);
     reason += d > 1 ? ` ${next.label} is ${d} points likelier, but not enough to repay its extra cost and wait.` : d < -1 ? ` ${next.label} is ${-d} points less likely.` : ` ${next.label} is about as likely but costs more overall.`;

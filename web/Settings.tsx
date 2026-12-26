@@ -1,4 +1,4 @@
-import { ClipboardPaste, Copy } from "lucide-react";
+import { ChevronRight, ClipboardPaste, Copy } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { Service, SignIn } from "../server/types.ts";
 import { Appearance } from "./Appearance.tsx";
@@ -9,7 +9,7 @@ import { Dot, Err, Section } from "./bits.tsx";
 import { Library } from "./Library.tsx";
 import { Mcp } from "./Mcp.tsx";
 import { Updates } from "./Update.tsx";
-import { Cloud } from "./Cloud.tsx";
+import { LocalChecks } from "./LocalChecks.tsx";
 import { Instructions } from "./Instructions.tsx";
 import { Self } from "./Self.tsx";
 import { ReviewChoice, type Prefs as Habits } from "./Reviews.tsx";
@@ -17,9 +17,11 @@ import { ReviewChoice, type Prefs as Habits } from "./Reviews.tsx";
 interface Info { name: string; about: string; key?: string; button?: string; forget?: string }
 const SERVICES: Record<Service, Info> = {
   chatgpt: { name: "ChatGPT plan", about: "Uses the limits of the ChatGPT plan you already pay for. No charge per use.", button: "Sign in with ChatGPT" },
-  claude: { name: "Claude", about: "Billed per use to your Claude Console account.", key: "https://platform.claude.com/settings/keys" },
-  openai: { name: "OpenAI API", about: "Billed per use, separately from a ChatGPT plan. OpenAI has no sign-in for this, so it needs a key.", key: "https://platform.openai.com/api-keys" },
-  gemini: { name: "Gemini", about: "Google doesn't let other apps sign in for this, so it needs a key.", key: "https://aistudio.google.com/apikey" },
+  claudeplan: { name: "Claude plan", about: "Uses the limits of your Claude Pro or Max plan. No charge per use. Runs Anthropic's own Claude Code program (340 MB).", button: "Sign in to Claude" },
+  googleplan: { name: "Google AI plan", about: "Uses Gemini within the limits of your Google account. No charge per use. Runs Google's own Antigravity program.", button: "Sign in to Google" },
+  claude: { name: "Claude API", about: "Billed per use to your Claude Console account.", key: "https://platform.claude.com/settings/keys" },
+  openai: { name: "OpenAI API", about: "Billed per use, separately from a ChatGPT plan. Needs a key.", key: "https://platform.openai.com/api-keys" },
+  gemini: { name: "Gemini API", about: "Billed per use, separately from a Google AI plan. Needs a key.", key: "https://aistudio.google.com/apikey" },
   github: { name: "GitHub", about: "Keeps each app's code in a private repo." },
   vercel: { name: "Vercel", about: "Hosts the apps.", key: "https://vercel.com/account/settings/tokens" },
   fly: { name: "Fly.io", about: "Keeps bots, scrapers and other always-on programs running, for about $2 to $4 a month each. The free plan covers the first $5 once you add a card there.", key: "https://fly.io/tokens/create" },
@@ -27,30 +29,51 @@ const SERVICES: Record<Service, Info> = {
 };
 
 export function SettingsPage({ connections: c, reload }: { connections: Connections; reload: () => void }) {
-  const list = (ids: Service[]) => (
+  const list = (ids: Service[], byKey = false) => (
     <div className="divide-y divide-line rounded-lg border border-line bg-panel">
-      {ids.map((id) => <ServiceRow key={id} id={id} c={c} reload={reload} />)}
+      {ids.map((id) => <ServiceRow key={id} id={id} c={c} reload={reload} byKey={byKey} />)}
     </div>
   );
+  const metered: Service[] = ["claude", "openai", "gemini"];
+  const using = metered.filter((id) => c[id].ok).map((id) => SERVICES[id].name);
+  const keyed = (["vercel", "neon", "fly"] as Service[]).filter((id) => !c[id].ok && signsIn(id));
   return (
     <div className="mx-auto max-w-3xl p-5 md:p-8">
       <h1 className="mb-6 text-2xl font-semibold tracking-tight">Settings</h1>
       {WEB && !hasModel(c) && <p className="mb-6 rounded-md border border-ink bg-panel px-4 py-3"><strong className="font-semibold">Connect your own AI to begin.</strong> Launchpad has none of its own, so nothing can be built or changed until you do.</p>}
       <SandboxWarning c={c} reload={reload} />
       {!WEB && <Appearance />}
-      <Section title="AI models" note="Connect at least one. With more than one, Launchpad picks per request and can switch if a provider is down.">{list(["chatgpt", "claude", "openai", "gemini"])}</Section>
-      <Section title="Getting online" note="GitHub and Vercel take an app from this computer to a public address. The other two are only for apps that need them.">{list(["github", "vercel", "neon", "fly"])}</Section>
+      <Section title="AI models" note="Sign in to at least one. You sign in on each company's own page and there's nothing to paste. With more than one, Launchpad picks per request and can switch when one is down or at its limit.">
+        {list(WEB ? ["chatgpt"] : ["chatgpt", "claudeplan", "googleplan"])}
+        <Fold title="Pay per use instead" note={using.length ? `In use: ${using.join(", ")}` : "API accounts and keys"} open={WEB}>{list(metered)}</Fold>
+      </Section>
+      <Section title="Getting online" note="GitHub and Vercel take an app from this computer to a public address. The other two are only for apps that need them.">
+        {list(["github", "vercel", "neon", "fly"])}
+        {keyed.length > 0 && <Fold title="Use a key instead" note="If a sign-in doesn't work for you">{list(keyed, true)}</Fold>}
+      </Section>
       {WEB && <Appearance />}
       {WEB && <Devices />}
       <Always />
-      <Cloud />
-      <Section title="Tools for every AI" note="MCP servers give models more to work with, such as documentation, a browser or your issue tracker. Claude, OpenAI, Gemini and ChatGPT all get the same ones. They run outside the sandbox and see what a model sends them, so add only ones you trust. When you only ask a question, models can use just the tools marked as changing nothing.">
+      <LocalChecks key={c.github.account} />
+      <Section title="Tools for every AI" note="MCP servers give models more to work with, such as documentation, a browser or your issue tracker. Every model gets the same ones. They run outside the sandbox and see what a model sends them, so add only ones you trust. When you only ask a question, models can use just the tools marked as changing nothing.">
         <Mcp />
       </Section>
       <Prefs />
       <Self />
       {!WEB && <Updates />}
     </div>
+  );
+}
+
+/** The older ways to connect, out of the way of the ones most people want. */
+function Fold({ title, note, open, children }: { title: string; note: string; open?: boolean; children: ReactNode }) {
+  return (
+    <details className="group mt-3" open={open}>
+      <summary className="flex min-h-10 cursor-pointer list-none flex-wrap items-center gap-x-2 [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="size-4 text-soft group-open:rotate-90" /><span className="font-medium">{title}</span><span className="text-soft">{note}</span>
+      </summary>
+      <div className="mt-1">{children}</div>
+    </details>
   );
 }
 
@@ -95,11 +118,13 @@ export function SandboxWarning({ c, reload }: { c: Connections; reload: () => vo
   );
 }
 
-function ServiceRow({ id, c, reload }: { id: Service; c: Connections; reload: () => void }) {
+/** Some sign-in tools end at an address on the computer they run on, which only works at home. */
+const signsIn = (id: Service) => id !== "openai" && id !== "gemini" && !(WEB && (id === "neon" || id === "claude"));
+
+function ServiceRow({ id, c, reload, byKey }: { id: Service; c: Connections; reload: () => void; byKey?: boolean }) {
   const info = SERVICES[id];
   const now = c[id];
-  // Two of the sign-in tools end at an address on the computer they run on, which only works at home.
-  const browser = id !== "openai" && id !== "gemini" && !(WEB && (id === "neon" || id === "claude"));
+  const browser = !byKey && signsIn(id);
   const [flow, setFlow] = useState<SignIn>({ state: "idle" });
   const [open, setOpen] = useState(false);
   const { busy, error, act } = useAction();
@@ -138,7 +163,7 @@ function ServiceRow({ id, c, reload }: { id: Service; c: Connections; reload: ()
           </span>
         ) : (
           <span className="flex items-center gap-4">
-            {browser && info.key && <button className="link" aria-expanded={open} onClick={() => setOpen(!open)}>Use a key</button>}
+            {id === "claude" && browser && <button className="link" aria-expanded={open} onClick={() => setOpen(!open)}>Use a key</button>}
             {browser ? <button className="btn" disabled={busy} onClick={() => void signIn()}>{now.ready && flow.state !== "failed" ? "Use this account" : (info.button ?? `Sign in to ${info.name}`)}</button>
               : <button className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>Add key</button>}
           </span>
@@ -152,7 +177,7 @@ function ServiceRow({ id, c, reload }: { id: Service; c: Connections; reload: ()
 
 export function Waiting({ flow, name }: { flow: SignIn; name: string }) {
   const [copied, setCopied] = useState(false);
-  if (flow.state === "preparing") return <span className="block text-soft">Getting ready. The first time can take a minute while a sign-in tool downloads.</span>;
+  if (flow.state === "preparing") return <span className="block text-soft">Getting ready. The first time can take a few minutes while its program downloads.</span>;
   return (
     <div role="status">
       <span className="block text-soft">{WEB ? `Open the ${name} page below and finish signing in there.` : `Finish signing in on the ${name} page that opened in your browser.`}</span>

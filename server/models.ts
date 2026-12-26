@@ -29,17 +29,38 @@ const openai = (provider: "openai" | "chatgpt"): Model[] => {
   ];
 };
 
+const claude = (provider: "claude" | "claudeplan"): Model[] => {
+  const via = provider === "claudeplan" ? " (Claude plan)" : "";
+  return [
+    { id: "claude-opus-5-6", label: `Claude Opus 5.6${via}`, provider, price: { in: 4, cached: 0.2, out: 20 }, context: 1_000_000, maxOutput: 128_000, speed: 70, ability: { low: 55, medium: 58.5, high: 61.2, max: 64.8 } },
+    { id: "claude-sonnet-5-6", label: `Claude Sonnet 5.6${via}`, provider, price: { in: 2, cached: 0.1, out: 10 }, context: 1_000_000, maxOutput: 128_000, speed: 95, ability: { low: 49, medium: 53, high: 56 } },
+    { id: "claude-haiku-5-5", label: `Claude Haiku 5.5${via}`, provider, price: { in: 0.1, cached: 0.01, out: 0.5, longOver: 100_000, longIn: 0.5, longOut: 2.5 }, context: 1_000_000, maxOutput: 128_000, speed: 190, ability: { medium: 42, high: 45 } },
+  ];
+};
+const gemini = (provider: "gemini" | "googleplan"): Model[] => {
+  const via = provider === "googleplan" ? " (Google plan)" : "";
+  return [
+    { id: "gemini-4-carbon", label: `Gemini 4 Carbon${via}`, provider, price: { in: 4, cached: 0.2, out: 20 }, context: 1_000_000, maxOutput: 64_000, speed: 70, ability: { medium: 57, high: 60 } },
+    { id: "gemini-4-neon", label: `Gemini 4 Neon${via}`, provider, price: { in: 3, cached: 0.15, out: 15 }, context: 1_000_000, maxOutput: 64_000, speed: 120, ability: { low: 50, medium: 55, high: 58 } },
+    { id: "gemini-helium", label: `Gemini Helium${via}`, provider, price: { in: 1.5, cached: 0.075, out: 7.5 }, context: 1_000_000, maxOutput: 64_000, speed: 180, ability: { medium: 47, high: 50 } },
+  ];
+};
+
 export const MODELS: Model[] = [
-  { id: "claude-opus-5-6", label: "Claude Opus 5.6", provider: "claude", price: { in: 4, cached: 0.2, out: 20 }, context: 1_000_000, maxOutput: 128_000, speed: 70, ability: { low: 55, medium: 58.5, high: 61.2, max: 64.8 } },
-  { id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6", provider: "claude", price: { in: 2, cached: 0.1, out: 10 }, context: 1_000_000, maxOutput: 128_000, speed: 95, ability: { low: 49, medium: 53, high: 56 } },
-  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", provider: "claude", price: { in: 0.1, cached: 0.01, out: 0.5, longOver: 100_000, longIn: 0.5, longOut: 2.5 }, context: 1_000_000, maxOutput: 128_000, speed: 190, ability: { medium: 42, high: 45 } },
+  ...claude("claude"),
   { id: "claude-fable-5-2", label: "Claude Fable 5.2", provider: "claude", price: { in: 8, cached: 0.2, out: 40 }, context: 1_000_000, maxOutput: 128_000, speed: 45, ability: { high: 60.5 } },
+  ...claude("claudeplan"),
   ...openai("openai"),
   ...openai("chatgpt"),
-  { id: "gemini-4-carbon", label: "Gemini 4 Carbon", provider: "gemini", price: { in: 4, cached: 0.2, out: 20 }, context: 1_000_000, maxOutput: 64_000, speed: 70, ability: { medium: 57, high: 60 } },
-  { id: "gemini-4-neon", label: "Gemini 4 Neon", provider: "gemini", price: { in: 3, cached: 0.15, out: 15 }, context: 1_000_000, maxOutput: 64_000, speed: 120, ability: { low: 50, medium: 55, high: 58 } },
-  { id: "gemini-helium", label: "Gemini Helium", provider: "gemini", price: { in: 1.5, cached: 0.075, out: 7.5 }, context: 1_000_000, maxOutput: 64_000, speed: 180, ability: { medium: 47, high: 50 } },
+  ...gemini("gemini"),
+  ...gemini("googleplan"),
 ];
+
+const missing = new Map<Provider, string[]>();
+/** A plan may not include every model. */
+export const setMissing = (p: Provider, ids: string[]) => void missing.set(p, ids);
+/** The models these accounts can use. */
+export const modelsFor = (providers: Provider[]) => MODELS.filter((m) => providers.includes(m.provider) && !missing.get(m.provider)?.includes(m.id));
 
 export const findModel = (provider: Provider, id: string) => {
   const m = MODELS.find((m) => m.provider === provider && m.id === id);
@@ -62,4 +83,6 @@ export const TRIAGE: { provider: Provider; id: string }[] = [
   { provider: "openai", id: "gpt-6-luna" },
   { provider: "gemini", id: "gemini-helium" },
   { provider: "chatgpt", id: "gpt-6-luna" },
+  { provider: "claudeplan", id: "claude-haiku-5-5" },
+  { provider: "googleplan", id: "gemini-helium" },
 ];

@@ -49,6 +49,7 @@ test("every screen opens at every width", { timeout: patient(120_000) }, async (
       if (!(await page.locator("main").filter({ hasText: /\S/ }).waitFor({ timeout: patient(8000) }).then(() => true, () => false))) wrong.push(`${to} is blank at ${width}`);
     }
     await page.goto(`${app.base}/#/repo/${id}`);
+    expect(await page.getByRole("tablist").evaluate((e) => e.parentElement!.scrollHeight - e.parentElement!.clientHeight)).toBe(0);
     for (const tab of await page.getByRole("tab").all()) if (await tab.isVisible()) (await tab.click(), await settle(page));
     await page.context().close();
   }));
@@ -131,12 +132,16 @@ test("nothing shows above the progress of a run while it scrolls underneath", { 
   expect(wrong).toEqual([]);
 });
 
-test("the owner switches free uses on by approving a key, and sees what the apps share", { timeout: patient(60_000) }, async ({ skip }) => {
+test("the owner switches free uses on by approving a key", { timeout: patient(60_000) }, async ({ skip }) => {
   if (!browser) return skip("There's no browser here.");
-  repos.update(id, { template: "base" }); // the server under test keeps its data in this test's folder
+  const other = repos.all().find((r) => r.id !== id)!; // the server under test keeps its data in this test's folder
+  mkdirSync(path.join(other.path, "app"));
+  writeFileSync(path.join(other.path, "app/ask.ts"), 'import { aiText } from "@/lib/ai";\nexport const ask = (prompt: string) => aiText({ prompt });\n');
+  repos.update(other.id, { template: "base" });
+  await app.call("POST", `/api/repos/${other.id}/refresh`);
   const page = await open(390);
-  await page.goto(`${app.base}/#/repo/${id}`);
-  await page.getByRole("tab", { name: "AI" }).click();
+  await page.goto(`${app.base}/#/repo/${other.id}`);
+  await page.getByRole("tab", { name: "AI", exact: true }).click();
   await page.getByRole("button", { name: "Turn on" }).click();
   const to = new URL((await page.getByRole("link", { name: "Open it again" }).getAttribute("href"))!);
   expect(to.searchParams.get("limit")).toBe("5");
@@ -147,6 +152,34 @@ test("the owner switches free uses on by approving a key, and sees what the apps
   if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "ai.png") });
   await page.getByRole("button", { name: "Turn off" }).click();
   await page.getByRole("button", { name: "Turn on" }).waitFor();
+  await page.context().close();
+  repos.update(other.id, { template: null });
+  expect(wrong).toEqual([]);
+});
+
+test("Settings puts signing in first and keeps keys folded away", { timeout: patient(60_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const page = await open(1280);
+  await page.goto(`${app.base}/#/settings`);
+  for (const name of ["Sign in with ChatGPT", "Sign in to Claude", "Sign in to Google"]) await page.getByRole("button", { name }).waitFor();
+  const metered = page.getByText("Gemini API", { exact: true });
+  expect(await metered.isVisible()).toBe(false);
+  await page.getByText("In use: Claude API").click(); // connected with a key in this test
+  await metered.waitFor();
+  await page.getByRole("button", { name: "Replace key" }).waitFor();
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "settings-open.png") });
+  await page.context().close();
+  expect(wrong).toEqual([]);
+});
+
+test("non-AI apps skip AI settings and the owner sees what the apps share", { timeout: patient(60_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  repos.update(id, { template: "base" }); // the server under test keeps its data in this test's folder
+  const page = await open(390);
+  await page.goto(`${app.base}/#/repo/${id}`);
+  await page.getByRole("tab", { name: "Options" }).waitFor();
+  expect(await page.getByRole("tab", { name: "Services" }).count()).toBe(0);
+  expect(await page.getByRole("tab", { name: "AI", exact: true }).count()).toBe(0);
   await page.goto(`${app.base}/#/settings`);
   const library = page.getByText("No app uses it yet");
   await library.waitFor();
@@ -209,6 +242,9 @@ test("apps have an icon, a folder and a count of what's ready to ship, and a tem
   await page.keyboard.press("Enter");
   const folder = nav.getByRole("region", { name: "Games" });
   await folder.getByText("Drag an app here").waitFor();
+  await folder.getByRole("button", { name: "Change icon for Games" }).click();
+  await folder.getByRole("radio", { name: "map", exact: true }).click();
+  await folder.getByRole("radiogroup").waitFor({ state: "hidden" });
   await nav.getByRole("link", { name: /Tower Control/ }).dragTo(folder);
   await folder.getByRole("link", { name: /Tower Control/ }).waitFor();
   expect(repos.get(id)!.folder).toBe("Games");

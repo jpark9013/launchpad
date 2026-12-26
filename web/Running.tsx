@@ -97,7 +97,7 @@ function Ai({ u, again }: { u: Usage; again: () => Promise<void> }) {
     <div className="space-y-3 rounded-lg border border-line bg-panel p-4">
       <div className="flex items-baseline justify-between gap-3"><h3 className="font-semibold">{u.label}</h3>{(u.full || u.low) && <span className={`text-sm font-medium ${u.full ? "text-bad" : ""}`}>{u.full ? "At its limit" : "Running low, so Auto holds back"}</span>}</div>
       {u.windows.map((w) => <Meter key={w.name} name={w.name[0].toUpperCase() + w.name.slice(1)} percent={w.used} detail={resets(w)} />)}
-      {!u.windows.length && <p className="text-sm text-soft">{u.spent === null ? "The plan hasn't reported its limits yet." : u.provider === "gemini" ? "Google doesn't report how close you are to its limits." : "Its rate limits show here after the first request."}</p>}
+      {!u.windows.length && <p className="text-sm text-soft">{u.provider === "googleplan" ? "Google shows what's left only in its own Antigravity app." : u.spent === null ? "The plan hasn't reported its limits yet." : u.provider === "gemini" ? "Google doesn't report how close you are to its limits." : "Its rate limits show here after the first request."}</p>}
       {u.spent !== null && (
         <>
           {u.budget ? <Meter name="Monthly budget" percent={(u.spent / u.budget) * 100} value={`${money(u.spent)} of ${money(u.budget)}`} /> : <p className="text-sm">{money(u.spent)} spent from Launchpad this month</p>}

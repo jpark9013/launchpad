@@ -3,7 +3,9 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { claudeEnv, claudeStatus } from "./agent/claudeplan.ts";
 import { codexLogin, codexStatus } from "./agent/codex.ts";
+import { googleEnv, googleStatus } from "./agent/googleplan.ts";
 import { DATA_DIR, WEB } from "./config.ts";
 import { settings } from "./db.ts";
 import { flyctl, flyEnv, LOGIN_DIR } from "./deploy/fly.ts";
@@ -11,16 +13,19 @@ import { killTree, openWith, OS } from "./platform.ts";
 import { claudeProfile } from "./profile.ts";
 import { redact } from "./scan.ts";
 import { installed, tool, type ToolName } from "./tools.ts";
-import type { SignIn } from "./types.ts";
+import type { PlanProvider, SignIn } from "./types.ts";
 import { vault } from "./vault.ts";
 
 /**
  * Browser sign-in, always on the service's own page and through its own tool, so Launchpad
- * never sees a password. OpenAI's API and Gemini aren't here: neither lets another app sign
- * in for API use (Google suspends accounts for it), so those take a key.
+ * never sees a password. OpenAI's and Google's APIs aren't here: neither lets another app sign
+ * in for API use, so those take a key. A plan at either, or at Anthropic, is used through that
+ * company's own program (see agent/desk.ts), which is allowed.
  */
-export type SignInService = "github" | "vercel" | "neon" | "claude" | "chatgpt" | "fly";
+export type SignInService = "github" | "vercel" | "neon" | "claude" | PlanProvider | "fly";
 const run = promisify(execFile);
+/** These end at an address on the computer they run on. */
+const AT_HOME: SignInService[] = ["neon", "claude", "claudeplan", "googleplan"];
 const live = new Map<SignInService, { state: SignIn; child?: ChildProcess }>();
 
 export const signInState = (s: SignInService): SignIn => live.get(s)?.state ?? { state: "idle" };
@@ -34,6 +39,8 @@ export function cancelSignIn(s: SignInService) {
 /** The session the person already has with a tool, if any: then one click is enough. */
 export async function existingSession(s: SignInService): Promise<string | null> {
   if (s === "chatgpt") return (await codexStatus()) ? "your ChatGPT account" : null;
+  if (s === "claudeplan") return (await claudeStatus()) ? "your Claude account" : null;
+  if (s === "googleplan") return (await googleStatus()) ? "your Google account" : null;
   if (s === "vercel") {
     const a = readVercel();
     return a && installed("vercel") ? (a.cachedUser?.username ?? "your Vercel account") : null;
@@ -46,7 +53,7 @@ export async function existingSession(s: SignInService): Promise<string | null> 
 }
 
 export async function signIn(s: SignInService, finish: (s: SignInService) => Promise<void>, usage = false): Promise<SignIn> {
-  if (WEB && (s === "neon" || s === "claude")) throw new Error("This sign-in only works on your own computer. Use a key here.");
+  if (WEB && AT_HOME.includes(s)) throw new Error("This sign-in only works on your own computer. Use a key here.");
   // Trying again after a failure means the saved session was no good, so start a new one.
   const retry = signInState(s).state === "failed";
   cancelSignIn(s);
@@ -56,7 +63,7 @@ export async function signIn(s: SignInService, finish: (s: SignInService) => Pro
   const settle = (state: SignIn) => void (current() && (entry.state = state));
   void (async () => {
     try {
-      if (retry || !(await existingSession(s))) await browser(s, entry, settle, usage);
+      if (retry || !(await existingSession(s))) await browser(s, entry, settle, usage, retry);
       if (!current()) return;
       await finish(s);
       settle({ state: "done" });
@@ -67,7 +74,7 @@ export async function signIn(s: SignInService, finish: (s: SignInService) => Pro
   return entry.state;
 }
 
-const COMMANDS: Record<Exclude<SignInService, "chatgpt">, { tool: ToolName; args: string[]; env?: Record<string, string> }> = {
+const COMMANDS: Record<Exclude<SignInService, "chatgpt">, { tool: ToolName; args: string[]; env?: Record<string, string>; only?: () => Record<string, string> }> = {
   github: { tool: "gh", args: ["auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key"] },
   vercel: { tool: "vercel", args: ["login"] },
   // A key made for Launchpad alone, so it can be revoked in Neon without touching anything else.
@@ -76,12 +83,15 @@ const COMMANDS: Record<Exclude<SignInService, "chatgpt">, { tool: ToolName; args
   fly: { tool: "flyctl", args: ["auth", "login"] },
   // A profile of its own: the default one is also read by Claude Code and other tools.
   claude: { tool: "ant", args: ["auth", "login", "--profile", "launchpad"], env: { ANTHROPIC_API_KEY: "", ANTHROPIC_AUTH_TOKEN: "" } },
+  // The sign-ins themselves stay with these two programs.
+  claudeplan: { tool: "claude", args: ["auth", "login", "--claudeai"], only: claudeEnv },
+  googleplan: { tool: "antigravity", args: ["login"], only: googleEnv },
 };
 
 /** Adds to the sign-in that's already there what reading the bill takes. */
 const GITHUB_USAGE: (typeof COMMANDS)["github"] = { tool: "gh", args: ["auth", "refresh", "--hostname", "github.com", "--scopes", "user"] };
 
-async function browser(s: SignInService, entry: { child?: ChildProcess; state: SignIn }, settle: (s: SignIn) => void, usage = false) {
+async function browser(s: SignInService, entry: { child?: ChildProcess; state: SignIn }, settle: (s: SignIn) => void, usage = false, retry = false) {
   if (s === "chatgpt") {
     settle({ state: "waiting" });
     codexLogin(WEB ? (out) => {
@@ -98,7 +108,9 @@ async function browser(s: SignInService, entry: { child?: ChildProcess; state: S
   const c = usage && s === "github" ? GITHUB_USAGE : COMMANDS[s];
   const [file, ...first] = await (s === "fly" ? flyctl() : tool(c.tool));
   if (live.get(s) !== entry) return;
-  const env: NodeJS.ProcessEnv = s === "fly" ? flyEnv(LOGIN_DIR) : { ...process.env, ...c.env };
+  // Only now that the program is here can it say whether the person is signed in to it already.
+  if (c.only && !retry && (await existingSession(s))) return;
+  const env: NodeJS.ProcessEnv = s === "fly" ? flyEnv(LOGIN_DIR) : (c.only?.() ?? { ...process.env, ...c.env });
   if (c.env) for (const k of Object.keys(c.env)) if (!c.env[k]) delete env[k];
   // stdin stays open and silent: `ant` gives up when it closes.
   const child = spawn(file, [...first, ...c.args], { env, detached: OS !== "windows", stdio: ["pipe", "pipe", "pipe"], windowsHide: true });
@@ -125,7 +137,7 @@ async function browser(s: SignInService, entry: { child?: ChildProcess; state: S
 
 /** The address and any code to type, from a tool's output. Only the service's own site counts. */
 export function parseSignIn(s: SignInService, out: string): { url: string; code?: string } | null {
-  const site = { github: /https:\/\/github\.com\/login\/device\S*/, vercel: /https:\/\/vercel\.com\/\S+/, neon: /https:\/\/oauth2\.neon\.tech\/\S+(?=\s)/, claude: /https:\/\/platform\.claude\.com\/\S+(?=\s)/, fly: /https:\/\/fly\.io\/app\/auth\/\S+(?=\s)/, chatgpt: /https:\/\/auth\.openai\.com\/[\w/.-]+/ }[s];
+  const site = { github: /https:\/\/github\.com\/login\/device\S*/, vercel: /https:\/\/vercel\.com\/\S+/, neon: /https:\/\/oauth2\.neon\.tech\/\S+(?=\s)/, claude: /https:\/\/platform\.claude\.com\/\S+(?=\s)/, claudeplan: /https:\/\/(?:claude\.ai|claude\.com|platform\.claude\.com)\/\S+(?=\s)/, googleplan: /https:\/\/accounts\.google\.com\/\S+(?=\s)/, fly: /https:\/\/fly\.io\/app\/auth\/\S+(?=\s)/, chatgpt: /https:\/\/auth\.openai\.com\/[\w/.-]+/ }[s];
   out = out.replace(/\x1b\[[0-9;]*m/g, "");
   const url = site.exec(out)?.[0];
   if (!url) return null;

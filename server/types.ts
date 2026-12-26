@@ -1,6 +1,8 @@
 // Shared by the server and the web app. Types only.
 
-export type Provider = "claude" | "openai" | "chatgpt" | "gemini";
+/** Plans people already pay for, reached by signing in. The rest are billed per use. */
+export type PlanProvider = "chatgpt" | "claudeplan" | "googleplan";
+export type Provider = "claude" | "openai" | "gemini" | PlanProvider;
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export type Mode = "create" | "edit" | "ask" | "ship";
 export type Priority = "balanced" | "quality" | "cheap" | "fast";
@@ -42,6 +44,7 @@ export type HostedService = "github" | "vercel" | "neon" | "fly";
 export interface Preview { url: string | null; page: boolean; allowed: boolean }
 
 export interface RepoStatus {
+  usesAi?: boolean;
   /** Changes that aren't online yet: commits since what Launchpad last put there, and one for uncommitted files. */
   waiting?: number;
   checkedAt: number;
@@ -127,7 +130,7 @@ export interface OwnFault {
 }
 
 /** A change to Launchpad made from inside it, waiting to be released. */
-export interface OwnChange { state: "open" | "merged" | "closed"; url: string; title: string; head: string; /** What its release is doing now. */ step: string | null; problem: string | null }
+export interface OwnChange { state: "open" | "merged" | "closed"; url: string; title: string; head: string; /** What its release is doing now. */ step: string | null; problem: string | null; version: string | null; done: boolean }
 
 /** One block of standing instructions. Models only see it while it's on. */
 export interface Instruction { id: string; title: string; text: string; on: boolean }
@@ -289,7 +292,7 @@ export interface Connection {
   /** An account this computer is already signed in to, usable with one click. */
   ready: string | null;
 }
-export type Service = "github" | "claude" | "chatgpt" | "openai" | "gemini" | "vercel" | "neon" | "fly";
+export type Service = Provider | "github" | "vercel" | "neon" | "fly";
 export type Connections = Record<Service, Connection> & {
   /** Why model-written commands can't run on this computer, if they can't. */
   sandbox: string | null;

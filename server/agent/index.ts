@@ -4,9 +4,12 @@ import { describe, mediaOf, mentioned, type Message } from "../files.ts";
 import { redact } from "../scan.ts";
 import type { Attached, Candidate, Repo } from "../types.ts";
 import type { ToolContext } from "./tools.ts";
+import { onPlan } from "../plans.ts";
 import { ClaudeSession } from "./claude.ts";
+import { ClaudePlanSession } from "./claudeplan.ts";
 import { CodexSession } from "./codex.ts";
 import { GeminiSession } from "./gemini.ts";
+import { GooglePlanSession } from "./googleplan.ts";
 import { OpenAISession } from "./openai.ts";
 
 export interface Usage {
@@ -68,7 +71,7 @@ export function openSession(route: Candidate, o: Omit<SessionOptions, "model" | 
     onText: (t) => o.onText(redact(t)),
     onThinking: (t) => o.onThinking(redact(t)),
     onUsage(u) {
-      const cost = route.provider === "chatgpt" ? 0 : priceOf(model, u) + (u.extraCost ?? 0);
+      const cost = onPlan(route.provider) ? 0 : priceOf(model, u) + (u.extraCost ?? 0);
       recordSpending(route.provider, cost, u.input + u.output);
       o.onSpend({ cost, input: u.input, output: u.output });
     },
@@ -82,5 +85,9 @@ export function openSession(route: Candidate, o: Omit<SessionOptions, "model" | 
       return new GeminiSession(options);
     case "chatgpt":
       return new CodexSession(options);
+    case "claudeplan":
+      return new ClaudePlanSession(options);
+    case "googleplan":
+      return new GooglePlanSession(options);
   }
 }

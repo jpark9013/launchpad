@@ -7,7 +7,8 @@ import { AppIcon } from "./AppIcon.tsx";
 import { inFolder, Waiting, waiting } from "./AppList.tsx";
 import { SandboxWarning } from "./Settings.tsx";
 
-export const hasModel = (c: Connections) => c.claude.ok || c.openai.ok || c.gemini.ok || c.chatgpt.ok;
+const AI = ["chatgpt", "claudeplan", "googleplan", "claude", "openai", "gemini"] as const;
+export const hasModel = (c: Connections) => AI.some((s) => c[s].ok);
 
 const IDEAS = ["A shared grocery list for my apartment", "A tip splitter that remembers our usual group", "A bot that plays chess on Lichess all day"];
 

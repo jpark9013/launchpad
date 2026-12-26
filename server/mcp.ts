@@ -145,7 +145,7 @@ async function dial(s: McpServer, secrets: Record<string, string>) {
   }
 }
 /** The few variables a program needs to start. None of Launchpad's own settings are among them. */
-const basics = () => {
+export const basics = () => {
   const keep = ["HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "SHELL", "APPDATA", "LOCALAPPDATA", "USERPROFILE", "TEMP", "TMP", "SystemRoot", "PATHEXT", "ComSpec"];
   return { ...Object.fromEntries(keep.flatMap((k) => (process.env[k] ? [[k, process.env[k]!]] : []))), PATH: toolPath([path.dirname(process.execPath), process.env.PATH ?? ""].join(path.delimiter)) };
 };
