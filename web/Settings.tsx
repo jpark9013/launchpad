@@ -6,6 +6,7 @@ import { api, useAction, type Choice, type Connections } from "./api.ts";
 import { Dot, Err, Section } from "./bits.tsx";
 import { Mcp } from "./Mcp.tsx";
 import { Updates } from "./Update.tsx";
+import { Cloud } from "./Cloud.tsx";
 import { ReviewChoice, type Prefs as Habits } from "./Reviews.tsx";
 
 interface Info { name: string; about: string; key?: string; button?: string; forget?: string }
@@ -34,6 +35,7 @@ export function SettingsPage({ connections: c, reload }: { connections: Connecti
       <Section title="AI models" note="Connect at least one. With more than one, Launchpad picks per request and can switch if a provider is down.">{list(["chatgpt", "claude", "openai", "gemini"])}</Section>
       <Section title="Getting online" note="GitHub and Vercel take an app from this computer to a public address. The other two are only for apps that need them.">{list(["github", "vercel", "neon", "fly"])}</Section>
       <Always />
+      <Cloud />
       <Section title="Tools for every AI" note="MCP servers give models more to work with, such as documentation, a browser or your issue tracker. Claude, OpenAI, Gemini and ChatGPT all get the same ones. They run outside the sandbox and see what a model sends them, so add only ones you trust. When you only ask a question, models can use just the tools marked as changing nothing.">
         <Mcp />
       </Section>

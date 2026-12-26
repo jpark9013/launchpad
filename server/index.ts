@@ -19,6 +19,7 @@ import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, t
 import { commands, dataOf, findFile, MAX_FILE, saveFile, saveView, sweepFiles } from "./files.ts";
 import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
 import { OFF, tend } from "./keeper.ts";
+import { cloud, turnOffCloud, turnOnCloud } from "./watcher.ts";
 import { addMcp, mcpServers, pinAll, removeMcp, switchMcp } from "./mcp.ts";
 import { MODELS } from "./models.ts";
 import { readPlan, setBudget, usage } from "./limits.ts";
@@ -143,6 +144,9 @@ app.put("/api/prefs", async (c) => {
   if (p.reviewPaused) stopReviews();
   return c.json(readPrefs());
 });
+
+app.get("/api/cloud", (c) => c.json(cloud()));
+app.put("/api/cloud", async (c) => c.json(await ((await body(c, z.object({ on: z.boolean() }))).on ? turnOnCloud() : turnOffCloud())));
 
 /** Extra tools for the models. The page never gets the keys back, only their names. */
 const mcpList = () => mcpServers().map((s) => ({ ...s, plain: Object.keys(s.plain), tools: s.tools.map(({ name, reads }) => ({ name, reads })) }));

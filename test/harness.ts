@@ -44,13 +44,16 @@ export function launch(env: Record<string, string> = {}) {
     // A stand-in for `gh`: one account, repos that are plain folders, no network.
     const gh = path.join(tmp(), "gh.mjs");
     writeFileSync(gh, `import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, renameSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 const a = process.argv.slice(2), root = ${JSON.stringify(remotes)};
 const what = a.slice(0, 2).join(" ");
 if (a.at(-1) === ".plan.name") console.log("free");
 else if (what === "api user") console.log("tester");
+else if (/^api repos\\/.*\\/issues\\?/.test(what)) console.log(existsSync(root + "/issues") ? readFileSync(root + "/issues", "utf8") : "[]");
+else if (a.at(-1) === ".description" && existsSync(root + "/" + a[1].slice(6) + ".about")) console.log(readFileSync(root + "/" + a[1].slice(6) + ".about", "utf8"));
+else if (a[0] === "workflow") appendFileSync(root + "/changed", a.join(" ") + "\\n");
 else if (what.startsWith("api repos/")) process.exit(existsSync(root + "/" + a[1].slice(6) + ".git") ? 0 : 1);
-else if (what === "repo create") { appendFileSync(root + "/created", a.join(" ") + "\\n"); execFileSync("git", ["init", "-q", "--bare", root + "/" + a[2] + ".git"]); }
+else if (what === "repo create") { writeFileSync(root + "/" + a[2] + ".about", a[a.indexOf("--description") + 1] ?? ""); appendFileSync(root + "/created", a.join(" ") + "\\n"); execFileSync("git", ["init", "-q", "--bare", root + "/" + a[2] + ".git"]); }
 else if (["repo archive", "repo unarchive", "repo edit"].includes(what)) appendFileSync(root + "/changed", a.join(" ") + "\\n");
 else if (what === "repo delete") {
   if (existsSync(root + "/no-delete")) { console.error('HTTP 403: Must have admin rights to Repository. This API operation needs the "delete_repo" scope.'); process.exit(1); }

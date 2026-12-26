@@ -47,7 +47,7 @@ const as = (name: string, email: string) => ({ GIT_AUTHOR_NAME: name, GIT_AUTHOR
 const OURSELVES = as("Launchpad", "launchpad@localhost");
 
 /** A computer that has never used git has no author to put on commits. Use GitHub's private address. */
-async function author(dir: string): Promise<Record<string, string>> {
+export async function author(dir: string): Promise<Record<string, string>> {
   if (await git(dir, ["config", "user.email"]).then((s) => s.trim() !== "", () => false)) return {};
   const login = await githubAccount();
   const id = login ? (await gh(["api", "user", "-q", ".id"]).catch(() => "")).trim() : "";
@@ -205,6 +205,9 @@ export async function push(repo: Repo) {
   if (!branch) throw new Error("This repo isn't on a branch (detached HEAD). Check out a branch first.");
   await git(repo.path, [...credentials, "push", "-u", "origin", branch]);
 }
+
+/** For a repo that only Launchpad writes to: what's here replaces what's there. */
+export const pushTo = (dir: string, github: string, branch: string) => git(dir, [...credentials, "push", "-q", "--force", `https://github.com/${github}.git`, `HEAD:${branch}`]);
 
 export async function createPrivateRemote(repo: Repo): Promise<string> {
   const owner = await githubAccount();

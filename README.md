@@ -53,7 +53,9 @@ An app's page has the conversation on the left: each request, what came of it, a
 
 ## Working by itself
 
-This all happens while Launchpad is open, and shows up in the app's conversation like any other work.
+Except for the watch below, this all happens while Launchpad is open, and shows up in the app's conversation like any other work.
+
+**Watch while my computer is off**, in Settings and off until you turn it on, makes a private repo called `launchpad-watch` in your GitHub account. GitHub then checks every half hour that your live apps answer, and tries them out in a browser four times a day, without a model. Schedules on GitHub can run late when it's busy. A problem becomes an issue in that repo, which GitHub tells you about and which closes by itself once the app works. The repo holds the names and addresses of your live apps, and no keys. That's also why it can't fix anything: Launchpad does that, first thing when it's open again. By my estimate it uses about $4.50 a month of the $12 of Actions that come with a free GitHub account, whatever the number of apps up to about ten. Turning it off stops the schedule and keeps the repo.
 
 **Debug automatically** is one switch in Settings, on by default. Launchpad looks for trouble without using a model:
 

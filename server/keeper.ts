@@ -7,9 +7,10 @@ import { readPlan, usage } from "./limits.ts";
 import { busy, going, LOOK, noteFaults, start } from "./pipeline.ts";
 import { secondOpinion } from "./router.ts";
 import { redact } from "./scan.ts";
-import { refresh } from "./tracker.ts";
+import { refresh, refreshNow } from "./tracker.ts";
 import { inShort, tryOut } from "./tryout.ts";
 import type { Repo, Review } from "./types.ts";
+import { askCloud } from "./watcher.ts";
 
 /** What Launchpad does without being asked: puts right an app that went down or has something broken in it, and has another model look apps over. */
 const MIN = 60_000;
@@ -19,6 +20,11 @@ const UNWATCHED = 1;
 const QUICK = endpoints.liveScheme === "http"; // the tests can't wait minutes
 
 export async function tend() {
+  // Something GitHub noticed while this was closed is looked at first.
+  for (const { id } of await askCloud(QUICK ? 0 : undefined)) {
+    const r = await refreshNow(id).catch(() => null);
+    if (r?.tried) repos.update(id, { tried: { ...r.tried, at: 0 } });
+  }
   for (const { id } of repos.all()) await outage(id).catch((e) => console.warn(`Watching ${id} failed:`, e.message));
   await visit().catch((e) => console.warn("Trying apps out failed:", e.message));
   await review().catch((e) => console.warn("Reviewing failed:", e.message));
