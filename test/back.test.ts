@@ -42,7 +42,7 @@ test("one click puts the version before back online without building, code inclu
   expect(run).toMatchObject({ state: "succeeded", error: null });
   expect(run.summary).toMatch(/back online.*folder matches it.*Data the app saved isn't changed/);
   expect(deploys().at(-1)).toEqual(expect.arrayContaining(["--image", image(1)]));
-  expect(readFileSync(path.join(dir, "index.js"), "utf8")).toBe("// one\n");
+  expect(readFileSync(path.join(dir, "index.js"), "utf8").trim()).toBe("// one"); // git on Windows writes its own line endings
   const { repo } = await page(id);
   expect(repo.lives!.map((l) => l.ref)).toEqual([image(1), image(2)]);
   expect(repo.shipped).toBe(sh(dir, "rev-parse", "HEAD").trim());
