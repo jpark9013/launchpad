@@ -4,7 +4,8 @@ import type { HostUsage, LimitWindow, RunEvent, SignIn, Usage } from "../server/
 import { api, minutes, money, useAction, usePoll, type LiveRepo, type Run } from "./api.ts";
 import { Err, Section } from "./bits.tsx";
 import { Waiting } from "./Settings.tsx";
-import { stageName, stepLine } from "./RunView.tsx";
+import { stageName } from "./steps.ts";
+import { stepLine } from "./RunView.tsx";
 import { Reviewers } from "./Reviews.tsx";
 import { Steer } from "./Steer.tsx";
 

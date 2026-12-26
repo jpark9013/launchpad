@@ -5,18 +5,17 @@ import type { Stage, TeamMember } from "../server/types.ts";
 import { api, host, minutes, money, useAction, usePoll, useRunEvents, type LiveRepo, type Run, type RunEvent } from "./api.ts";
 import { go } from "./App.tsx";
 import { Dot, Err } from "./bits.tsx";
+import { Flow } from "./Flow.tsx";
+import { partOf, stageName } from "./steps.ts";
 import { Composer, RouteTable } from "./Composer.tsx";
 import { Files } from "./PromptBox.tsx";
 import { Steer } from "./Steer.tsx";
 import { Share } from "./Share.tsx";
 
-const NAMES: Record<Stage, string> = { plan: "Plan", scaffold: "Set up", split: "Divide", team: "Team", build: "Build", check: "Check", commit: "Save to GitHub", database: "Database", hosting: "Hosting", deploy: "Deploy", live: "Live" };
 const VERBS: Record<string, string> = { list_files: "Listed files", read_file: "Read", search: "Searched", write_file: "Wrote", edit_file: "Edited", delete_file: "Deleted", run_command: "Ran", check: "Checked with" };
 
-/** Questions and plans don't build anything. */
-export const stageName = (run: Run, s: Stage) => (run.mode === "ask" && s === "build" ? (run.plan ? "Write the plan" : "Answer") : run.mode === "ask" && s === "plan" ? "Size it up" : NAMES[s]);
 /** One line for the latest thing a run did. */
-export const stepLine = (e: RunEvent | null) => (e?.type === "tool" ? `${VERBS[e.data.name] ?? e.data.name} ${e.data.detail}` : e?.type === "stage" ? (e.data.stage === "build" ? "Getting started" : (e.data.detail ?? "")) : e?.type === "note" ? "Read what you added" : "");
+export const stepLine = (e: RunEvent | null) => (e?.type === "tool" ? `${VERBS[e.data.name] ?? e.data.name} ${e.data.detail}` : e?.type === "stage" ? (e.data.stage === "build" ? "Getting started" : (partOf(e.data.stage, e.data.detail) ?? "")) : e?.type === "note" ? "Read what you added" : "");
 
 type Block =
   | { kind: "text"; key: number; text: string }
@@ -81,7 +80,7 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
 
   if (!run) return <p className="text-soft">{data ? "That run no longer exists." : "Loading…"}</p>;
   const passed = new Set(events.flatMap((e) => (e.type === "stage" ? [e.data.stage] : [])));
-  const at = run.stages.indexOf(run.stage!);
+  const latest = events.findLast((e) => e.type === "stage");
   const elapsed = ((run.finishedAt ?? Date.now()) - run.startedAt) / 60_000;
 
   return (
@@ -94,19 +93,7 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
 
       {run.pull && <p className="mt-4"><a className="btn-go" href={run.pull} target="_blank" rel="noreferrer">Look over the fix on GitHub</a></p>}
       <div className="sticky top-0 z-10 -mx-2 mt-3 border-b border-line bg-bg px-2 py-3">
-      <ol className="flex flex-wrap gap-x-1 gap-y-2" aria-label="Progress">
-        {run.stages.map((s, i) => {
-          const now = running && s === run.stage;
-          const failed = run.state === "failed" && s === run.stage;
-          const did = passed.has(s) && !now && !failed && (i <= at || run.state !== "running");
-          return (
-            <li key={s} aria-current={now ? "step" : undefined} className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-sm font-medium ${now ? "bg-go text-go-ink" : failed ? "bg-bad text-panel" : did ? "bg-sunk" : "text-soft"}`}>
-              {now ? <span className="pulsing size-2 rounded-full bg-go-ink" /> : failed ? <X className="size-3.5" /> : did ? <Check className="size-3.5 text-ok" /> : null}
-              {stageName(run, s)}
-            </li>
-          );
-        })}
-      </ol>
+      <Flow run={run} passed={passed} detail={latest?.type === "stage" ? latest.data.detail : undefined} />
 
       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-soft">
         {run.auto && <span>{run.auto === "review" ? "Reviewer" : "Auto-debug"}</span>}
@@ -272,7 +259,7 @@ function EventLine({ e }: { e: RunEvent }) {
       <Files files={e.data.files ?? []} />
     </div>
   );
-  if (e.type === "stage") return <h3 className="pt-2 font-semibold">{e.data.stage === "build" ? e.data.detail : `${NAMES[e.data.stage]}: ${e.data.stage === "live" ? host(e.data.detail!) : e.data.detail}`}</h3>;
+  if (e.type === "stage") return <h3 className="pt-2 font-semibold">{e.data.stage === "build" ? e.data.detail : partOf(e.data.stage, e.data.detail)}</h3>;
   if (e.type === "notice") return <p className={`max-w-prose rounded-md border border-line bg-panel px-4 py-2.5 break-words whitespace-pre-wrap ${e.data.tone === "error" ? "font-medium text-bad" : ""}`}>{e.data.text}</p>;
   return null;
 }
