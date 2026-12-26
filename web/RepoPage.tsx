@@ -10,6 +10,8 @@ import { chatsWith } from "./Chats.tsx";
 import { Composer } from "./Composer.tsx";
 import { hasModel } from "./Home.tsx";
 import { Instructions } from "./Instructions.tsx";
+import { AppIcon, IconChoice } from "./AppIcon.tsx";
+import { waiting } from "./AppList.tsx";
 import { AppAi } from "./AppAi.tsx";
 import { AppPreview } from "./Preview.tsx";
 import { Files } from "./PromptBox.tsx";
@@ -51,7 +53,7 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
     <div className="flex flex-col lg:h-dvh">
       <header className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line px-5 py-3">
         <div className="min-w-0 flex-1 basis-64">
-          <h1 className="truncate text-lg font-semibold tracking-tight"><a href={`#/repo/${id}`}>{repo.name}</a></h1>
+          <h1 className="flex min-w-0 items-center gap-2.5 text-lg font-semibold tracking-tight"><AppIcon repo={repo} /><a className="truncate" href={`#/repo/${id}`}>{repo.name}</a></h1>
           <div className="flex flex-wrap items-center gap-x-4">
             <span className="flex items-center gap-2 font-medium"><Dot state={state.tone} />{state.label}</span>
             {repo.liveUrl && <a className="link inline-flex min-w-0 items-center gap-1" href={repo.liveUrl} target="_blank" rel="noreferrer"><span className="truncate">{host(repo.liveUrl)}</span> <ExternalLink className="size-3.5 shrink-0" /></a>}
@@ -69,7 +71,7 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
           {(repo.lives?.length ?? 0) > 1 && !repo.paused?.length && <button className="btn" disabled={busy || repo.busy} title={`Puts the version from ${ago(repo.lives![1].at)} back online, with its code. You can switch forward again under Deploy.`} onClick={() => void back()}><Undo2 className="size-4" /> Go back</button>}
           <PowerButtons repo={repo} again={again} />
           {down && <button className="btn" disabled={busy} title="Deploys the folder as it is now, reads the log if it fails, and fixes the cause" onClick={() => void ship(true)}><Bug className="size-4" /> Debug</button>}
-          <button className="btn-go min-h-9" disabled={busy || repo.busy || !s?.isGit} title="Commit, push to GitHub and put it online" onClick={() => void ship()}><Rocket className="size-4" /> Ship</button>
+          <button className="btn-go min-h-9" disabled={busy || repo.busy || !s?.isGit} title="Commit, push to GitHub and put it online" onClick={() => void ship()}><Rocket className="size-4" /> Ship{waiting(repo) > 0 && <span className="rounded bg-go-ink px-1.5 text-sm text-go" aria-label={`${waiting(repo)} waiting`}>{waiting(repo)}</span>}</button>
         </div>
         {(error || s?.problem) && <div className="w-full"><Err>{error}</Err>{s?.problem && <p className="text-bad">{s.problem}</p>}</div>}
         {faults.length > 0 && (
@@ -327,6 +329,19 @@ function Secrets({ repo, names, again }: { repo: LiveRepo; names: string[]; agai
   );
 }
 
+function FolderChoice({ repo, busy, save }: { repo: LiveRepo; busy: boolean; save: (folder: string | null) => void }) {
+  const [folders, setFolders] = useState<string[]>([]);
+  useEffect(() => void api<{ folders: string[] }>("GET", "/api/state").then((s) => setFolders(s.folders), () => {}), []);
+  return (
+    <label className="block font-medium">Folder
+      <select className="field mt-1 font-normal" value={folders.includes(repo.folder ?? "") ? repo.folder! : ""} disabled={busy || !folders.length} onChange={(e) => save(e.target.value || null)}>
+        <option value="">{folders.length ? "None" : "None yet. Make one next to Apps in the menu."}</option>
+        {folders.map((f) => <option key={f}>{f}</option>)}
+      </select>
+    </label>
+  );
+}
+
 function Options({ repo, again, onChange }: { repo: LiveRepo; again: () => Promise<void>; onChange: () => void }) {
   const [name, setName] = useState(repo.name);
   const [url, setUrl] = useState(repo.liveUrl ?? "");
@@ -365,6 +380,8 @@ function Options({ repo, again, onChange }: { repo: LiveRepo; again: () => Promi
         {!repo.template && <label className="block font-medium">Check command<input className="field mt-1 font-mono text-sm font-normal" value={check} onChange={(e) => setCheck(e.target.value)} placeholder="npm test" /><span className="mt-1 block font-normal text-soft">Runs after every change, with writes limited to this folder. A failure goes back to the model to fix.</span></label>}
         <button className="btn" disabled={busy}>Save</button>
       </form>
+      <IconChoice repo={repo} busy={busy} save={(icon) => void save({ icon }).then(onChange)} />
+      <FolderChoice repo={repo} busy={busy} save={(folder) => void save({ folder }).then(onChange)} />
       <Err>{error}</Err>
       <div className="border-t border-line pt-5">
         <button className="btn" disabled={busy || repo.busy} onClick={() => confirm(`Stop tracking ${repo.name}? Its folder, GitHub repo and live site stay as they are; to delete those, use Services first. Its run history and saved secrets are deleted from Launchpad.`) && void act(async () => (await api("DELETE", `/api/repos/${repo.id}`), onChange(), go("/")))}>Stop tracking this repo</button>

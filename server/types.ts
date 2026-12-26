@@ -42,6 +42,8 @@ export type HostedService = "github" | "vercel" | "neon" | "fly";
 export interface Preview { url: string | null; page: boolean; allowed: boolean }
 
 export interface RepoStatus {
+  /** Changes that aren't online yet: commits since what Launchpad last put there, and one for uncommitted files. */
+  waiting?: number;
   checkedAt: number;
   exists: boolean;
   isGit: boolean;
@@ -78,6 +80,9 @@ export interface Repo {
   neededSecrets: { name: string; why: string }[];
   /** What the person wants of this app in particular, on top of what holds for every app. */
   instructions?: Instruction[];
+  /** The folder it's in, by name, and an icon chosen for it. */
+  folder?: string | null;
+  icon?: string | null;
   /** Launchpad's own source, where it fixes itself. Never shown or shipped as an app. */
   self?: boolean;
   analysis: Analysis | null;

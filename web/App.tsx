@@ -1,6 +1,7 @@
 import { Activity, Columns2, FolderInput, Plus, Settings2, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { usePoll, type Connections, type LiveRepo, type Run } from "./api.ts";
+import { AppList, Waiting, waiting } from "./AppList.tsx";
 import { Chats, chatsWith } from "./Chats.tsx";
 import { Home } from "./Home.tsx";
 import { Import } from "./Import.tsx";
@@ -10,7 +11,6 @@ import { Running } from "./Running.tsx";
 import { RunView } from "./RunView.tsx";
 import { UpdateButton, useAbout } from "./Update.tsx";
 import { SettingsPage } from "./Settings.tsx";
-import { Dot, repoState } from "./bits.tsx";
 
 export const go = (to: string) => (window.location.hash = to);
 
@@ -20,6 +20,7 @@ export interface State {
   runs: Run[];
   /** Launchpad's own source, for the person who may change it. */
   own: LiveRepo | null;
+  folders: string[];
   /** A fix Launchpad wrote for itself that waits to be looked at. */
   fix: string | null;
 }
@@ -43,10 +44,21 @@ export function App() {
 
   // Says so when something finishes while you're looking at something else.
   const was = useRef(new Set<string>());
+  const ready = useRef<Map<string, number>>(null);
   useEffect(() => {
-    const now = state.data?.runs ?? [];
+    if (!state.data) return;
+    const now = state.data.runs;
+    const quiet = document.hasFocus() || !("Notification" in window) || Notification.permission !== "granted";
+    const waits = [...(state.data.own ? [state.data.own] : []), ...state.data.repos];
+    for (const r of waits) {
+      const before = ready.current?.get(r.id);
+      // A run that just ended has its own notice.
+      if (quiet || before !== 0 || !waiting(r) || now.some((x) => x.repoId === r.id && Date.now() - (x.finishedAt ?? 0) < 120_000)) continue;
+      new Notification(`${r.name} is ready to ship`, { body: r.self ? "Its change passed the tests." : `${waiting(r)} ${waiting(r) === 1 ? "change isn't" : "changes aren't"} online yet.`, tag: `ready-${r.id}` }).onclick = () => (window.focus(), go(`/repo/${r.id}`));
+    }
+    ready.current = new Map(waits.map((r) => [r.id, waiting(r)]));
     for (const r of now) {
-      if (r.state === "running" || !was.current.has(r.id) || document.hasFocus() || !("Notification" in window) || Notification.permission !== "granted") continue;
+      if (r.state === "running" || !was.current.has(r.id) || quiet) continue;
       const repo = state.data!.repos.find((x) => x.id === r.repoId)?.name ?? "Launchpad";
       new Notification(`${repo}: ${{ succeeded: "done", failed: "failed", cancelled: "stopped" }[r.state]}`, { body: (r.error ?? r.summary ?? r.prompt).slice(0, 160), tag: r.id }).onclick = () => (window.focus(), go(`/run/${r.id}`));
     }
@@ -94,18 +106,11 @@ export function App() {
           {s.own && (
             <li className="shrink-0">
               <a href={`#/repo/${s.own.id}`} aria-current={at === s.own.id ? "page" : undefined} className="flex min-h-9 items-center gap-2 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
-                <Wrench className="size-4 shrink-0" /> <span className="whitespace-nowrap">Edit Launchpad</span>
+                <Wrench className="size-4 shrink-0" /> <span className="whitespace-nowrap">Edit Launchpad</span><Waiting n={waiting(s.own)} />
               </a>
             </li>
           )}
-          {s.repos.map((r, i) => (
-            <li key={r.id} className={`shrink-0 ${i ? "" : "md:mt-2"}`}>
-              <a href={`#/repo/${r.id}`} aria-current={at === r.id ? "page" : undefined} className="flex min-h-9 items-center gap-2.5 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
-                <Dot state={repoState(r).tone} />
-                <span className="truncate">{r.name}</span>
-              </a>
-            </li>
-          ))}
+          <li className="max-md:contents"><AppList repos={s.repos} folders={s.folders} at={at} onChange={reload} /></li>
         </ul>
         <div className="space-y-2 p-3 max-md:hidden">
           {about && <UpdateButton update={about.update} />}

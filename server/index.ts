@@ -19,6 +19,7 @@ import * as vercel from "./deploy/vercel.ts";
 import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, trackedAndNew } from "./git.ts";
 import { commands, dataOf, findFile, MAX_FILE, saveFile, saveView, sweepFiles } from "./files.ts";
 import { FREE_DAILY, FREE_KEY, freeAi, setDaily, startFreeAi, stopFreeAi } from "./freeai.ts";
+import { iconOf } from "./icon.ts";
 import { forEveryApp } from "./instructions.ts";
 import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
 import { OFF, tend } from "./keeper.ts";
@@ -32,7 +33,7 @@ import { isInside, OS, openEditor, openWith, pickFolder, real } from "./platform
 import { isEnv, prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
 import { change as changeServices } from "./services.ts";
-import { change, release, source } from "./source.ts";
+import { change, release, source, readyToRelease } from "./source.ts";
 import { preview, refresh, refreshAll, refreshNow, web } from "./tracker.ts";
 import { cancelSignIn, signIn, signInState } from "./signin.ts";
 import { sizeByRules } from "./triage.ts";
@@ -90,10 +91,17 @@ const theRepo = (id: string) => {
 
 /* ---------- Overview ---------- */
 
-const live = (r: Repo | null) => r && { ...r, busy: busy(r.id) };
+const live = (r: Repo | null) => r && { ...r, busy: busy(r.id), status: r.status && { ...r.status, waiting: readyToRelease(r) } };
+/** How much is ready to go online, on the app's icon in the Dock. */
+let badge = 0;
+if (process.env.LAUNCHPAD_DESKTOP) setInterval(() => {
+  const own = source();
+  const n = repos.all().filter((r) => !r.self && !busy(r.id)).reduce((sum, r) => sum + (r.status?.waiting ?? 0), 0) + (own && !busy(own.id) ? readyToRelease(own) : 0);
+  if (n !== badge) process.send?.({ badge: (badge = n) });
+}, 5000).unref();
 app.get("/api/state", (c) => {
   void refreshAll(5 * 60_000);
-  return c.json({ parent: parentDir().replace(homedir(), "~"), repos: repos.all().filter((r) => !r.self).map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30), own: live(source()), fix: faults().find((f) => f.work?.state === "open")?.work!.url ?? null });
+  return c.json({ parent: parentDir().replace(homedir(), "~"), repos: repos.all().filter((r) => !r.self).map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30), own: live(source()), folders: folders(), fix: faults().find((f) => f.work?.state === "open")?.work!.url ?? null });
 });
 app.get("/api/connections", async (c) => c.json(await connections()));
 
@@ -296,13 +304,44 @@ app.get("/api/repos/:id", async (c) => {
   return c.json({ repo: { ...repo, busy: busy(repo.id) }, runs: runs.forRepo(repo.id), secrets: vault.names(`repo:${repo.id}`) });
 });
 app.patch("/api/repos/:id", async (c) => {
-  const patch = await body(c, z.object({ name: z.string().trim().min(1).max(60), autoShip: z.boolean(), liveUrl: z.string().trim().max(500).nullable(), checkCommand: z.string().trim().max(500).nullable(), access: z.enum(["open", "invite"]), host: z.enum(["vercel", "fly"]).nullable(), review: ReviewChoice.nullable(), instructions: Blocks }).partial().strict());
+  const patch = await body(c, z.object({ name: z.string().trim().min(1).max(60), autoShip: z.boolean(), liveUrl: z.string().trim().max(500).nullable(), checkCommand: z.string().trim().max(500).nullable(), access: z.enum(["open", "invite"]), host: z.enum(["vercel", "fly"]).nullable(), review: ReviewChoice.nullable(), instructions: Blocks, folder: z.string().nullable(), icon: z.string().regex(/^[a-z]{1,20}$/).nullable() }).partial().strict());
+  if (patch.folder && !folders().includes(patch.folder)) throw new Error("That folder no longer exists.");
   if (patch.liveUrl && !web(patch.liveUrl)) throw new Error("The address must start with https:// or http://");
   if (patch.liveUrl === "") patch.liveUrl = null;
   if (patch.checkCommand === "") patch.checkCommand = null;
   const repo = repos.update(theRepo(c.req.param("id")).id, patch);
   if (patch.review && (patch.review.paused || !patch.review.every)) stopReviews(repo.id);
   return c.json({ repo });
+});
+const folders = () => settings.get<string[]>("folders", []);
+const FolderName = z.string().trim().min(1, "Give the folder a name.").max(40);
+const unused = (name: string, was?: string) => {
+  if (folders().some((f) => f !== was && f.toLowerCase() === name.toLowerCase())) throw new Error("There's already a folder with that name.");
+};
+const move = (from: string, to: string | null) => repos.all().forEach((r) => r.folder === from && repos.update(r.id, { folder: to }));
+app.post("/api/folders", async (c) => {
+  const { name } = await body(c, z.object({ name: FolderName }));
+  unused(name);
+  settings.set("folders", [...folders(), name]);
+  return c.json({ folders: folders() });
+});
+app.patch("/api/folders", async (c) => {
+  const { name, to } = await body(c, z.object({ name: z.string(), to: FolderName }));
+  unused(to, name);
+  settings.set("folders", folders().map((f) => (f === name ? to : f)));
+  move(name, to);
+  return c.json({ folders: folders() });
+});
+app.delete("/api/folders", async (c) => {
+  const { name } = await body(c, z.object({ name: z.string() }));
+  settings.set("folders", folders().filter((f) => f !== name));
+  move(name, null);
+  return c.json({ folders: folders() });
+});
+app.get("/api/repos/:id/icon", (c) => {
+  const icon = iconOf(theRepo(c.req.param("id")).path);
+  // Nothing in a picture may run, even opened by itself.
+  return icon ? c.body(new Uint8Array(icon.data), 200, { "content-type": icon.type, "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" }) : c.body(null, 204);
 });
 /** Stops tracking only. The folder, GitHub repo and hosting are left alone. */
 app.delete("/api/repos/:id", (c) => {

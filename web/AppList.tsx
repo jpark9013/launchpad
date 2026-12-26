@@ -1,0 +1,103 @@
+import { ChevronRight, FolderPlus, Pencil, Trash2 } from "lucide-react";
+import { useState, type DragEvent } from "react";
+import { api, useAction, type LiveRepo } from "./api.ts";
+import { AppIcon } from "./AppIcon.tsx";
+import { Dot, Err, repoState } from "./bits.tsx";
+
+const DRAG = "application/x-launchpad-app";
+const CLOSED = "launchpad-closed-folders";
+const closedNow = () => (localStorage.getItem(CLOSED) ?? "").split("\n").filter(Boolean);
+
+/** How much is waiting to go online. */
+export function Waiting({ n }: { n: number }) {
+  if (!n) return null;
+  const says = `${n} ${n === 1 ? "change" : "changes"} ready to ship`;
+  return <span title={says} aria-label={says} className="ml-auto shrink-0 rounded bg-go px-1.5 text-sm font-semibold text-go-ink">{n}</span>;
+}
+/** Nothing is offered while a run is still writing. */
+export const waiting = (r: LiveRepo) => (r.busy || r.paused?.length ? 0 : (r.status?.waiting ?? 0));
+
+export const inFolder = (repos: LiveRepo[], folders: string[], f: string | null) => repos.filter((r) => (f ? r.folder === f : !r.folder || !folders.includes(r.folder)));
+
+/** The apps in the menu, by folder. Drag one onto a folder, or choose its folder under Options. */
+export function AppList({ repos, folders, at, onChange }: { repos: LiveRepo[]; folders: string[]; at: string; onChange: () => void }) {
+  const [closed, setClosed] = useState(closedNow);
+  const [naming, setNaming] = useState<string | null>(null); // "" is a new one
+  const [over, setOver] = useState<string | null>(null);
+  const { busy, error, act } = useAction();
+  const toggle = (f: string) => {
+    const next = closed.includes(f) ? closed.filter((x) => x !== f) : [...closed, f];
+    localStorage.setItem(CLOSED, next.join("\n"));
+    setClosed(next);
+  };
+  const save = (was: string, to: string) => {
+    setNaming(null);
+    if (to.trim() && to.trim() !== was) void act(async () => (await (was ? api("PATCH", "/api/folders", { name: was, to }) : api("POST", "/api/folders", { name: to })), onChange()));
+  };
+  const remove = (f: string) => confirm(`Remove the folder ${f}? Its apps stay, outside any folder.`) && void act(async () => (await api("DELETE", "/api/folders", { name: f }), onChange()));
+  const drop = (f: string | null) => ({
+    onDragOver: (e: DragEvent) => e.dataTransfer.types.includes(DRAG) && (e.preventDefault(), setOver(f ?? "")),
+    onDragLeave: () => setOver(null),
+    onDrop: (e: DragEvent) => {
+      e.preventDefault();
+      setOver(null);
+      const id = e.dataTransfer.getData(DRAG);
+      if (id) void act(async () => (await api("PATCH", `/api/repos/${id}`, { folder: f }), onChange()));
+    },
+  });
+  const Name = ({ was }: { was: string }) => (
+    <form className="flex-1" onSubmit={(e) => (e.preventDefault(), save(was, new FormData(e.currentTarget).get("name") as string))}>
+      <input name="name" autoFocus defaultValue={was} maxLength={40} aria-label="Folder name" placeholder="Folder name" className="field min-h-8 py-1" onBlur={(e) => save(was, e.target.value)} onKeyDown={(e) => e.key === "Escape" && setNaming(null)} />
+    </form>
+  );
+  const row = (r: LiveRepo) => {
+    const s = repoState(r);
+    return (
+      <li key={r.id} className="shrink-0">
+        <a href={`#/repo/${r.id}`} aria-current={at === r.id ? "page" : undefined} draggable onDragStart={(e) => (e.dataTransfer.setData(DRAG, r.id), (e.dataTransfer.effectAllowed = "move"))} className="flex min-h-9 items-center gap-2.5 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
+          <span className="relative shrink-0" title={s.label}><AppIcon repo={r} /><span className="absolute -right-1 -bottom-1 grid rounded-full bg-bg p-0.5"><Dot state={s.tone} /></span></span>
+          <span className="truncate">{r.name}</span>
+          <Waiting n={waiting(r)} />
+        </a>
+      </li>
+    );
+  };
+  const lit = (f: string) => (over === f ? "rounded-md bg-sunk ring-2 ring-ink/30" : "");
+  return (
+    <div className="max-md:flex max-md:gap-1 md:mt-3">
+      <div className="flex items-center px-2 text-sm text-soft max-md:hidden">
+        <h2 className="flex-1">Apps</h2>
+        <button className="grid size-7 place-items-center rounded-md hover:bg-sunk hover:text-ink" aria-label="New folder" title="New folder" disabled={busy} onClick={() => setNaming("")}><FolderPlus className="size-4" /></button>
+      </div>
+      {naming === "" && <div className="px-1 py-1"><Name was="" /></div>}
+      <Err>{error}</Err>
+      {folders.map((f) => {
+        const mine = inFolder(repos, folders, f);
+        const open = !closed.includes(f);
+        return (
+          <section key={f} aria-label={f} className={`max-md:contents ${lit(f)}`} {...drop(f)}>
+            <div className="group flex items-center max-md:hidden">
+              {naming === f ? <Name was={f} /> : (
+                <>
+                  <button aria-expanded={open} onClick={() => toggle(f)} className="flex min-h-9 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-left font-medium hover:bg-sunk">
+                    <ChevronRight className={`size-4 shrink-0 ${open ? "rotate-90" : ""}`} /><span className="truncate">{f}</span>
+                    {!open && <Waiting n={mine.reduce((n, r) => n + waiting(r), 0)} />}
+                  </button>
+                  <span className="flex opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [&>button]:grid [&>button]:size-7 [&>button]:place-items-center [&>button]:rounded-md [&>button]:hover:bg-sunk">
+                    <button aria-label={`Rename ${f}`} title="Rename" onClick={() => setNaming(f)}><Pencil className="size-3.5" /></button>
+                    <button aria-label={`Remove the folder ${f}`} title="Remove the folder" onClick={() => remove(f)}><Trash2 className="size-3.5" /></button>
+                  </span>
+                </>
+              )}
+            </div>
+            <ul className={`max-md:contents md:pl-4 ${open ? "" : "md:hidden"}`}>
+              {mine.map(row)}
+              {!mine.length && <li className="px-2 pb-1 text-sm text-soft max-md:hidden">Drag an app here</li>}
+            </ul>
+          </section>
+        );
+      })}
+      <ul className={`max-md:contents md:min-h-10 ${lit("")}`} {...drop(null)}>{inFolder(repos, folders, null).map(row)}</ul>
+    </div>
+  );
+}

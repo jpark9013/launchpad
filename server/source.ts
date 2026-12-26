@@ -74,11 +74,22 @@ export async function change(repo: Repo): Promise<OwnChange | null> {
   return { state: p.state.toLowerCase() as OwnChange["state"], url: p.url, title: p.title, head: p.headRefOid, checks };
 }
 
+let seen = { at: 0, ready: 0 };
+/** 1 when a change to Launchpad has passed its tests and waits to be released. Asks GitHub at most once a minute, in the background. */
+export function readyToRelease(repo: Repo) {
+  if (Date.now() - seen.at > 60_000) {
+    seen = { ...seen, at: Date.now() };
+    void change(repo).then((c) => (seen.ready = c?.state === "open" && c.checks === "passed" ? 1 : 0), () => {});
+  }
+  return seen.ready;
+}
+
 /** Exactly the commit whose tests passed. */
 export async function release(repo: Repo) {
   const c = await change(repo);
   if (c?.state !== "open") throw new Error("There's no open pull request to merge.");
   if (c.checks !== "passed") throw new Error(c.checks === "failed" ? "The tests on GitHub failed, so this can't be released yet." : "The tests on GitHub are still running.");
   await gh(["pr", "merge", c.url, "--merge", "--match-head-commit", c.head]);
+  seen.ready = 0;
   expectRelease();
 }

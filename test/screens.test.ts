@@ -23,7 +23,7 @@ beforeAll(async () => {
   const paths = [gitRepo({ "index.html": "<h1>One</h1>" }), gitRepo({ "index.html": "<h1>Two</h1>" })];
   id = (await app.call("POST", "/api/repos", { paths })).json.repos[0].id;
 }, 240_000);
-afterAll(() => browser?.close());
+afterAll(() => browser?.close(), patient(60_000));
 
 async function open(width: number, height = 800): Promise<Page> {
   const context = await browser!.newContext({ viewport: { width, height } });
@@ -188,5 +188,61 @@ test("Launchpad can be edited from inside it, and a stopped request has a Contin
   expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   if (process.env.SHOTS) await phone.screenshot({ path: path.join(process.env.SHOTS, "own-phone.png") });
   await Promise.all([page.context().close(), phone.context().close()]);
+  expect(wrong).toEqual([]);
+});
+
+test("apps have an icon, a folder and a count of what's ready to ship, and a template writes the request", { timeout: patient(90_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const shot = async (page: Page, name: string) => process.env.SHOTS && (await settle(page), await page.screenshot({ path: path.join(process.env.SHOTS, `${name}.png`) }));
+  const before = repos.get(id)!;
+  repos.update(id, { name: "Tower Control", shipped: "HEAD~0", status: { ...before.status!, waiting: 3 } });
+  const page = await open(1280);
+  page.setDefaultTimeout(patient(8000));
+  page.on("dialog", (d) => void d.accept());
+  await page.goto(app.base);
+  const nav = page.getByRole("navigation", { name: "Repos" });
+  await nav.getByRole("button", { name: "New folder" }).click();
+  await page.getByLabel("Folder name").fill("Games");
+  await page.keyboard.press("Enter");
+  const folder = nav.getByRole("region", { name: "Games" });
+  await folder.getByText("Drag an app here").waitFor();
+  await nav.getByRole("link", { name: /Tower Control/ }).dragTo(folder);
+  await folder.getByRole("link", { name: /Tower Control/ }).waitFor();
+  expect(repos.get(id)!.folder).toBe("Games");
+  await folder.getByLabel("3 changes ready to ship").waitFor();
+  await shot(page, "folders");
+  await folder.getByRole("button", { name: /^Games/ }).click();
+  expect(await folder.getByRole("link").count()).toBe(0);
+  await folder.getByRole("button", { name: /^Games/ }).getByLabel("3 changes ready to ship").waitFor(); // the sum, while closed
+  await page.goto(`${app.base}/#/repo/${id}`);
+  await page.getByRole("tab", { name: "Options" }).click();
+  await page.getByRole("radio", { name: "map", exact: true }).click();
+  await expect.poll(() => repos.get(id)!.icon).toBe("map");
+  await page.getByRole("combobox", { name: /^Folder/ }).selectOption("");
+  await expect.poll(() => repos.get(id)!.folder).toBeNull();
+  await shot(page, "options");
+
+  await page.goto(`${app.base}/#/new`);
+  await shot(page, "templates");
+  await page.getByLabel("Search templates").fill("infinite 3d");
+  await page.getByRole("button", { name: /Block sandbox/ }).click();
+  await page.getByLabel("Players").selectOption("computer");
+  await shot(page, "choices");
+  await page.getByRole("button", { name: "Use this template" }).click();
+  const box = page.getByLabel("Describe the app");
+  expect(await box.inputValue()).toMatch(/sandbox survival game[\s\S]*three\.js[\s\S]*never an AI model[\s\S]*seed in chunks/);
+  expect(await page.getByLabel("What to build").inputValue()).toBe("web");
+  await shot(page, "written");
+  for (const width of [1024, 390]) {
+    const small = await open(width);
+    await small.goto(`${app.base}/#/new`);
+    await shot(small, `templates-${width}`);
+    await small.getByRole("button", { name: /Block sandbox/ }).click();
+    await settle(small);
+    expect(await small.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await shot(small, `choices-${width}`);
+    await small.context().close();
+  }
+  await page.context().close();
   expect(wrong).toEqual([]);
 });

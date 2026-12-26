@@ -20,8 +20,21 @@ export function Appearance() {
         <Choice name="Theme" options={THEMES} value={look.theme} onPick={(theme) => change({ theme })} />
         <Choice name="Text size" options={SIZES} value={look.size} onPick={(size) => change({ size })} />
         <Choice name="Button color" options={ACCENTS} value={look.accent} onPick={(accent) => change({ accent })} swatch />
+        <Notices />
       </div>
     </Section>
+  );
+}
+
+/** The desktop app may always show them. A browser asks once, after a click. */
+function Notices() {
+  const [now, setNow] = useState(() => ("Notification" in window ? Notification.permission : "denied"));
+  return (
+    <div>
+      <p className="font-medium">Notifications</p>
+      <p className="text-soft">{now === "granted" ? "On. You're told when a request finishes or an app becomes ready to ship while you're elsewhere." : now === "denied" ? "Turned off for this page in your browser or system settings." : "Be told when a request finishes or an app becomes ready to ship while you're elsewhere."}</p>
+      {now === "default" && <button className="btn mt-2" onClick={() => void Notification.requestPermission().then(setNow)}>Turn on notifications</button>}
+    </div>
   );
 }
 

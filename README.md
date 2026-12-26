@@ -34,6 +34,18 @@ In **Settings**. Each sign-in opens the service's own page in your browser; if t
 
 **Appearance**, at the top of Settings, has light and dark themes, text size and the button color.
 
+## Starting from a template
+
+**New app** has over a hundred templates: games, everyday life, money, learning, work, community, creative tools, data and maps, AI, websites, developer tools and always-on programs. Pick one and answer a few questions. For a game those are 2D or 3D, camera, players (alone, against the computer, or friends on one device or online), world (rounds, levels, an open map, endless, or new every time), look, pace and how progress is kept. Launchpad writes the request in the box, where you can change every word before building.
+
+Computer opponents are ordinary code in the game, never an AI model, so nobody has to sign in to play. The templates are in [web/templates.ts](web/templates.ts).
+
+## Your list of apps
+
+- **Ready to ship.** A yellow number beside an app counts its changes that aren't online yet: commits since it was last shipped, plus one for uncommitted files. The total is on the Dock icon, and Launchpad notifies you when an app becomes ready while you're elsewhere. An app that was never online has no number.
+- **Folders.** Press the folder button next to **Apps**, then drag apps onto it, or choose the folder in the app's **Options**. A closed folder shows its apps' total. Removing a folder keeps its apps.
+- **Icons.** An app shows its own icon if it has one, otherwise one that suits its name. Choose another in **Options**.
+
 ## What happens on "Build and launch"
 
 1. **Plan.** A small model names the app and decides whether it needs a backend and who may sign up.
