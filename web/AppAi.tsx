@@ -15,8 +15,8 @@ export function AppAi({ repo }: { repo: LiveRepo }) {
   const amount = (n: number) => (n ? money(n) : "$0");
   const form = (
     <form className="mt-4 flex flex-wrap items-end gap-3" onSubmit={(e) => (e.preventDefault(), void start())}>
-      <label className="font-medium">Free uses per visitor a day<input className="field mt-1 w-28 font-normal" type="number" min={1} max={50} required value={daily} onChange={(e) => setDaily(e.target.value)} /></label>
-      <label className="font-medium">Most it may cost you, in dollars<input className="field mt-1 w-28 font-normal" type="number" min={1} max={100} required value={dollars} onChange={(e) => setDollars(e.target.value)} /></label>
+      <label className="font-medium">Free uses per visitor a day<input className="field mt-1 block w-28 font-normal" type="number" min={1} max={50} required value={daily} onChange={(e) => setDaily(e.target.value)} /></label>
+      <label className="font-medium">Most it may cost you, in dollars<input className="field mt-1 block w-28 font-normal" type="number" min={1} max={100} required value={dollars} onChange={(e) => setDollars(e.target.value)} /></label>
       <button className="btn-go" disabled={busy}>{data.on ? "Approve a new amount" : "Turn on"}</button>
     </form>
   );
