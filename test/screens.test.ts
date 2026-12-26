@@ -172,6 +172,19 @@ test("Settings puts signing in first and keeps keys folded away", { timeout: pat
   expect(wrong).toEqual([]);
 });
 
+test("a click under the menu looks for an update there and then, and says when it looked", { timeout: patient(60_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const page = await open(1280);
+  await page.goto(app.base);
+  const asked = page.waitForResponse((r) => r.url().endsWith("/api/update/check"));
+  await page.getByRole("button", { name: "Check for updates" }).click();
+  expect((await asked).status()).toBe(200);
+  await page.getByText(/^None as of \d/).waitFor();
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "check.png") });
+  await page.context().close();
+  expect(wrong).toEqual([]);
+});
+
 test("non-AI apps skip AI settings and the owner sees what the apps share", { timeout: patient(60_000) }, async ({ skip }) => {
   if (!browser) return skip("There's no browser here.");
   repos.update(id, { template: "base" }); // the server under test keeps its data in this test's folder

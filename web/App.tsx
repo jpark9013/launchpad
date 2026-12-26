@@ -9,7 +9,7 @@ import { OwnPage } from "./Own.tsx";
 import { RepoPage } from "./RepoPage.tsx";
 import { Running } from "./Running.tsx";
 import { RunView } from "./RunView.tsx";
-import { UpdateButton, useAbout } from "./Update.tsx";
+import { UpdateButton, useAbout, Version } from "./Update.tsx";
 import { SettingsPage } from "./Settings.tsx";
 
 export const go = (to: string) => (window.location.hash = to);
@@ -40,7 +40,7 @@ export function App() {
     const t = setTimeout(() => void links.reload(), 3000);
     return () => clearTimeout(t);
   }, [links.data]);
-  const { about } = useAbout();
+  const { about, reload: lookAgain } = useAbout();
   const [, page, id] = route.split("/");
 
   // Says so when something finishes while you're looking at something else.
@@ -117,7 +117,7 @@ export function App() {
           {about && <UpdateButton update={about.update} />}
           {s.fix && <a href={s.fix} target="_blank" rel="noreferrer" className="btn w-full text-center whitespace-normal">Launchpad wrote a fix for itself. Look it over</a>}
           <a href="#/import" className="btn w-full"><FolderInput className="size-4" /> Import a repo</a>
-          {about && <p className="text-center text-sm text-soft">Version {about.version}</p>}
+          {about && !WEB && <Version about={about} reload={lookAgain} />}
         </div>
       </nav>
       <main className="min-w-0">

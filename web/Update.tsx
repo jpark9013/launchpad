@@ -4,7 +4,7 @@ import type { UpdateState } from "../server/types.ts";
 import { api, useAction, usePoll } from "./api.ts";
 import { Err, Section } from "./bits.tsx";
 
-export interface About { version: string; build: string; automatic: boolean; update: UpdateState }
+export interface About { version: string; build: string; automatic: boolean; /** When it last looked. */ checked: number | null; update: UpdateState }
 
 /** What this copy is and what's newer. Reloads the page once Launchpad has come back as something else. */
 export function useAbout() {
@@ -38,6 +38,22 @@ export function UpdateButton({ update: u }: { update: UpdateState }) {
   );
 }
 
+const at = (t: number) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+/** Under the menu: which version this is, and a way to look for a newer one. */
+export function Version({ about: a, reload }: { about: About; reload: () => Promise<void> }) {
+  const { busy, error, act } = useAction();
+  const idle = a.update.stage === "none" || a.update.stage === "problem";
+  return (
+    <div className="text-center text-sm text-soft">
+      <p>Version {a.version}</p>
+      {idle && <button className="link" disabled={busy} onClick={() => void act(async () => (await api("POST", "/api/update/check"), await reload()))}>{busy ? "Checking…" : "Check for updates"}</button>}
+      {idle && !busy && a.update.stage === "none" && a.checked && <p role="status">None as of {at(a.checked)}</p>}
+      <Err>{error || (a.update.stage === "problem" && a.update.problem)}</Err>
+    </div>
+  );
+}
+
 export function Updates() {
   const { about, reload } = useAbout();
   const { busy, error, act } = useAction();
@@ -46,7 +62,7 @@ export function Updates() {
   return (
     <Section title="Updates">
       <div className="flex flex-wrap items-center gap-3">
-        <p>{u.stage === "problem" ? u.problem : u.stage === "none" ? `Version ${about.version} is the newest.` : `You have ${about.version}. ${u.version ? `Version ${u.version}` : "A newer version"} is ${u.stage === "ready" ? "ready" : "out"}.`}</p>
+        <p>{u.stage === "problem" ? u.problem : u.stage === "none" ? `Version ${about.version} is the newest${about.checked ? `, checked at ${at(about.checked)}` : ""}.` : `You have ${about.version}. ${u.version ? `Version ${u.version}` : "A newer version"} is ${u.stage === "ready" ? "ready" : "out"}.`}</p>
         {u.stage === "none" || u.stage === "problem"
           ? <button className="btn" disabled={busy} onClick={() => void act(async () => (await api("POST", "/api/update/check"), await reload()))}>{busy ? "Checking…" : "Check now"}</button>
           : <UpdateButton update={u} />}

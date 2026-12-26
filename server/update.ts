@@ -15,7 +15,8 @@ import type { UpdateState } from "./types.ts";
 /** Keeps Launchpad itself up to date: the installed app from its releases, a source checkout from git. */
 const run = promisify(execFile);
 const HOME = path.join(DATA_DIR, "updates");
-const EVERY = 6 * 3600_000;
+/** A look is one small request, and a release made outside this copy has no other way to be noticed. */
+const EVERY = 10 * 60_000;
 const pkg = JSON.parse(readFileSync(path.join(APP_DIR, "package.json"), "utf8")) as { version: string; repository: { url: string } };
 /** Where Launchpad's own code lives. */
 export const SOURCE = parseGithub(pkg.repository.url)!;
@@ -57,7 +58,7 @@ export function updates(now = false) {
     working = (here ? look(now) : lookInGit()).catch((e: Error) => void (state = { stage: "problem", problem: e.message })).finally(() => (working = null));
   }
   if (state.stage === "downloading" && found) state = { ...state, percent: Math.min(99, Math.floor((sizeOf(path.join(HOME, found.version, found.asset.name)) / found.asset.size) * 100)) };
-  return { version: pkg.version, build: BUILD, automatic: automatic(), update: state };
+  return { version: pkg.version, build: BUILD, automatic: automatic(), checked: working ? null : checkedAt || null, update: state };
 }
 export const settled = () => working;
 const sizeOf = (f: string) => statSync(f, { throwIfNoEntry: false })?.size ?? 0;
@@ -77,7 +78,8 @@ async function look(asked: boolean) {
   // Not again and again by itself: something here is in its way.
   if (failedOn === version && !asked) return void (state = { stage: "available", ...about, problem: `Version ${version} didn't install last time.` });
   state = { stage: "available", ...about };
-  if (automatic()) await download();
+  // Someone who asked wants it, whatever happens by itself.
+  if (asked || automatic()) await download();
 }
 
 async function download() {
