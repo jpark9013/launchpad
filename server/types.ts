@@ -306,3 +306,6 @@ export type FreeAi = { waiting: boolean; error: string | null } & ({ on: false }
   left: number | null;
   monthly: boolean;
 });
+
+/** Something in the common library. */
+export interface Piece { name: string; about: string; usedBy: string[] }

@@ -15,7 +15,7 @@ const port = await new Promise((resolve) => {
 const base = `http://localhost:${port}`;
 const invite = randomBytes(6).toString("hex");
 // Never touch a real database from the check.
-const { DATABASE_URL: _ignored, AI_FREE_KEY: _paid, ...clean } = process.env;
+const { DATABASE_URL: _ignored, AI_FREE_DAILY: _off, ...clean } = process.env;
 const env = {
   ...clean,
   NEXT_TELEMETRY_DISABLED: "1",

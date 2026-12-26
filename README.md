@@ -109,6 +109,14 @@ One page shows everything running at once, with the limit of the account each is
 
 Both are at the top of the page of any app that's online. The **Services** tab does the same for one service at a time. **Pause** is immediate and keeps everything: Vercel shows visitors a paused page, Fly.io's machine stops, Neon refuses connections, and GitHub archives the repo. Nothing ships until you resume. **Remove** has you pick the services and type the app's name, then deletes it from them for good. Your folder is never touched. Deleting a GitHub repo needs a permission the normal sign-in doesn't have, so Launchpad may point you to its settings page instead.
 
+## The common library
+
+Your apps share one library, so the same thing isn't written twice. Before a model writes something general it looks there, and what it writes that another app could use goes back. **Settings** lists what's in it and which apps use each piece.
+
+Every app gets its own copy, in `common/<name>`, so it builds anywhere without a private package. When Launchpad next changes an app, copies the app hasn't altered are brought up to date first, and the app's check runs against them. Nothing that's online changes by itself. A piece is only taken in when the run passed the app's check and the piece stands alone, holds nothing that looks like a secret and doesn't reach an AI account. Copies a run didn't touch, such as ones that came with a repo you imported, are never taken in.
+
+The library is a git repo on your computer, at `~/.launchpad/library`.
+
 ## AI inside your apps
 
 An app doesn't use AI on your account, because then strangers could spend your money. Generated web apps have a ready-made sign-in (`lib/ai.ts`) with two choices and nothing to paste:

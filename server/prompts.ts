@@ -1,5 +1,6 @@
 import { SIGN_IN } from "./guardrail.ts";
 import { forEveryApp, inWords } from "./instructions.ts";
+import { catalogue } from "./library.ts";
 import type { Repo, Run } from "./types.ts";
 import type { Plan } from "./triage.ts";
 
@@ -45,7 +46,7 @@ export function systemFor(repo: Repo, mode: Run["mode"], plan = false, review = 
     : repo.checkCommand
       ? `Before you finish, run \`${repo.checkCommand}\` if its dependencies are installed, and fix anything your change broke.`
       : "Check your change however the repo allows before you finish.";
-  return `${core(repo)}\n\n${repo.template ? `${repo.template === "service" ? SERVICE : DESIGN}\n\n` : ""}${gate}\n\nEnd with two to four plain sentences: what now works, any choice the person should know about, and anything you couldn't do or verify.`;
+  return `${core(repo)}\n\n${repo.template ? `${repo.template === "service" ? SERVICE : DESIGN}\n\n` : ""}${repo.self ? "" : `${catalogue()}\n\n`}${gate}\n\nEnd with two to four plain sentences: what now works, any choice the person should know about, and anything you couldn't do or verify.`;
 }
 
 export function createPrompt(request: string, plan: Plan) {

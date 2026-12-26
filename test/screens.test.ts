@@ -2,6 +2,7 @@ import path from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { build } from "vite";
+import { repos } from "../server/db.ts";
 import { openBrowser } from "../server/tryout.ts";
 import { launch } from "./harness.ts";
 import { gitRepo, patient } from "./helpers.ts";
@@ -122,5 +123,30 @@ test("nothing shows above the progress of a run while it scrolls underneath", { 
   } finally {
     finish();
   }
+  expect(wrong).toEqual([]);
+});
+
+test("the owner switches free uses on by approving a key, and sees what the apps share", { timeout: patient(60_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  repos.update(id, { template: "base" }); // the server under test keeps its data in this test's folder
+  const page = await open(390);
+  await page.goto(`${app.base}/#/repo/${id}`);
+  await page.getByRole("tab", { name: "AI" }).click();
+  await page.getByRole("button", { name: "Turn on" }).click();
+  const to = new URL((await page.getByRole("link", { name: "Open it again" }).getAttribute("href"))!);
+  expect(to.searchParams.get("limit")).toBe("5");
+  await fetch(`${to.searchParams.get("callback_url")!.replace("localhost", "127.0.0.1")}?code=good&state=${to.searchParams.get("state")}`);
+  await page.getByText("On: 5 a day for each visitor").waitFor();
+  await page.getByText("$0 of $5.00 used").waitFor();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "ai.png") });
+  await page.getByRole("button", { name: "Turn off" }).click();
+  await page.getByRole("button", { name: "Turn on" }).waitFor();
+  await page.goto(`${app.base}/#/settings`);
+  const library = page.getByText("No app uses it yet");
+  await library.waitFor();
+  if (process.env.SHOTS) (await library.scrollIntoViewIfNeeded(), await page.screenshot({ path: path.join(process.env.SHOTS, "library.png") }));
+  await page.context().close();
+  repos.update(id, { template: null });
   expect(wrong).toEqual([]);
 });

@@ -20,6 +20,7 @@ import { addCopy, changedSince, commitAll, createPrivateRemote, gh, git, githubA
 import { isAiKey, ownerAi, refusal, repair, WHY } from "./guardrail.ts";
 import { cloneDir } from "./platform.ts";
 import { createPrompt, editPrompt, joinPrompt, repairPrompt, splitPrompt, systemFor, takeoverPrompt, withPlan, workerPrompt } from "./prompts.ts";
+import { type Began, putBack, shelve, takeOut } from "./library.ts";
 import { clearFiles, describe, expand, findFiles, mediaOf, placeFiles } from "./files.ts";
 import { limitNotes, noteFailure, readPlan } from "./limits.ts";
 import { choose, crews, escalate, recordOutcome, shares, type Manual, type Task } from "./router.ts";
@@ -417,6 +418,7 @@ class Job {
   private async build(repo: Repo, size: Size, repoTokens: number, providers: Provider[], prompt: string): Promise<boolean> {
     const before = await snapshot(repo.path, this.id);
     runs.update(this.id, { snapshot: before });
+    const began = await this.useLibrary(repo);
     let { task, candidate, session, message, team } = await this.begin(repo, size, repoTokens, providers, prompt);
     let repairs = 0;
     let handovers = 0;
@@ -450,7 +452,7 @@ class Job {
           recordOutcome(candidate.model, candidate.effort, task.difficulty, repairs === 0, repairs === 0 ? 1 : 0.5);
           if (team) recordOutcome("team", `x${team}`, task.difficulty, repairs === 0 && !handovers);
         }
-        if (!this.waiting()) return true;
+        if (!this.waiting()) return await this.shareBack(repo, began), true;
         message = "The check passes. The person added something while it ran."; // the session picks it up
         repairs = 0;
         continue;
@@ -478,6 +480,30 @@ class Job {
       session = this.session(repo, candidate);
       message = takeoverPrompt(this.sofar(prompt), check.output);
       repairs = 0;
+    }
+  }
+
+  /** The common library: what other apps already solved, within reach of this run. Work never stops over it. */
+  private async useLibrary(repo: Repo): Promise<Began | null> {
+    if (repo.self) return null;
+    try {
+      const { began, updated } = await takeOut(repo);
+      shelve(repo.path);
+      if (updated.length) this.notice(`Brought up to date from your common library: ${updated.join(", ")}.`);
+      return began;
+    } catch (e) {
+      noteFault("The common library", e);
+      return null;
+    }
+  }
+  private async shareBack(repo: Repo, began: Began | null) {
+    if (!began) return;
+    try {
+      const { saved, refused } = await putBack(repo, this.run.changed, began);
+      if (saved.length) this.notice(`Saved to your common library for your other apps: ${saved.join(", ")}.`);
+      if (refused.length) this.notice(`Not added to your common library: ${refused.join("; ")}.`, "warn");
+    } catch (e) {
+      noteFault("The common library", e);
     }
   }
 
@@ -544,6 +570,7 @@ class Job {
           await addCopy(repo.path, dir, base).catch((e) => Promise.reject(new GitError(e.message)));
           if (modules) cloneDir(path.join(repo.path, "node_modules"), path.join(dir, "node_modules"));
           placeFiles(dir, this.files());
+          if (!repo.self) shelve(dir);
         }
       }
       const results = await Promise.all(members.map(async (m, i) => {

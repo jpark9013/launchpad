@@ -24,6 +24,7 @@ import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
 import { OFF, tend } from "./keeper.ts";
 import { cloud, turnOffCloud, turnOnCloud } from "./watcher.ts";
 import { addMcp, mcpServers, pinAll, removeMcp, switchMcp } from "./mcp.ts";
+import { LIBRARY, pieces } from "./library.ts";
 import { MODELS } from "./models.ts";
 import { readPlan, setBudget, usage } from "./limits.ts";
 import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, goBackLive, isWeb, recoverInterrupted, staff, start, stopAll, rollback, stopReviews, undo } from "./pipeline.ts";
@@ -336,6 +337,9 @@ app.delete("/api/repos/:id/secrets/:name", async (c) => {
   vault.delete(`repo:${repo.id}`, name);
   return c.json({ secrets: vault.names(`repo:${repo.id}`) });
 });
+app.get("/api/library", async (c) => c.json({ pieces: await pieces() }));
+app.post("/api/library/open", (c) => (openWith(LIBRARY), c.json({ ok: true })));
+
 /* Free uses of an app's AI, on a key OpenRouter stops at a fixed amount. */
 const withAi = (id: string) => {
   const repo = theRepo(id);

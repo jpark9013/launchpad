@@ -76,16 +76,7 @@ const placed = (f: Attached, all: Attached[]) => (all.find((x) => x.name === f.n
 
 export function placeFiles(repo: string, files: Attached[]) {
   if (!files.length) return;
-  const dir = path.join(repo, DROP);
-  // Code a model wrote can reach this folder, so never write through a link it may have left there.
-  if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() === false) rmSync(dir, { force: true });
-  mkdirSync(dir, { recursive: true });
-  const write = (to: string, data: string | Buffer) => {
-    rmSync(`${to}.part`, { recursive: true, force: true });
-    writeFileSync(`${to}.part`, data, { flag: "wx" });
-    renameSync(`${to}.part`, to);
-  };
-  write(path.join(dir, ".gitignore"), "*\n");
+  const dir = dropIn(repo);
   for (const f of files) {
     const to = path.join(dir, placed(f, files));
     if (existsSync(to)) continue;
@@ -93,6 +84,20 @@ export function placeFiles(repo: string, files: Attached[]) {
     const data = dataOf(f.id);
     write(to, f.type === "text/plain" ? redact(data.toString("utf8")) : data);
   }
+}
+function write(to: string, data: string | Buffer) {
+  rmSync(`${to}.part`, { recursive: true, force: true });
+  writeFileSync(`${to}.part`, data, { flag: "wx" });
+  renameSync(`${to}.part`, to);
+}
+/** The folder for what a model may read during a run, ignored by git. */
+export function dropIn(repo: string): string {
+  const dir = path.join(repo, DROP);
+  // Code a model wrote can reach this folder, so never write through a link it may have left there.
+  if (lstatSync(dir, { throwIfNoEntry: false })?.isDirectory() === false) rmSync(dir, { force: true });
+  mkdirSync(dir, { recursive: true });
+  write(path.join(dir, ".gitignore"), "*\n");
+  return dir;
 }
 export const clearFiles = (repo: string) => rmSync(path.join(repo, DROP), { recursive: true, force: true });
 

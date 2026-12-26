@@ -4,6 +4,7 @@ import type { Service, SignIn } from "../server/types.ts";
 import { Appearance } from "./Appearance.tsx";
 import { api, useAction, type Choice, type Connections } from "./api.ts";
 import { Dot, Err, Section } from "./bits.tsx";
+import { Library } from "./Library.tsx";
 import { Mcp } from "./Mcp.tsx";
 import { Updates } from "./Update.tsx";
 import { Cloud } from "./Cloud.tsx";
@@ -60,6 +61,7 @@ function Always() {
       <Section title="Instructions for every app" note="Every model follows these, in apps you have now and ones you make later. Give each subject a block of its own, and switch off what you don't need for now. A request wins where the two conflict. Each app can have more of its own, under Instructions on its page.">
         <Instructions style value={p.instructions} save={(instructions) => api("PUT", "/api/prefs", { instructions })} />
       </Section>
+      <Library />
       <Section title="Working by itself">
         <label className="flex items-start gap-3">
           <input type="checkbox" className="mt-1 size-4 accent-ink" checked={p.autoDebug} disabled={busy} onChange={(e) => save({ autoDebug: e.target.checked })} />
