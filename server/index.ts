@@ -27,11 +27,12 @@ import { addMcp, mcpServers, pinAll, removeMcp, switchMcp } from "./mcp.ts";
 import { LIBRARY, pieces } from "./library.ts";
 import { MODELS } from "./models.ts";
 import { readPlan, setBudget, usage } from "./limits.ts";
-import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, goBackLive, isWeb, recoverInterrupted, staff, start, stopAll, rollback, stopReviews, undo } from "./pipeline.ts";
+import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, goBackLive, isWeb, recoverInterrupted, resume, staff, start, stopAll, rollback, stopReviews, undo } from "./pipeline.ts";
 import { isInside, OS, openEditor, openWith, pickFolder, real } from "./platform.ts";
 import { isEnv, prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
-import { change } from "./services.ts";
+import { change as changeServices } from "./services.ts";
+import { change, release, source } from "./source.ts";
 import { preview, refresh, refreshAll, refreshNow, web } from "./tracker.ts";
 import { cancelSignIn, signIn, signInState } from "./signin.ts";
 import { sizeByRules } from "./triage.ts";
@@ -65,6 +66,8 @@ app.use(async (c, next) => {
   c.header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src https: http:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   c.header("X-Content-Type-Options", "nosniff");
   c.header("Referrer-Policy", "no-referrer");
+  // Otherwise a window can go on showing an older version's screens after an update. Files in assets are named after their contents.
+  if (!c.req.path.startsWith("/assets/")) c.header("Cache-Control", "no-store");
 
   const key = c.req.query("k");
   if (key !== undefined) {
@@ -87,9 +90,10 @@ const theRepo = (id: string) => {
 
 /* ---------- Overview ---------- */
 
+const live = (r: Repo | null) => r && { ...r, busy: busy(r.id) };
 app.get("/api/state", (c) => {
   void refreshAll(5 * 60_000);
-  return c.json({ parent: parentDir().replace(homedir(), "~"), repos: repos.all().filter((r) => !r.self).map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30), fix: faults().find((f) => f.work?.state === "open")?.work!.url ?? null });
+  return c.json({ parent: parentDir().replace(homedir(), "~"), repos: repos.all().filter((r) => !r.self).map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30), own: live(source()), fix: faults().find((f) => f.work?.state === "open")?.work!.url ?? null });
 });
 app.get("/api/connections", async (c) => c.json(await connections()));
 
@@ -155,9 +159,22 @@ app.put("/api/prefs", async (c) => {
 });
 
 /** What went wrong in Launchpad itself, and what's being done about it. */
-app.get("/api/self", (c) => c.json({ on: settings.get("selfDebug", true), installed: Boolean(process.env.LAUNCHPAD_INSTALLED), faults: faults().map(({ trace: _, ...f }) => f) }));
+app.get("/api/self", (c) => c.json({ on: settings.get("selfDebug", true), installed: Boolean(process.env.LAUNCHPAD_INSTALLED), own: source()?.id ?? null, faults: faults().map(({ trace: _, ...f }) => f) }));
 app.put("/api/self", async (c) => {
   settings.set("selfDebug", (await body(c, z.object({ on: z.boolean() }))).on);
+  return c.json({ ok: true });
+});
+/** The person's own change to Launchpad. */
+const own = () => {
+  const repo = source();
+  if (!repo) throw new Error("Sign in to GitHub in Settings with the account that owns Launchpad.");
+  return repo;
+};
+app.get("/api/self/change", async (c) => c.json({ change: await change(own()) }));
+app.post("/api/self/release", async (c) => {
+  const repo = own();
+  if (busy(repo.id)) throw new Error("Wait for the current run to finish first.");
+  await release(repo);
   return c.json({ ok: true });
 });
 app.post("/api/self/faults", async (c) => {
@@ -377,7 +394,7 @@ app.post("/api/repos/:id/services", async (c) => {
   const repo = theRepo(c.req.param("id"));
   if (busy(repo.id)) throw new Error("Wait for the current run to finish first.");
   if (action === "remove" && confirm !== repo.name) throw new Error("Removing needs the repo's name as confirmation.");
-  const failed = await change(repo.id, action, services);
+  const failed = await changeServices(repo.id, action, services);
   return c.json({ repo: await refreshNow(repo.id), failed: failed.map((f) => ({ ...f, error: redact(f.error) })) });
 });
 /** Address and QR code for a phone. Invite-only apps get a link that fills in the code. */
@@ -431,6 +448,7 @@ app.post("/api/runs", async (c) => {
   return c.json({ run: start(req) });
 });
 app.get("/api/runs/:id", (c) => c.json({ run: runs.get(c.req.param("id")) ?? null }));
+app.post("/api/runs/:id/continue", (c) => c.json({ run: resume(c.req.param("id")) }));
 app.post("/api/runs/:id/stop", (c) => (cancel(c.req.param("id")), c.json({ ok: true })));
 /** Adding to a run, or changing it, while it works. */
 const Text = z.object({ text: z.string().trim().min(1).max(50_000) });

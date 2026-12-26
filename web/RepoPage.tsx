@@ -128,7 +128,7 @@ export function Chat({ repo, runs, connections, again }: { repo: LiveRepo; runs:
   return (
     <>
       <div ref={box} data-scroll className="scroller space-y-8">
-        {repo.status?.exists && !repo.status.isGit && (
+        {!repo.self && repo.status?.exists && !repo.status.isGit && (
           <p className="rounded-md border border-line bg-panel px-4 py-3">
             This folder isn't a git repo. Setting up git lets Launchpad show and undo every change. <button className="link font-medium" onClick={() => void act(async () => (await api("POST", `/api/repos/${repo.id}/git-init`), await again()))}>Set up git</button>
           </p>
@@ -157,7 +157,7 @@ function Turn({ run: r, repo, last, again }: { run: Run; repo: LiveRepo; last: b
   return (
     <article aria-label={r.prompt.split("\n")[0] || "Ship"}>
       <div className={`ml-auto w-fit max-w-[90%] rounded-lg px-4 py-2.5 ${who ? "mr-auto ml-0 border border-line" : "bg-sunk"}`}>
-        {who && <p className="text-sm font-medium text-soft">{who}</p>}
+        {(who || r.resumes) && <p className="text-sm font-medium text-soft">{who || "Continued"}</p>}
         <p className="line-clamp-6 break-words whitespace-pre-wrap">{who === "Reviewer" ? r.prompt.split("\n")[0] : r.prompt || "Ship the current version"}</p>
         {r.files && r.files.length > 0 && <div className="mt-2"><Files files={r.files} /></div>}
       </div>
@@ -168,7 +168,7 @@ function Turn({ run: r, repo, last, again }: { run: Run; repo: LiveRepo; last: b
             <Dot state={r.state === "succeeded" ? "ok" : r.state === "failed" ? "bad" : "idle"} />
             <span>{[ago(r.startedAt), r.finishedAt && minutes((r.finishedAt - r.startedAt) / 60_000), r.cost > 0 && money(r.cost), files > 0 && `${files} ${files === 1 ? "file" : "files"} changed`, r.undone && "undone"].filter(Boolean).join(", ")}</span>
             <a className="link" href={`#/run/${r.id}`}>Show the work</a>
-            {!last && r.after && files > 0 && <button className="link" disabled={busy || repo.busy} onClick={back}>Go back to here</button>}
+            {!last && !repo.self && r.after && files > 0 && <button className="link" disabled={busy || repo.busy} onClick={back}>Go back to here</button>}
             {last && r.mode === "edit" && files > 0 && !r.undone && <button className="link" disabled={busy || repo.busy} onClick={() => void act(async () => (await api("POST", `/api/runs/${r.id}/undo`), await again()))}>Undo</button>}
           </div>
           {last && <Then run={r} repo={repo} onChange={() => void again()} />}

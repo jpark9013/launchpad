@@ -51,6 +51,11 @@ Imported repos behave differently: changes wait in the folder for you to review 
 
 An app's page has the conversation on the left: each request, what came of it, and **Go back to here** to return the whole folder to that point. On the right is the live app, at phone or full width, with tabs for its deploys, reviewer, secrets, services and options.
 
+A request that was stopped or failed has a **Continue** button. The model gets the request again, what was added to it, the files it had changed and where it had got to. Undo then covers both halves.
+
+## Editing Launchpad itself
+**Edit Launchpad** appears in the menu when you're signed in to GitHub with an account that may change this repo. Ask for changes there like in any app. They're made in a separate copy of the source (`~/.launchpad-source`), checked, and sent as a pull request; further requests join it while it's open. When GitHub's full tests pass, **Release it** merges it, which releases a new version, and Launchpad then offers to update itself. A change to `.github` is refused, since that decides what GitHub runs.
+
 ## Working by itself
 
 Except for the watch below, this all happens while Launchpad is open, and shows up in the app's conversation like any other work.

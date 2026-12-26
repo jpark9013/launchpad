@@ -27,6 +27,7 @@ import { choose, crews, escalate, recordOutcome, shares, type Manual, type Task 
 import { runSandboxed, sandboxProblem } from "./sandbox.ts";
 import { installTemplate, restoreGate, writeTemplate } from "./scaffold.ts";
 import { redact } from "./scan.ts";
+import { ABOUT, change, ready } from "./source.ts";
 import { refresh } from "./tracker.ts";
 import { inFull, inShort, tryOut } from "./tryout.ts";
 import { planApp, settle, sizeEdit, toTask, type Size } from "./triage.ts";
@@ -57,6 +58,8 @@ export interface RunRequest {
   kind?: Kind;
   /** Set when Launchpad started this by itself. */
   auto?: Run["auto"];
+  /** The run that stopped part-way and is carried on here. */
+  resumes?: string;
   /** Work on whatever goes wrong while shipping, even with auto-debug off. */
   debug?: boolean;
   /** A live app that stopped working: what was seen, and whether a restart was tried already today. */
@@ -176,17 +179,18 @@ export function start(req: RunRequest): Run {
   if (req.mode !== "create") {
     if (!repo) throw new Error("Pick a repo first.");
     if (busy(repo.id)) throw new Error(`${repo.name} already has a run in progress. Wait for it, or stop it.`);
-    if (repo.self && req.mode === "ship") throw new Error("Launchpad's own fixes go out through a pull request on GitHub.");
-    if (!existsSync(repo.path)) throw new Error("The folder has moved or been deleted.");
+    if (repo.self && req.mode === "ship") throw new Error("Changes to Launchpad itself go out through a pull request on GitHub.");
+    if (!repo.self && !existsSync(repo.path)) throw new Error("The folder has moved or been deleted.");
     if (req.mode === "ship" && repo.paused?.length) throw new Error(`${repo.name} is paused. Press Resume on its page first.`);
-    if (req.mode !== "ask" && !isRepo(repo.path)) throw new Error("This folder isn't a git repo yet. Set up git first, so changes can be undone.");
+    if (!repo.self && req.mode !== "ask" && !isRepo(repo.path)) throw new Error("This folder isn't a git repo yet. Set up git first, so changes can be undone.");
   }
   const files = findFiles(req.files);
   const planned = req.follows ? runs.get(req.follows) : undefined;
   if (req.follows && (!planned?.plan || !planned.summary || planned.repoId !== repo?.id)) throw new Error("That plan isn't there any more.");
   if (active.size >= 4) throw new Error("Four runs are already going. Wait for one to finish.");
   const run = runs.insert({
-    ...blank(), repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, auto: req.auto, plan: req.plan, follows: req.follows,
+    ...blank(), repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, auto: req.auto, plan: req.plan, follows: req.follows, resumes: req.resumes,
+    asked: { priority: req.priority, agents: req.agents, manual: req.manual, cap: req.cap, access: req.access, kind: req.kind },
     stages: req.back ? ["deploy", "live"] : req.outage ? RECOVER : repo?.self && req.mode === "edit" ? [...PLAN.edit, "commit"] : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : PLAN[req.mode],
   });
   const abort = new AbortController();
@@ -357,6 +361,10 @@ class Job {
   private async edit() {
     const repo = repos.get(this.run.repoId!)!;
     const providers = await this.providers();
+    if (repo.self && !this.req.auto) {
+      this.stage("plan", "Getting Launchpad's source");
+      await ready(repo, this.signal);
+    }
     this.stage("plan", "Sizing the request");
     const history = runs.forRepo(repo.id, 8).filter((r) => r.id !== this.id);
     this.learnFromComplaint(history[0]);
@@ -365,7 +373,7 @@ class Job {
     // A review is small by design, so nobody is paid to size it.
     const { size, cost } = this.req.auto === "review" ? { size: { level: 3, size: 2, parts: 1 }, cost: 0 } : await sizeEdit(this.req.prompt, files, repoTokens, providers, this.signal);
     this.spend({ cost, input: 0, output: 0 });
-    const prompt = [editPrompt(this.request, history), this.req.about].filter(Boolean).join("\n\n");
+    const prompt = [editPrompt(this.request, history), repo.self && !this.req.auto && ABOUT, this.req.about].filter(Boolean).join("\n\n");
     placeFiles(repo.path, this.files());
 
     if (this.req.mode === "ask") {
@@ -404,19 +412,33 @@ class Job {
     const off = this.run.changed.find((f) => f.startsWith(".github/"));
     if (off) throw new Error(`The change touches ${off}, which decides what GitHub runs, so it wasn't sent anywhere.`);
     this.stage("commit", "Opening a pull request");
-    const title = `fix: ${this.run.prompt.replace(/^Something in Launchpad itself went wrong: /, "").replace(/\s+/g, " ").slice(0, 90)}`;
-    if (!(await commitAll(repo, title))) return;
+    const asked = this.run.prompt.replace(/^Something in Launchpad itself went wrong: /, "").replace(/\s+/g, " ").slice(0, 90);
+    // The first word decides the next version number.
+    const title = `${this.req.auto || /\b(fix|bug|broken|wrong|crash\w*|blank|error|fail\w*|(does|is|do|did|ca)n'?t)\b/i.test(asked) ? "fix" : "feat"}: ${asked}`;
+    await commitAll(repo, title);
     await push(repo);
+    const open = this.req.auto ? null : await change(repo);
+    if (open?.state === "open") {
+      runs.update(this.id, { pull: open.url });
+      return this.notice(`Added to the pull request that's already open: ${open.url}`);
+    }
     const branch = (await git(repo.path, ["branch", "--show-current"])).trim();
-    const text = `${this.run.summary ?? ""}\n\n---\nLaunchpad noted this fault by itself and wrote the fix. The full tests run here. Merging it releases a new version.`;
+    const text = `${this.run.summary ?? ""}\n\n---\n${this.req.auto ? "Launchpad noted this fault by itself and wrote the fix." : "Asked for in Launchpad."} The full tests run here. Merging it releases a new version.`;
     const url = (await gh(["pr", "create", "--repo", repo.github!, "--base", "main", "--head", branch, "--title", title, "--body", text])).trim().split("\n").at(-1)!;
     runs.update(this.id, { pull: url });
-    this.notice(`The fix is ready to look at: ${url}`);
+    this.notice(`${this.req.auto ? "The fix" : "The change"} is ready to look at: ${url}`);
+  }
+
+  /** Where the run this carries on began, if the folder is still as it left it. What it changed then counts, ships and is undone with the rest. */
+  private async resumed(repo: Repo) {
+    const was = this.req.resumes ? runs.get(this.req.resumes) : undefined;
+    if (!was?.snapshot || !was.after) return null;
+    return (await changedSince(repo.path, was.after, this.id)).files.length ? null : was.snapshot;
   }
 
   /** Model works, gate runs, failures go back; stubborn ones move to a stronger model. */
   private async build(repo: Repo, size: Size, repoTokens: number, providers: Provider[], prompt: string): Promise<boolean> {
-    const before = await snapshot(repo.path, this.id);
+    const before = (await this.resumed(repo)) ?? (await snapshot(repo.path, this.id));
     runs.update(this.id, { snapshot: before });
     const began = await this.useLibrary(repo);
     let { task, candidate, session, message, team } = await this.begin(repo, size, repoTokens, providers, prompt);
@@ -1231,12 +1253,39 @@ export async function undo(runId: string) {
   if (run.undone) throw new Error("That run is already undone.");
   if (busy(run.repoId)) throw new Error("Wait for the current run to finish first.");
   const repo = repos.get(run.repoId)!;
+  const waiting = repo.self ? await change(repo) : null;
+  if (waiting && waiting.state !== "open") throw new Error("That's already released. Ask for it to be taken out instead.");
   const files = await restore(repo.path, run.snapshot, run.after, `${runId}-undo`);
+  // The pull request has to lose it too, or releasing it would still bring the change.
+  if (waiting && (await commitAll(repo, `revert: ${subject(run.prompt)}`))) await push(repo);
   runs.update(runId, { undone: true });
   if (run.route) recordOutcome(run.route.chosen.model, run.route.chosen.effort, run.route.difficulty, false);
   // If the change was already shipped, ship its reversal too.
   const shipped = repo.autoShip && !repo.paused?.length && run.state === "succeeded" && files.length > 0;
   return { files, run: shipped ? start({ mode: "ship", repoId: repo.id, prompt: `Undo: ${subject(run.prompt)}` }) : null };
+}
+
+/** Carries on with a request that was stopped or failed part-way, from the files as they are now. */
+export function resume(runId: string): Run {
+  const was = runs.get(runId);
+  if (!was || was.auto || was.mode === "ship" || (was.state !== "cancelled" && was.state !== "failed")) throw new Error("There's nothing to continue there.");
+  const repo = was.repoId ? repos.get(was.repoId) : undefined;
+  if (was.repoId && !repo) throw new Error("That repo is no longer tracked.");
+  if (repo && runs.forRepo(repo.id, 1)[0].id !== was.id) throw new Error("Something else was asked after that. Send it as a new request instead.");
+  const added = (was.notes ?? []).filter((n) => n.kind === "add");
+  const said = events.after(was.id, 0).flatMap((e) => (e.type === "text" && !e.data.agent ? [e.data.text] : [])).join("").trim().slice(-6000);
+  const about = [
+    `An earlier try at this request ended part-way${was.state === "failed" ? `: ${was.error}` : ", because the person stopped it. They now want it finished."}`,
+    was.mode === "create" && "It was building a new app from its template, so start with AGENTS.md.",
+    was.changed.length > 0 && !was.undone && `It had changed these files, which are still there:\n${was.changed.slice(0, 100).map((f) => `- ${f}`).join("\n")}`,
+    said && `The end of what it said while working:\n<progress>\n${said}\n</progress>`,
+    ...added.map(wording),
+    "Look at what's in the files before you begin, keep what's sound and finish the rest rather than starting over.",
+  ].filter(Boolean).join("\n\n");
+  return start({
+    ...was.asked, mode: !repo ? "create" : was.mode === "create" ? "edit" : was.mode, repoId: repo?.id, prompt: [was.prompt, ...(repo ? [] : added.map((n) => n.text))].filter(Boolean).join("\n\n"),
+    files: [...(was.files ?? []), ...added.flatMap((n) => n.files ?? [])].map((f) => f.id), plan: was.plan, follows: was.follows, resumes: was.id, about,
+  });
 }
 
 /** Puts the folder back to how a run left it. It's kept as a run itself, so it can be looked at and undone. */
@@ -1245,6 +1294,8 @@ export async function rollback(runId: string) {
   if (!to?.repoId || !to.after) throw new Error("There's no checkpoint there.");
   if (busy(to.repoId)) throw new Error("Wait for the current run to finish first.");
   const repo = repos.get(to.repoId)!;
+  // Its earlier snapshots can be older than what's been released since.
+  if (repo.self) throw new Error("Launchpad itself can't go back this way. Undo the last change, or ask for it to be taken out.");
   const run = blank();
   const before = await snapshot(repo.path, run.id);
   const changed = await goTo(repo.path, before, to.after);

@@ -37,7 +37,7 @@ export class Safe extends Component<{ children: ReactNode }, { broken: boolean }
   }
 }
 
-interface State { on: boolean; installed: boolean; faults: Omit<OwnFault, "trace">[] }
+interface State { on: boolean; installed: boolean; own: string | null; faults: Omit<OwnFault, "trace">[] }
 
 function Status({ f }: { f: State["faults"][number] }) {
   if (f.work?.url) return <a className="link inline-flex items-center gap-1" href={f.work.url} target="_blank" rel="noreferrer">{{ open: "A fix is ready to look at", merged: "Fixed", closed: "The fix was turned down" }[f.work.state ?? "open"]} <ExternalLink className="size-3.5" /></a>;
@@ -54,6 +54,7 @@ export function Self() {
   if (!s) return null;
   return (
     <Section title="Launchpad itself">
+      <p className="mb-4 max-w-prose">{s.own ? <>You can change Launchpad from inside it. <a className="link font-medium" href={`#/repo/${s.own}`}>Edit Launchpad</a></> : <span className="text-soft">To change Launchpad from inside it, sign in to GitHub under Getting online above, with the account that owns it.</span>}</p>
       <label className="flex items-start gap-3">
         <input type="checkbox" className="mt-1 size-4 accent-ink" checked={s.on} disabled={busy} onChange={(e) => void act(async () => (await api("PUT", "/api/self", { on: e.target.checked }), await load()))} />
         <span><span className="font-medium">Fix its own faults</span><span className="block max-w-prose text-soft">Launchpad notes every crash and error in itself, which costs nothing. For one that crashed it or came back, a model looks for the cause: once per fault, at most one a day, for $1 at most. The fix is tested on GitHub and waits there as a pull request for you to merge.{!s.installed && " This copy runs from source, so it only takes notes."}</span></span>

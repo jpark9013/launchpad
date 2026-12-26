@@ -1,0 +1,84 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { DATA_DIR } from "./config.ts";
+import { repos } from "./db.ts";
+import { freshCopy, gh, git, githubAccount, isRepo } from "./git.ts";
+import { runSandboxed } from "./sandbox.ts";
+import type { OwnChange, Repo } from "./types.ts";
+import { expectRelease, SOURCE } from "./update.ts";
+
+/**
+ * Launchpad's own source, for changing it from inside it. The running copy is never touched: work
+ * happens in a separate folder and becomes a pull request, and merging that releases a version,
+ * which arrives like any other update.
+ */
+const HOME = `${DATA_DIR}-source`;
+
+export const ownRepo = (dir: string): Repo => repos.byPath(dir) ?? repos.insert({
+  id: randomUUID().slice(0, 8), name: "Launchpad", path: dir, origin: "imported", self: true, description: "", createdAt: Date.now(), github: SOURCE, autoShip: false, template: null, access: null,
+  vercelProjectId: null, neonProjectId: null, flyApp: null, host: null, liveUrl: null, checkCommand: "npm run quick", neededSecrets: [], analysis: null, status: null, acceptedFindings: [], review: { every: 0, does: "suggest" },
+});
+
+/** Only for whoever GitHub lets change Launchpad's repo. */
+export async function mayEdit() {
+  if (!(await githubAccount())) return false;
+  return (await gh(["api", `repos/${SOURCE}`, "-q", ".permissions.push"]).catch(() => "")).trim() === "true";
+}
+let known: { at: number; may: boolean } | null = null;
+let asking = false;
+/** Its repo if this person may edit it, from the last answer GitHub gave, so that nothing waits for the network. */
+export function source(): Repo | null {
+  if (!asking && Date.now() - (known?.at ?? 0) > (known?.may ? 600_000 : 15_000)) {
+    asking = true;
+    void mayEdit().then((may) => (known = { at: Date.now(), may }), () => {}).finally(() => (asking = false));
+  }
+  return known?.may ? ownRepo(HOME) : null;
+}
+
+export const ABOUT = `This repo is the source of Launchpad, the program you're running in, and the person asking owns it. You're in a separate copy, so nothing you do affects the one that's running. Add or adjust a test for what you change, in one of the files \`npm run quick\` runs if it can be tested there. The full tests need things this sandbox doesn't have; they run on GitHub afterwards. Leave .github and the version number alone.`;
+
+export async function installPackages(repo: Repo, signal?: AbortSignal) {
+  const r = await runSandboxed({ repoId: repo.id, repoPath: repo.path, command: "npm ci --ignore-scripts --prefer-offline --no-audit --no-fund", signal, timeoutMs: 600_000 });
+  signal?.throwIfAborted();
+  if (r.code !== 0) throw new Error(`Launchpad's packages didn't install: ${r.output.slice(-500)}`);
+}
+
+/** Starts from the newest source, unless there's unfinished work here or a pull request that's still open. */
+export async function ready(repo: Repo, signal: AbortSignal) {
+  if (isRepo(repo.path)) {
+    const dirty = (await git(repo.path, ["status", "--porcelain"])).trim();
+    const mine = Number(await git(repo.path, ["rev-list", "--count", "origin/main..HEAD"]));
+    if (dirty || (mine && !/merged|closed/.test((await change(repo))?.state ?? ""))) {
+      if (!existsSync(path.join(repo.path, "node_modules"))) await installPackages(repo, signal);
+      return;
+    }
+  }
+  await freshCopy(repo.path, SOURCE, `launchpad/${Date.now().toString(36)}`);
+  await installPackages(repo, signal);
+}
+
+interface Check { status?: string; conclusion?: string; state?: string }
+/** The pull request for what's in the folder, and what GitHub's tests say about it. */
+export async function change(repo: Repo): Promise<OwnChange | null> {
+  if (!isRepo(repo.path)) return null;
+  const branch = (await git(repo.path, ["branch", "--show-current"])).trim();
+  const found = await gh(["pr", "view", branch, "--repo", SOURCE, "--json", "state,url,title,headRefOid,statusCheckRollup"]).catch((e: Error) => {
+    if (/no pull requests found/i.test(e.message)) return null;
+    throw e;
+  });
+  if (!found) return null;
+  const p = JSON.parse(found) as { state: string; url: string; title: string; headRefOid: string; statusCheckRollup: Check[] | null };
+  const results = (p.statusCheckRollup ?? []).map((c) => (c.status && c.status !== "COMPLETED" ? "" : (c.conclusion || c.state || "")));
+  const checks = results.some((r) => r && !/^(SUCCESS|SKIPPED|NEUTRAL|PENDING|EXPECTED)$/.test(r)) ? "failed" : results.includes("SUCCESS") && results.every((r) => /^(SUCCESS|SKIPPED|NEUTRAL)$/.test(r)) ? "passed" : "running";
+  return { state: p.state.toLowerCase() as OwnChange["state"], url: p.url, title: p.title, head: p.headRefOid, checks };
+}
+
+/** Exactly the commit whose tests passed. */
+export async function release(repo: Repo) {
+  const c = await change(repo);
+  if (c?.state !== "open") throw new Error("There's no open pull request to merge.");
+  if (c.checks !== "passed") throw new Error(c.checks === "failed" ? "The tests on GitHub failed, so this can't be released yet." : "The tests on GitHub are still running.");
+  await gh(["pr", "merge", c.url, "--merge", "--match-head-commit", c.head]);
+  expectRelease();
+}

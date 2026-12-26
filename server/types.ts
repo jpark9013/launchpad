@@ -121,6 +121,9 @@ export interface OwnFault {
   work?: { at: number; run: string; url?: string; state?: "open" | "merged" | "closed"; checked?: number };
 }
 
+/** A change to Launchpad made from inside it, waiting on GitHub. */
+export interface OwnChange { state: "open" | "merged" | "closed"; url: string; title: string; head: string; checks: "running" | "passed" | "failed" }
+
 /** One block of standing instructions. Models only see it while it's on. */
 export interface Instruction { id: string; title: string; text: string; on: boolean }
 
@@ -230,6 +233,9 @@ export interface Run {
   plan?: boolean;
   /** The run whose plan this one carries out. */
   follows?: string;
+  /** The run that stopped part-way and is carried on here, and what else was chosen when sending this one. */
+  resumes?: string;
+  asked?: { priority?: Choice; agents?: number; manual?: { model: string; provider: Provider; effort?: Effort }; cap?: number | null; access?: Access; kind?: Kind };
   state: RunState;
   stage: Stage | null;
   stages: Stage[];

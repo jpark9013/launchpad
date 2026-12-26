@@ -1,9 +1,10 @@
-import { Activity, Columns2, FolderInput, Plus, Settings2 } from "lucide-react";
+import { Activity, Columns2, FolderInput, Plus, Settings2, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { usePoll, type Connections, type LiveRepo, type Run } from "./api.ts";
 import { Chats, chatsWith } from "./Chats.tsx";
 import { Home } from "./Home.tsx";
 import { Import } from "./Import.tsx";
+import { OwnPage } from "./Own.tsx";
 import { RepoPage } from "./RepoPage.tsx";
 import { Running } from "./Running.tsx";
 import { RunView } from "./RunView.tsx";
@@ -17,6 +18,8 @@ export interface State {
   parent: string;
   repos: LiveRepo[];
   runs: Run[];
+  /** Launchpad's own source, for the person who may change it. */
+  own: LiveRepo | null;
   /** A fix Launchpad wrote for itself that waits to be looked at. */
   fix: string | null;
 }
@@ -57,8 +60,10 @@ export function App() {
   const s = state.data;
   // A run belongs to an app, so it opens inside that app's page.
   const run = page === "run" ? s.runs.find((r) => r.id === id) : undefined;
-  const at = page === "repo" ? id : s.repos.some((r) => r.id === run?.repoId) ? run!.repoId! : "";
+  const all = s.own ? [s.own, ...s.repos] : s.repos;
+  const at = page === "repo" ? id : all.some((r) => r.id === run?.repoId) ? run!.repoId! : "";
   const c = links.data;
+  const shown = run && (run.mode !== "create" || run.state === "failed" || run.state === "cancelled") ? id : undefined;
   const going = s.runs.filter((r) => r.state === "running").length;
 
   return (
@@ -79,15 +84,22 @@ export function App() {
               {going > 0 && <span className="ml-auto rounded bg-go px-1.5 text-sm font-semibold text-go-ink" aria-label={`${going} running`}>{going}</span>}
             </a>
           </li>
-          {s.repos.length > 1 && (
-            <li className="shrink-0 md:mb-2">
+          {all.length > 1 && (
+            <li className="shrink-0">
               <a href={`#${chatsWith()}`} aria-current={page === "chats" ? "page" : undefined} className="flex min-h-9 items-center gap-2 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
                 <Columns2 className="size-4 shrink-0" /> <span className="whitespace-nowrap">Chats side by side</span>
               </a>
             </li>
           )}
-          {s.repos.map((r) => (
-            <li key={r.id} className="shrink-0">
+          {s.own && (
+            <li className="shrink-0">
+              <a href={`#/repo/${s.own.id}`} aria-current={at === s.own.id ? "page" : undefined} className="flex min-h-9 items-center gap-2 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
+                <Wrench className="size-4 shrink-0" /> <span className="whitespace-nowrap">Edit Launchpad</span>
+              </a>
+            </li>
+          )}
+          {s.repos.map((r, i) => (
+            <li key={r.id} className={`shrink-0 ${i ? "" : "md:mt-2"}`}>
               <a href={`#/repo/${r.id}`} aria-current={at === r.id ? "page" : undefined} className="flex min-h-9 items-center gap-2.5 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
                 <Dot state={repoState(r).tone} />
                 <span className="truncate">{r.name}</span>
@@ -104,12 +116,14 @@ export function App() {
       </nav>
       <main className="min-w-0">
         {state.error && <p role="alert" className="border-b border-line bg-panel px-6 py-2 text-bad">{state.error}</p>}
-        {at ? (
-          <RepoPage key={at} id={at} runId={page === "run" && run!.mode !== "create" || run?.state === "failed" ? id : undefined} connections={c} onChange={reload} />
+        {at && at === s.own?.id ? (
+          <OwnPage key={at} id={at} runId={shown} connections={c} onChange={reload} />
+        ) : at ? (
+          <RepoPage key={at} id={at} runId={shown} connections={c} onChange={reload} />
         ) : page === "run" ? (
           <div className="mx-auto max-w-4xl p-5 md:p-8"><RunView key={id} id={id} onChange={reload} /></div>
         ) : page === "chats" ? (
-          <Chats ids={(id ?? "").split(",")} repos={s.repos} connections={c} onChange={reload} />
+          <Chats ids={(id ?? "").split(",")} repos={all} connections={c} onChange={reload} />
         ) : page === "settings" ? (
           <SettingsPage connections={c} reload={() => void links.reload()} />
         ) : page === "running" ? (

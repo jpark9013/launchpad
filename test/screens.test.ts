@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -148,5 +150,43 @@ test("the owner switches free uses on by approving a key, and sees what the apps
   if (process.env.SHOTS) (await library.scrollIntoViewIfNeeded(), await page.screenshot({ path: path.join(process.env.SHOTS, "library.png") }));
   await page.context().close();
   repos.update(id, { template: null });
+  expect(wrong).toEqual([]);
+});
+
+test("Launchpad can be edited from inside it, and a stopped request has a Continue button", { timeout: patient(90_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const source = gitRepo({ "package.json": JSON.stringify({ name: "launchpad", version: "0.1.0", scripts: { quick: "node -v" } }), "package-lock.json": JSON.stringify({ name: "launchpad", version: "0.1.0", lockfileVersion: 3, requires: true, packages: { "": { name: "launchpad", version: "0.1.0" } } }), ".gitignore": "node_modules\n" });
+  mkdirSync(path.join(app.remotes, "jpark9013"));
+  execFileSync("git", ["clone", "-q", "--bare", source, path.join(app.remotes, "jpark9013/launchpad.git")]);
+  const page = await open(1280);
+  await page.goto(app.base);
+  await page.getByRole("link", { name: "Edit Launchpad" }).click({ timeout: 30_000 });
+
+  let n = 0;
+  app.script = async () => (n++ ? (await new Promise((r) => setTimeout(r, 2000)), { text: "late" }) : { text: "Looking at the header.", calls: [{ name: "write_file", input: { path: "a.js", content: "1\n" } }] });
+  await page.getByLabel("Describe the change or question").fill("Make the header taller");
+  await page.getByRole("button", { name: "Make the change" }).click();
+  await page.getByText("Looking at the header.").waitFor();
+  await page.getByRole("button", { name: "Stop" }).click();
+  const more = page.getByRole("button", { name: "Continue" });
+  await more.waitFor();
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "continue.png") });
+  app.script = () => ({ text: "The header is taller now." });
+  await more.click();
+  await page.getByText("The header is taller now.").first().waitFor();
+  await page.getByText("GitHub is running the full tests").waitFor({ timeout: 30_000 });
+  expect(await page.getByRole("button", { name: "Release it" }).isDisabled()).toBe(true);
+  writeFileSync(path.join(app.remotes, "checks"), "SUCCESS");
+  await page.reload();
+  page.on("dialog", (d) => void d.accept());
+  if (process.env.SHOTS) (await page.getByText("The full tests passed.").waitFor(), await page.screenshot({ path: path.join(process.env.SHOTS, "own.png") }));
+  await page.getByRole("button", { name: "Release it" }).click();
+  await page.getByText("GitHub is building the new version").waitFor();
+  const phone = await open(390);
+  await phone.goto(page.url());
+  await phone.getByText("The header is taller now.").first().waitFor();
+  expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  if (process.env.SHOTS) await phone.screenshot({ path: path.join(process.env.SHOTS, "own-phone.png") });
+  await Promise.all([page.context().close(), phone.context().close()]);
   expect(wrong).toEqual([]);
 });

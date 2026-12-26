@@ -58,6 +58,8 @@ async function start() {
   // By who is asking, not by window: an app shown in the preview gets none of this.
   session.defaultSession.setPermissionRequestHandler((_, permission, done, details) => done(allowed.has(permission) && ours(details.requestingUrl)));
   session.defaultSession.setPermissionCheckHandler((_, permission, from) => allowed.has(permission) && ours(from));
+  // Screens kept from an older version would talk to this one in its old ways.
+  await session.defaultSession.clearCache();
   open(link);
 }
 
