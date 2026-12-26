@@ -111,7 +111,7 @@ Both are at the top of the page of any app that's online. The **Services** tab d
 
 ## AI inside your apps
 
-An app never uses AI on your account, because then strangers could spend your money. Generated web apps have a ready-made sign-in (`lib/ai.ts`) where each visitor connects their own [OpenRouter](https://openrouter.ai) account, which covers Claude, OpenAI and Gemini models. Claude and Gemini don't let other sites use a visitor's subscription, and OpenAI does so for hosted sites only with its approval.
+An app never uses AI on your account, because then strangers could spend your money. Generated web apps have a ready-made sign-in (`lib/ai.ts`) where each visitor connects their own [OpenRouter](https://openrouter.ai) account, which covers Claude, OpenAI and Gemini models. In other repos, models are told to build the same OpenRouter sign-in rather than ask people for keys, unless you ask for something else. Claude and Gemini don't let other sites use a visitor's subscription, and OpenAI does so for hosted sites only with its approval.
 
 It holds in the other direction too: you can't use a visitor's AI account for anything but answering what they just asked. Their key stays encrypted on their own device, Launchpad keeps no copy of the secret that opens it, and it runs out after 30 days. AI refuses to run from a page load, another site or a schedule, one request can't ask for more than 16,000 tokens, and each visitor sets a spending limit when signing in. In web apps made here, code that touches the key, or reaches an AI service any way but `lib/ai.ts`, isn't deployed.
 

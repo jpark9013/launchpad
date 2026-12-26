@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
-import { isAiKey, ownerAi } from "../server/guardrail.ts";
+import { isAiKey, ownerAi, repair } from "../server/guardrail.ts";
 import { framable } from "../server/tracker.ts";
-import { put, tmp } from "./helpers.ts";
+import { systemFor } from "../server/prompts.ts";
+import { put, repo, tmp } from "./helpers.ts";
 
 const uses = (files: Record<string, string>) => {
   const dir = tmp();
@@ -54,4 +55,11 @@ test("who may show a site in a frame", () => {
   expect(ok({ "content-security-policy": "default-src 'self'; frame-ancestors 'none'" })).toBe(false);
   // The newer rule wins over the older header.
   expect(ok({ "content-security-policy": "frame-ancestors 'self' http://127.0.0.1:*; object-src 'none'", "x-frame-options": "DENY" })).toBe(true);
+});
+
+test("without the template, a model is told to use OpenRouter's sign-in instead of asking for keys", () => {
+  const told = (over: object) => systemFor(repo("/x", over), "edit");
+  expect(told({})).toMatch(/use OpenRouter.*Don't ask people to find and paste an API key/s);
+  expect(told({ template: "base" })).not.toContain("code_challenge");
+  expect(repair([{ file: "a.js", line: 1, what: "OPENAI_API_KEY" }], false)).toContain("https://openrouter.ai/auth");
 });

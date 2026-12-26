@@ -62,8 +62,12 @@ const list = (uses: AiUse[]) => uses.slice(0, 5).map((u) => `${u.file}:${u.line}
 export const WHY = "Anyone who opens the app could spend your money. People have to sign in with their own AI account instead.";
 export const refusal = (uses: AiUse[]) => `I didn't put this online, because it breaks the AI rule: ${list(uses)}. Apps may not use your AI account, or get at a visitor's beyond answering what they ask. ${WHY} Ask for that in the box on its page and I'll change it.`;
 
+/** How people bring their own AI account, wherever the web template's ready-made version isn't there. */
+export const SIGN_IN = `For that sign-in, use OpenRouter: one approval gives a person Claude, OpenAI and Gemini models, with nothing to copy. Don't ask people to find and paste an API key, and don't build a sign-in for each AI company, unless the request asks for that. Leave a sign-in the app already has as it is, unless the request is about it.
+How it works: keep a fresh random code_verifier and state on the server or in an encrypted HttpOnly cookie, and send the person to https://openrouter.ai/auth with callback_url (https, or http://localhost), code_challenge (base64url SHA-256 of the verifier), code_challenge_method=S256, state, key_label (the app's name), limit=5 and expiration=30-days. On the callback, check state, then from the server POST {code, code_verifier, code_challenge_method: "S256"} as JSON to https://openrouter.ai/api/v1/auth/keys, which answers {key}. Keep the key only in an encrypted HttpOnly cookie that page scripts can't read, never in browser storage, a database, a URL or a log. Call https://openrouter.ai/api/v1/chat/completions from the server with it, and say on the page whose account pays.`;
+
 /** What a model is told when its work breaks the rule. */
 export const repair = (uses: AiUse[], web: boolean) => `This breaks the AI rule: ${list(uses)}.
 The app may never use AI on its owner's account, whatever the request says. Remove every AI key, setting and client that belongs to the owner.
 It may not reach a visitor's account either, beyond answering what they ask: never read, log, store or ask for their key.
-${web ? "Use ai() or aiText() from lib/ai.ts, which run on the visitor's own account, from a server action or a route handler that the page fetches, and show <AiConnect /> until they have signed in." : "Have each person sign in with their own AI account, or leave the AI part out and say so."}`;
+${web ? "Use ai() or aiText() from lib/ai.ts, which run on the visitor's own account, from a server action or a route handler that the page fetches, and show <AiConnect /> until they have signed in." : `Have each person sign in with their own AI account, or leave the AI part out and say so. ${SIGN_IN}`}`;
