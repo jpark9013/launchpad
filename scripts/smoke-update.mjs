@@ -63,7 +63,17 @@ else process.exit(1);`);
   }
   const app = await _electron.launch({ executablePath: exe, args: process.platform === "linux" ? ["--no-sandbox"] : [], env, timeout: 90_000 });
   const page = await app.firstWindow();
-  await page.getByText("Version 0.0.0").waitFor({ timeout: 60_000 });
+  // A build machine scans every file of a fresh install the first time it runs.
+  const began = Date.now();
+  const took = page.evaluate(() => Promise.all(["/api/version", "/api/state", "/api/connections"].map(async (u) => {
+    const at = Date.now();
+    const { status } = await fetch(u);
+    return `${u} ${status} in ${Date.now() - at} ms`;
+  }))).catch(String);
+  await page.getByText("Version 0.0.0").waitFor({ timeout: 240_000 }).catch(async (e) => {
+    throw new Error(`${kind}: the old version's page didn't load. It says: ${await page.evaluate(() => document.body.innerText.slice(0, 500)).catch(String)}. ${await Promise.race([took, new Promise((r) => setTimeout(() => r("The requests are still open."), 1000))])}`, { cause: e });
+  });
+  console.log(`${kind}: the old version loaded after ${Math.round((Date.now() - began) / 1000)} s. ${await took}`);
   const button = page.getByRole("button", { name: "Restart to update" });
   await button.waitFor({ timeout: 120_000 });
   const closed = new Promise((r) => app.process().once("exit", r));
