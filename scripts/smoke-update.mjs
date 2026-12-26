@@ -75,7 +75,9 @@ else process.exit(1);`);
   });
   console.log(`${kind}: the old version loaded after ${Math.round((Date.now() - began) / 1000)} s. ${await took}`);
   const button = page.getByRole("button", { name: "Restart to update" });
-  await button.waitFor({ timeout: 120_000 });
+  await button.waitFor({ timeout: 120_000 }).catch(async (e) => {
+    throw new Error(`${kind}: no update was offered. Launchpad says: ${await page.evaluate(() => fetch("/api/version").then((r) => r.text())).catch(String)}`, { cause: e });
+  });
   const closed = new Promise((r) => app.process().once("exit", r));
   const pid = app.process().pid;
   await button.click();
