@@ -14,7 +14,7 @@ const [exe, resources] = /** @type {Record<string, [string, string]>} */ ({
 })[process.platform].map((f) => path.join(root, f));
 
 const list = (/** @type {string} */ dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.relative(dir, path.join(f.parentPath, f.name))).filter((f) => !/node_modules|\.next|\.data|\.DS_Store/.test(f)).sort();
-for (const [part, from] of [["server", "server"], ["templates", "templates"], ["dist", "release/work/dist"]]) assert.deepEqual(list(path.join(resources, "app", part)), list(path.join(root, from)), `${part} was packaged incompletely`);
+for (const [part, from] of [["server", "server"], ["templates", "templates"], ["library", "library"], ["dist", "release/work/dist"]]) assert.deepEqual(list(path.join(resources, "app", part)), list(path.join(root, from)), `${part} was packaged incompletely`);
 
 const data = realpathSync(mkdtempSync(path.join(tmpdir(), "launchpad-smoke-")));
 const port = 20_000 + Math.floor(Math.random() * 20_000);

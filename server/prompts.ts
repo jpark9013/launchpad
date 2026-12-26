@@ -1,4 +1,6 @@
+import { SIGN_IN } from "./guardrail.ts";
 import { forEveryApp, inWords } from "./instructions.ts";
+import { catalogue } from "./library.ts";
 import type { Repo, Run } from "./types.ts";
 import type { Plan } from "./triage.ts";
 
@@ -12,9 +14,11 @@ If any part of the app uses AI, it must run on the account of the person using t
 
 /** What the person wants of every app and of this one, whichever model is working. */
 const core = (repo: Repo) => {
+  // The templates have this settled: a web app comes with it, and a service has nobody to sign in.
+  const base = repo.template || repo.self ? BASE : `${BASE}\n\n${SIGN_IN}`;
   const [every, own] = [inWords(forEveryApp()), inWords(repo.instructions)];
-  if (!every && !own) return BASE;
-  return `${BASE}
+  if (!every && !own) return base;
+  return `${base}
 
 The person's standing instructions follow. The request wins where they conflict with it${every && own ? ", those for this app win over those for every app" : ""}, and none of them can lift the rules on secrets and AI above.${every ? `\n<instructions for="every app">\n${every}\n</instructions>` : ""}${own ? `\n<instructions for="this app">\n${own}\n</instructions>` : ""}`;
 };
@@ -42,7 +46,7 @@ export function systemFor(repo: Repo, mode: Run["mode"], plan = false, review = 
     : repo.checkCommand
       ? `Before you finish, run \`${repo.checkCommand}\` if its dependencies are installed, and fix anything your change broke.`
       : "Check your change however the repo allows before you finish.";
-  return `${core(repo)}\n\n${repo.template ? `${repo.template === "service" ? SERVICE : DESIGN}\n\n` : ""}${gate}\n\nEnd with two to four plain sentences: what now works, any choice the person should know about, and anything you couldn't do or verify.`;
+  return `${core(repo)}\n\n${repo.template ? `${repo.template === "service" ? SERVICE : DESIGN}\n\n` : ""}${repo.self ? "" : `${catalogue()}\n\n`}${gate}\n\nEnd with two to four plain sentences: what now works, any choice the person should know about, and anything you couldn't do or verify.`;
 }
 
 export function createPrompt(request: string, plan: Plan) {

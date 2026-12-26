@@ -18,11 +18,13 @@ import * as fly from "./deploy/fly.ts";
 import * as vercel from "./deploy/vercel.ts";
 import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, trackedAndNew } from "./git.ts";
 import { commands, dataOf, findFile, MAX_FILE, saveFile, saveView, sweepFiles } from "./files.ts";
+import { FREE_DAILY, FREE_KEY, freeAi, setDaily, startFreeAi, stopFreeAi } from "./freeai.ts";
 import { forEveryApp } from "./instructions.ts";
 import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
 import { OFF, tend } from "./keeper.ts";
 import { cloud, turnOffCloud, turnOnCloud } from "./watcher.ts";
 import { addMcp, mcpServers, pinAll, removeMcp, switchMcp } from "./mcp.ts";
+import { LIBRARY, pieces } from "./library.ts";
 import { MODELS } from "./models.ts";
 import { readPlan, setBudget, usage } from "./limits.ts";
 import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, goBackLive, isWeb, recoverInterrupted, staff, start, stopAll, rollback, stopReviews, undo } from "./pipeline.ts";
@@ -334,6 +336,32 @@ app.delete("/api/repos/:id/secrets/:name", async (c) => {
   if (repo.flyApp && vault.has("provider", KEYS.fly)) await fly.setSecrets(repo.flyApp, { [name]: null });
   vault.delete(`repo:${repo.id}`, name);
   return c.json({ secrets: vault.names(`repo:${repo.id}`) });
+});
+app.get("/api/library", async (c) => c.json({ pieces: await pieces() }));
+app.post("/api/library/open", (c) => (openWith(LIBRARY), c.json({ ok: true })));
+
+/* Free uses of an app's AI, on a key OpenRouter stops at a fixed amount. */
+const withAi = (id: string) => {
+  const repo = theRepo(id);
+  if (!isWeb(repo)) throw new Error("Free uses work only in web apps made with Launchpad.");
+  return repo;
+};
+const Daily = z.number().int().min(1).max(50);
+app.get("/api/repos/:id/free-ai", async (c) => c.json(await freeAi(withAi(c.req.param("id")))));
+app.post("/api/repos/:id/free-ai", async (c) => {
+  const repo = withAi(c.req.param("id"));
+  return c.json({ url: await startFreeAi(repo, await body(c, z.object({ daily: Daily, dollars: z.number().int().min(1).max(100) }))) });
+});
+app.patch("/api/repos/:id/free-ai", async (c) => {
+  const repo = withAi(c.req.param("id"));
+  setDaily(repo, (await body(c, z.object({ daily: Daily }))).daily);
+  return c.json(await freeAi(repo));
+});
+app.delete("/api/repos/:id/free-ai", async (c) => {
+  const repo = withAi(c.req.param("id"));
+  if (repo.vercelProjectId && vault.has("provider", KEYS.vercel)) for (const name of [FREE_KEY, FREE_DAILY]) await vercel.removeEnv(repo.vercelProjectId, name);
+  stopFreeAi(repo);
+  return c.json(await freeAi(repo));
 });
 const flyApp = (id: string) => {
   const { flyApp } = theRepo(id);

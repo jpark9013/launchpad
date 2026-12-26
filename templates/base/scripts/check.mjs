@@ -15,7 +15,7 @@ const port = await new Promise((resolve) => {
 const base = `http://localhost:${port}`;
 const invite = randomBytes(6).toString("hex");
 // Never touch a real database from the check.
-const { DATABASE_URL: _ignored, ...clean } = process.env;
+const { DATABASE_URL: _ignored, AI_FREE_DAILY: _off, ...clean } = process.env;
 const env = {
   ...clean,
   NEXT_TELEMETRY_DISABLED: "1",
@@ -25,6 +25,7 @@ const env = {
   BETTER_AUTH_URL: base,
   ACCESS_MODE: "invite",
   INVITE_CODE: invite,
+  CHATGPT_CLIENT_ID: "oaiapp_check",
 };
 
 function step(name, args) {
@@ -71,10 +72,12 @@ try {
   if (home.status >= 400) throw new Error(`GET / returned ${home.status}`);
   if (!home.headers.get("content-security-policy")) throw new Error("security headers are missing");
 
-  const signIn = await get("/api/ai/connect?back=//elsewhere.example");
-  const to = signIn.headers.get("location") ?? "";
-  if (!to.startsWith("https://openrouter.ai/auth?") || !to.includes("code_challenge_method=S256") || !/httponly/i.test(signIn.headers.get("set-cookie") ?? "")) {
-    throw new Error("/api/ai/connect must send visitors to sign in with their own AI account. Leave app/api/ai as it was.");
+  for (const [account, page] of [["openrouter", "https://openrouter.ai/auth?"], ["chatgpt", "https://auth.openai.com/api/accounts/authorize?"]]) {
+    const signIn = await get(`/api/ai/connect?with=${account}&back=//elsewhere.example`);
+    const to = signIn.headers.get("location") ?? "";
+    if (!to.startsWith(page) || !to.includes("code_challenge_method=S256") || !/httponly/i.test(signIn.headers.get("set-cookie") ?? "")) {
+      throw new Error("/api/ai/connect must send visitors to sign in with their own AI account. Leave app/api/ai as it was.");
+    }
   }
 
   if (fullstack) {

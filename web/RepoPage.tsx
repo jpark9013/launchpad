@@ -10,6 +10,7 @@ import { chatsWith } from "./Chats.tsx";
 import { Composer } from "./Composer.tsx";
 import { hasModel } from "./Home.tsx";
 import { Instructions } from "./Instructions.tsx";
+import { AppAi } from "./AppAi.tsx";
 import { AppPreview } from "./Preview.tsx";
 import { Files } from "./PromptBox.tsx";
 import { DEBUG, RunView, Then } from "./RunView.tsx";
@@ -19,7 +20,7 @@ import { Steer } from "./Steer.tsx";
 import { Share } from "./Share.tsx";
 
 export interface Data { repo: LiveRepo; runs: Run[]; secrets: string[] }
-const TABS = ["Chat", "Preview", "Deploy", "Instructions", "Reviewer", "Secrets", "Services", "Options"] as const;
+const TABS = ["Chat", "Preview", "Deploy", "Instructions", "Reviewer", "Secrets", "AI", "Services", "Options"] as const;
 type Tab = (typeof TABS)[number];
 
 /** One app: the conversation about it on the left, the app itself and its settings on the right. */
@@ -80,13 +81,13 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
       </header>
 
       <div className="flex min-h-0 flex-1 max-lg:flex-col">
-        <nav className="flex shrink-0 gap-4 overflow-x-auto border-b border-line px-5 pt-2 lg:hidden"><Tabs tab={tab} set={setTab} /></nav>
+        <nav className="flex shrink-0 gap-4 overflow-x-auto border-b border-line px-5 pt-2 lg:hidden"><Tabs repo={repo} tab={tab} set={setTab} /></nav>
         <section aria-label="Chat" className={`flex min-h-0 flex-col border-line max-lg:[&>[data-scroll]]:overflow-visible lg:w-[clamp(22rem,42%,38rem)] lg:shrink-0 lg:border-r ${tab === "Chat" ? "" : "max-lg:hidden"}`}>
           {runId ? <div data-scroll className="scroller"><RunView key={runId} id={runId} repo={repo} onChange={() => void again()} /></div>
             : <Chat repo={repo} runs={runs} connections={connections} again={again} />}
         </section>
         <section aria-label="App" className={`flex min-w-0 flex-1 flex-col lg:min-h-0 ${tab === "Chat" ? "max-lg:hidden" : ""}`}>
-          <nav className="flex shrink-0 gap-5 overflow-x-auto border-b border-line px-5 pt-3 max-lg:hidden"><Tabs tab={side} set={setTab} wide /></nav>
+          <nav className="flex shrink-0 gap-5 overflow-x-auto border-b border-line px-5 pt-3 max-lg:hidden"><Tabs repo={repo} tab={side} set={setTab} wide /></nav>
           <div className="min-h-0 flex-1 overflow-y-auto p-5">
             {side === "Preview" && <><AppPreview repo={repo} version={latest?.id ?? ""} />{repo.liveUrl && repo.tried && <p className="mt-3 text-soft">{repo.tried.blind ? "Launchpad tries out live apps in Google Chrome or Microsoft Edge, and found neither here." : `Launchpad last tried this app out ${ago(repo.tried.at)}${faults.length ? "" : " and everything it pressed worked"}.`}</p>}</>}
             {side === "Deploy" && <Deploy repo={repo} again={again} />}
@@ -98,6 +99,7 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
             )}
             {side === "Reviewer" && <Reviewer repo={repo} again={again} />}
             {side === "Secrets" && <Secrets repo={repo} names={secrets} again={again} />}
+            {side === "AI" && <AppAi repo={repo} />}
             {side === "Services" && <Services repo={repo} again={again} />}
             {side === "Options" && <Options repo={repo} again={again} onChange={onChange} />}
           </div>
@@ -107,9 +109,9 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
   );
 }
 
-const Tabs = ({ tab, set, wide }: { tab: Tab; set: (t: Tab) => void; wide?: boolean }) => (
+const Tabs = ({ repo, tab, set, wide }: { repo: LiveRepo; tab: Tab; set: (t: Tab) => void; wide?: boolean }) => (
   <div className="flex gap-5" role="tablist">
-    {TABS.filter((t) => !wide || t !== "Chat").map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => set(t)} className="-mb-px border-b-2 border-transparent pb-2 font-medium text-soft aria-selected:border-ink aria-selected:text-ink">{t}</button>)}
+    {TABS.filter((t) => (!wide || t !== "Chat") && (t !== "AI" || (repo.template && repo.template !== "service"))).map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => set(t)} className="-mb-px border-b-2 border-transparent pb-2 font-medium text-soft aria-selected:border-ink aria-selected:text-ink">{t}</button>)}
   </div>
 );
 
@@ -291,7 +293,7 @@ function Deploy({ repo, again }: { repo: LiveRepo; again: () => Promise<void> })
   );
 }
 
-const MANAGED = new Set(["DATABASE_URL", "DATABASE_URL_UNPOOLED", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "ACCESS_MODE", "INVITE_CODE", "AI_COOKIE_SECRET"]);
+const MANAGED = new Set(["DATABASE_URL", "DATABASE_URL_UNPOOLED", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "ACCESS_MODE", "INVITE_CODE", "AI_COOKIE_SECRET", "AI_FREE_KEY", "AI_FREE_DAILY"]);
 
 function Secrets({ repo, names, again }: { repo: LiveRepo; names: string[]; again: () => Promise<void> }) {
   const [name, setName] = useState("");
