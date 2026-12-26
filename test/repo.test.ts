@@ -6,10 +6,11 @@ import { existsSync, readFileSync, utimesSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
 import { analyze } from "../server/analyze.ts";
-import { changedSince, parseGithub, restore, snapshot, trackedAndNew } from "../server/git.ts";
+import { bringIn, changedSince, parseGithub, restore, snapshot, trackedAndNew } from "../server/git.ts";
 import { nearestRegion, recipe, tooBig } from "../server/deploy/recipe.ts";
 import { scanFiles } from "../server/scan.ts";
 import { slugify } from "../server/triage.ts";
+import { kept, split, USUAL } from "../web/split.ts";
 import { gitRepo, put, sh, tmp } from "./helpers.ts";
 
 test("undo restores edited, deleted and new files, and leaves the user's own changes and index alone", async () => {
@@ -157,6 +158,36 @@ test("a game gets no AI sign-in, and only an AI feature brings in the managed fi
   put(dir, { "lib/ai.ts": 'fetch("https://openrouter.ai/api/v1/chat/completions")', [AI_BUTTON]: "// custom component" });
   restoreGate(dir, game, files);
   expect(readFileSync(path.join(dir, AI_BUTTON), "utf8")).toBe("// custom component");
+});
+
+test("the line between chat and app leaves room for both, whatever was kept", () => {
+  for (const bad of [null, "", "wide", "NaN", "-1", "0", "1", "42", "Infinity"]) expect(kept(bad)).toBe(USUAL);
+  expect(kept("0.6")).toBe(0.6);
+  expect(split(0.5, 100)).toEqual({ share: 0.5, min: 0.2, max: 0.78 });
+  expect(split(0, 100).share).toBe(0.2);
+  expect(split(1, 100).share).toBe(0.78);
+  // A smaller window moves the line, and going back to the big one finds it where it was.
+  expect(split(0.7, 50).share).toBeCloseTo(0.56);
+  // Too narrow for both, or not measured yet: it stays put.
+  for (const room of [40, 0, NaN]) expect(split(0.9, room)).toEqual({ share: 20 / 42, min: 20 / 42, max: 20 / 42 });
+});
+
+test("work done while its pull request was merged goes on from the new main", async () => {
+  const remote = gitRepo({ "a.txt": "1" });
+  const r = tmp();
+  sh(r, "clone", "-q", remote, ".");
+  sh(r, "config", "user.name", "t"), sh(r, "config", "user.email", "t@example.com");
+  sh(r, "checkout", "-q", "-b", "one");
+  const commit = (file: string) => (put(r, { [file]: "x" }), sh(r, "add", "-A"), sh(r, "commit", "-qm", file));
+  commit("released.txt");
+  sh(r, "push", "-q", "origin", "one");
+  sh(remote, "merge", "-q", "--no-ff", "-m", "Merge", "one");
+  commit("later.txt");
+  await bringIn(r, "two");
+  expect(sh(r, "branch", "--show-current").trim()).toBe("two");
+  // The publisher refuses a pull request that's behind main, and this one holds only what's new.
+  expect(sh(r, "rev-list", "--count", "HEAD..origin/main").trim()).toBe("0");
+  expect(sh(r, "diff", "--name-only", "origin/main", "HEAD").trim()).toBe("later.txt");
 });
 
 test("nothing in Launchpad's own source stops an edit to it from being sent", async () => {

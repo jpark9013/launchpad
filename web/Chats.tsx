@@ -3,9 +3,10 @@ import { useEffect } from "react";
 import { usePoll, type Connections, type LiveRepo } from "./api.ts";
 import { go } from "./App.tsx";
 import { Dot, repoState } from "./bits.tsx";
+import { DeployStrip } from "./DeployStrip.tsx";
 import { Chat, type Data } from "./RepoPage.tsx";
 
-/** More wouldn't fit, and Launchpad works on four things at once at most. */
+/** Each open chat streams its run, and a browser keeps six connections at most. Any number can run without being open here. */
 export const MOST = 4;
 const KEY = "launchpad-chats";
 const link = (ids: string[]) => `/chats/${ids.join(",")}`;
@@ -24,7 +25,7 @@ export function Chats({ ids, repos, connections, onChange }: { ids: string[]; re
   const others = repos.filter((r) => !open.includes(r.id));
   return (
     <div className="flex h-dvh flex-col max-md:h-[85dvh]">
-      <header className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
+      <header className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-4">
         <h1 className="mr-auto text-lg font-semibold tracking-tight">Chats</h1>
         {open.length < MOST && others.length > 0 && (
           <label className="flex min-w-0 items-center gap-2">
@@ -36,8 +37,9 @@ export function Chats({ ids, repos, connections, onChange }: { ids: string[]; re
           </label>
         )}
       </header>
-      {open.length === 0 && <p className="max-w-prose p-5 text-soft">{repos.length ? `Open up to ${MOST} apps' chats next to each other and work on them at the same time.` : "Create or import an app first."}</p>}
-      <div className="flex min-h-0 flex-1 snap-x overflow-x-auto">
+      {open.length === 0 && <p className="max-w-prose p-5 text-soft">{repos.length ? `Open up to ${MOST} apps' chats next to each other and work on them at the same time. Add the first with Open a chat above.` : "Create or import an app first."}</p>}
+      {/* Three rows shared by every column: its name, where its deploy stands, and the chat. That keeps their lines level. */}
+      <div className="grid min-h-0 flex-1 snap-x auto-cols-[minmax(min(22rem,100%),1fr)] grid-flow-col grid-rows-[auto_auto_minmax(0,1fr)] overflow-x-auto">
         {open.map((id) => <Column key={id} id={id} connections={connections} onChange={onChange} onClose={() => go(link(open.filter((x) => x !== id)))} />)}
       </div>
     </div>
@@ -47,14 +49,18 @@ export function Chats({ ids, repos, connections, onChange }: { ids: string[]; re
 function Column({ id, connections, onChange, onClose }: { id: string; connections: Connections; onChange: () => void; onClose: () => void }) {
   const { data, error, reload } = usePoll<Data>(`/api/repos/${id}`, 4000);
   const state = data && repoState(data.repo);
+  const again = async () => (await reload(), onChange());
   return (
-    <section aria-label={data?.repo.name ?? "Chat"} className="flex min-w-[min(22rem,100%)] flex-1 snap-start flex-col border-line not-last:border-r">
+    <section aria-label={data?.repo.name ?? "Chat"} className="row-span-3 grid min-w-0 snap-start grid-cols-1 grid-rows-subgrid border-line not-last:border-r">
       <div className="flex items-center gap-2.5 border-b border-line py-1.5 pr-2 pl-5">
         {state && <Dot state={state.tone} />}
-        <h2 className="min-w-0 flex-1 truncate font-medium"><a className="hover:underline" href={`#/repo/${id}`}>{data?.repo.name ?? "Loading…"}</a></h2>
+        <h2 className="min-w-0 flex-1 truncate font-medium"><a className="hover:underline" href={`#/repo/${id}`}>{data?.repo.name ?? "Chat"}</a></h2>
         <button className="tool" aria-label={`Close ${data?.repo.name ?? "this chat"}`} title="Close this chat. Its work carries on." onClick={onClose}><X className="size-4" /></button>
       </div>
-      {data ? <Chat repo={data.repo} runs={data.runs} connections={connections} again={async () => (await reload(), onChange())} /> : <p className="p-5 text-soft">{error}</p>}
+      {data && <DeployStrip repo={data.repo} runs={data.runs} again={again} />}
+      <div className="pane row-start-3">
+        {data ? <Chat repo={data.repo} runs={data.runs} connections={connections} again={again} /> : <p className="p-5 text-soft">{error || "Loading…"}</p>}
+      </div>
     </section>
   );
 }

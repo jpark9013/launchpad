@@ -218,6 +218,16 @@ export async function freshCopy(dir: string, github: string, branch: string) {
   await git(dir, ["clean", "-fdq"]);
 }
 
+/** Goes on from main as GitHub has it now, on a new branch that keeps the commits made here. */
+export async function bringIn(dir: string, branch: string) {
+  await git(dir, [...credentials, "fetch", "-q", "origin", "main"]);
+  await git(dir, ["checkout", "-q", "-b", branch]);
+  await git(dir, ["merge", "-q", "--no-edit", "FETCH_HEAD"], await author(dir)).catch(async () => {
+    await git(dir, ["merge", "--abort"]).catch(() => {});
+    throw new Error("Launchpad changed on GitHub in the same places meanwhile, so this change wasn't sent. It's still in the separate copy.");
+  });
+}
+
 export async function createPrivateRemote(repo: Repo): Promise<string> {
   const owner = await githubAccount();
   if (!owner) throw new Error("GitHub isn't connected. Sign in to it in Settings.");

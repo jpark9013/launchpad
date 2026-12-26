@@ -26,9 +26,9 @@ const ABOUT = "A different model than the one that built the app looks it over o
 
 /** One repo's reviewer. */
 export function Reviewer({ repo, again }: { repo: LiveRepo; again: () => Promise<void> }) {
-  const { data: prefs } = usePoll<Prefs>("/api/prefs", 30_000);
+  const { data: prefs, error: loadError } = usePoll<Prefs>("/api/prefs", 30_000);
   const { busy, error, act } = useAction();
-  if (!prefs) return null;
+  if (!prefs) return <p className="text-soft">{loadError || "Loading…"}</p>;
   const now = repo.review ?? prefs.review;
   const save = (review: Review | null) => void act(async () => (await api("PATCH", `/api/repos/${repo.id}`, { review }), await again()));
   return (
@@ -37,9 +37,9 @@ export function Reviewer({ repo, again }: { repo: LiveRepo; again: () => Promise
       <div className="flex flex-wrap items-center gap-2">
         <ReviewChoice value={now} disabled={busy} onChange={save} />
         {now.every > 0 && <button className="btn" disabled={busy} onClick={() => save({ ...now, paused: !now.paused })}>{now.paused ? <><Play className="size-4" /> Resume</> : <><Pause className="size-4" /> Pause</>}</button>}
-        {repo.review && <button className="link text-sm" disabled={busy} onClick={() => save(null)}>Use the choice in Settings</button>}
+        {repo.review && <button className="link min-h-9 px-1 text-sm disabled:opacity-50" disabled={busy} onClick={() => save(null)}>Use the choice in Settings</button>}
       </div>
-      {now.every > 0 && <p>{prefs.reviewPaused ? <>All reviewers are paused under <a className="link" href="#/running">Running and limits</a>.</> : now.paused ? "Paused." : repo.reviewed ? `Last look ${ago(repo.reviewed.at)}.` : "The first look starts within a few minutes, once nothing else is running here."} {!now.paused && (now.does === "suggest" ? "Each look leaves a plan under Activity that you can carry out with one click." : repo.autoShip ? "Its changes go online once they pass the check. Undo works on them." : "Its changes wait in the folder for you to ship.")}</p>}
+      {now.every > 0 && <p>{prefs.reviewPaused ? <>All reviewers are paused under <a className="link" href="#/running">Running and limits</a>.</> : now.paused ? "Paused." : repo.reviewed ? `Last look ${ago(repo.reviewed.at)}.` : "The first look starts within a few minutes, once nothing else is running here."} {!now.paused && (now.does === "suggest" ? "Each look leaves a plan in the chat that you can carry out with one click." : repo.autoShip ? "Its changes go online once they pass the check. Undo works on them." : "Its changes wait in the folder for you to ship.")}</p>}
       <Err>{error}</Err>
     </div>
   );
@@ -47,9 +47,9 @@ export function Reviewer({ repo, again }: { repo: LiveRepo; again: () => Promise
 
 /** Every reviewer at once, on the Running page. */
 export function Reviewers({ repos }: { repos: LiveRepo[] }) {
-  const { data: prefs, reload } = usePoll<Prefs>("/api/prefs", 10_000);
+  const { data: prefs, error: loadError, reload } = usePoll<Prefs>("/api/prefs", 10_000);
   const { busy, error, act } = useAction();
-  if (!prefs) return null;
+  if (!prefs) return <p className="text-soft">{loadError || "Loading…"}</p>;
   const on = repos.filter((r) => (r.review ?? prefs.review).every > 0);
   return (
     <>
@@ -59,12 +59,12 @@ export function Reviewers({ repos }: { repos: LiveRepo[] }) {
           <ul className="mt-4 divide-y divide-line rounded-lg border border-line bg-panel">
             {on.map((r) => {
               const v = r.review ?? prefs.review;
-              return <li key={r.id} className="flex flex-wrap items-baseline gap-x-4 px-4 py-2.5"><a className="link font-medium" href={`#/repo/${r.id}`}>{r.name}</a><span className="text-soft">{prefs.reviewPaused || v.paused ? "Paused" : EVERY.find(([e]) => e === v.every)?.[1]}{r.reviewed ? `, last ${ago(r.reviewed.at)}` : ""}</span></li>;
+              return <li key={r.id} className="flex min-h-11 flex-wrap items-center gap-x-4 px-4 py-1"><a className="link flex min-h-9 max-w-full items-center font-medium break-words" href={`#/repo/${r.id}`}>{r.name}</a><span className="text-soft">{prefs.reviewPaused || v.paused ? "Paused" : EVERY.find(([e]) => e === v.every)?.[1]}{r.reviewed ? `, last ${ago(r.reviewed.at)}` : ""}</span></li>;
             })}
           </ul>
         </>
       )}
-      <div className="mt-2"><Err>{error}</Err></div>
+      <div className="mt-2 empty:hidden"><Err>{error}</Err></div>
     </>
   );
 }

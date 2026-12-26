@@ -28,11 +28,11 @@ import { choose, crews, escalate, recordOutcome, shares, type Manual, type Task 
 import { runSandboxed, sandboxProblem } from "./sandbox.ts";
 import { installTemplate, restoreGate, writeTemplate } from "./scaffold.ts";
 import { redact } from "./scan.ts";
-import { ABOUT, change, ready } from "./source.ts";
+import { ABOUT, afterRelease, change, lastRelease, ready, releasing } from "./source.ts";
 import { refresh } from "./tracker.ts";
 import { inFull, inShort, tryOut } from "./tryout.ts";
 import { planApp, settle, sizeEdit, toTask, type Size } from "./triage.ts";
-import type { Access, Analysis, Attached, Candidate, Choice, Fault, Kind, Live, Mode, Note, Priority, Provider, Repo, Route, Run, RunEvent, Stage, TeamMember } from "./types.ts";
+import type { Access, Analysis, Attached, Candidate, Choice, Fault, HostedService, Kind, Live, Mode, Note, Priority, Provider, Repo, Route, Run, RunEvent, Stage, TeamMember } from "./types.ts";
 import { vault } from "./vault.ts";
 import { z } from "zod";
 
@@ -103,16 +103,33 @@ export function staff(prompt: string, mode: Mode, size: Size, repoTokens: number
 }
 const mins = (m: number) => (m < 1 ? "a minute" : `${Math.round(m)} minutes`);
 
-/** Anything left "running" belongs to a process that no longer exists. */
-export function recoverInterrupted() {
+/** Why a run was ended when Launchpad itself closes. */
+const CLOSING = new Error("Launchpad is closing.");
+
+/** Anything left "running" belongs to a process that no longer exists. What a person asked for carries on from where it was. */
+export async function recoverInterrupted() {
   rmSync(path.join(DATA_DIR, "teams"), { recursive: true, force: true });
-  for (const r of runs.recent(500)) {
-    if (r.state !== "running") continue;
+  const cut = runs.recent(500).filter((r) => r.state === "running");
+  for (const r of cut) {
     const repo = r.repoId ? repos.get(r.repoId) : undefined;
     if (repo) clearFiles(repo.path);
     runs.update(r.id, { state: "failed", finishedAt: Date.now(), error: "Launchpad was closed during this run. The files it had changed are still there." });
   }
+  // Oldest first, so that they're listed in the order they were asked.
+  for (const r of cut.toReversed()) {
+    if (!carriesOn(r)) continue;
+    try {
+      const repo = r.repoId ? repos.get(r.repoId) : undefined;
+      if (repo && r.snapshot && !r.after) await changedSince(repo.path, r.snapshot, `${r.id}-after`).then((c) => runs.update(r.id, { after: c.now, changed: c.files }));
+      const next = r.mode === "ship" ? start({ ...r.asked, mode: "ship", repoId: r.repoId!, prompt: r.prompt }) : resume(r.id);
+      runs.update(r.id, { state: "cancelled", next: next.id, error: "Launchpad closed during this, so it carried on when Launchpad opened again." });
+    } catch (e) {
+      console.warn(`Couldn't carry on with run ${r.id}:`, redact((e as Error).message));
+    }
+  }
 }
+/** Launchpad's own checks come round again by themselves, and going back a version is a choice to make anew. A run that was already carried on and then crashed Launchpad isn't tried for ever. */
+export const carriesOn = (r: Pick<Run, "auto" | "mode" | "stages" | "resumes" | "closed">) => !r.auto && (r.mode !== "ship" || r.stages.includes("commit")) && Boolean(r.closed || !r.resumes);
 
 export const busy = (repoId: string) => [...active.values()].some((a) => a.repoId === repoId);
 export const going = () => active.size;
@@ -127,7 +144,7 @@ export function cancel(runId: string) {
 
 /** Before exiting: agents run in process groups of their own, which would otherwise outlive Launchpad. */
 export async function stopAll() {
-  for (const id of active.keys()) cancel(id);
+  for (const a of active.values()) a.abort.abort(CLOSING);
   for (let i = 0; i < 50 && active.size; i++) await sleep(100);
   await closeMcp();
 }
@@ -166,6 +183,7 @@ const PLAN: Record<Run["mode"], Stage[]> = {
   ship: ["commit", "hosting", "deploy", "live"],
 };
 const RECOVER: Stage[] = ["check", "build", ...PLAN.ship];
+const BACK: Stage[] = ["deploy", "live"];
 
 const blank = (): Run => ({
   id: randomUUID().slice(0, 12), repoId: null, mode: "edit", prompt: "", state: "running", stage: null, stages: [], route: null, startedAt: Date.now(), finishedAt: null, cost: 0, tokensIn: 0, tokensOut: 0,
@@ -188,11 +206,11 @@ export function start(req: RunRequest): Run {
   const files = findFiles(req.files);
   const planned = req.follows ? runs.get(req.follows) : undefined;
   if (req.follows && (!planned?.plan || !planned.summary || planned.repoId !== repo?.id)) throw new Error("That plan isn't there any more.");
-  if (active.size >= 4) throw new Error("Four runs are already going. Wait for one to finish.");
+  const stages = req.back ? BACK : req.outage ? RECOVER : repo?.self && req.mode === "edit" ? [...PLAN.edit, "commit" as const] : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : req.mode === "ship" && repo?.checkCommand ? ["check" as const, ...PLAN.ship] : PLAN[req.mode];
   const run = runs.insert({
     ...blank(), repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, auto: req.auto, plan: req.plan, follows: req.follows, resumes: req.resumes,
-    asked: { priority: req.priority, agents: req.agents, manual: req.manual, cap: req.cap, access: req.access, kind: req.kind },
-    stages: req.back ? ["deploy", "live"] : req.outage ? RECOVER : repo?.self && req.mode === "edit" ? [...PLAN.edit, "commit"] : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : req.mode === "ship" && repo?.checkCommand ? ["check", ...PLAN.ship] : PLAN[req.mode],
+    asked: { priority: req.priority, agents: req.agents, manual: req.manual, cap: req.cap, access: req.access, kind: req.kind, debug: req.debug },
+    stages, services: req.back ? [req.back.host] : repo && stages.includes("live") ? servicesOf(repo) : undefined,
   });
   const abort = new AbortController();
   active.set(run.id, { abort, repoId: run.repoId });
@@ -251,7 +269,7 @@ class Job {
   }
   private stage(stage: Stage, detail?: string) {
     this.signal.throwIfAborted();
-    runs.update(this.id, { stage });
+    runs.update(this.id, { stage, doing: detail, passed: [...new Set([...(this.run.passed ?? []), stage])] });
     this.emit("stage", { stage, detail });
   }
   private notice(text: string, tone: "info" | "warn" | "error" = "info") {
@@ -304,6 +322,7 @@ class Job {
       else await this.edit();
     } catch (e) {
       state = this.signal.aborted ? "cancelled" : "failed";
+      if (this.signal.reason === CLOSING) return; // see below
       const message = this.signal.aborted ? "Stopped. The files changed so far are still there." : redact((e as Error).message || String(e));
       runs.update(this.id, { error: message });
       if (!this.signal.aborted) noteFault("A run", e);
@@ -316,8 +335,12 @@ class Job {
       if (repo && before && !this.run.after) {
         await changedSince(repo.path, before, `${this.id}-after`).then((c) => runs.update(this.id, { after: c.now, changed: c.files }), () => {});
       }
-      runs.update(this.id, { state, finishedAt: Date.now() });
+      // It stays "running", and the next start carries it on.
+      const closed = state === "cancelled" && this.signal.reason === CLOSING;
+      if (closed) this.flush();
+      runs.update(this.id, closed ? { closed } : { state, finishedAt: Date.now() });
       active.delete(this.id);
+      if (closed) return;
       this.emit("done", { state });
       if (repo) refresh(repo.id).catch(() => {});
       this.carryOn(state);
@@ -359,7 +382,7 @@ class Job {
       neededSecrets: plan.secrets, analysis: null, status: null, acceptedFindings: [],
     });
     active.get(this.id)!.repoId = repo.id;
-    runs.update(this.id, { repoId: repo.id });
+    runs.update(this.id, { repoId: repo.id, services: servicesOf(repo) });
     await initRepo(dir);
     await installTemplate(repo.id, dir, this.signal, this.log);
     await commitAll(repo, "Start from the Launchpad template");
@@ -385,7 +408,7 @@ class Job {
     // A review is small by design, so nobody is paid to size it.
     const { size, cost } = this.req.auto === "review" ? { size: { level: 3, size: 2, parts: 1 }, cost: 0 } : await sizeEdit(this.req.prompt, files, repoTokens, providers, this.signal);
     this.spend({ cost, input: 0, output: 0 });
-    const prompt = [editPrompt(this.request, history), repo.self && ABOUT, this.req.about].filter(Boolean).join("\n\n");
+    const prompt = [editPrompt(this.request, history), repo.self && ABOUT, repo.self && lastRelease(), this.req.about].filter(Boolean).join("\n\n");
     placeFiles(repo.path, this.files());
 
     if (this.req.mode === "ask") {
@@ -428,6 +451,7 @@ class Job {
     // The first word decides the next version number.
     const title = `${this.req.auto || /\b(fix|bug|broken|wrong|crash\w*|blank|error|fail\w*|(does|is|do|did|ca)n'?t)\b/i.test(asked) ? "fix" : "feat"}: ${asked}`;
     await commitAll(repo, title);
+    if (!this.req.auto) await afterRelease(repo, this.signal, () => this.stage("commit", "Waiting for the release to finish"));
     await push(repo);
     const open = this.req.auto ? null : await change(repo);
     if (open?.state === "open") {
@@ -720,6 +744,7 @@ class Job {
     let plan = repo.analysis;
     // "container" is what older versions said before Fly.io was built in.
     if (!plan || (plan.target === "container" && !repo.template)) repo = repos.update(repo.id, { analysis: (plan = await analyze(repo.path)) });
+    runs.update(this.id, { services: servicesOf(repo) });
     if (hostOf(repo, plan) === "fly" || repo.template || plan.automatic || repo.host) await this.visitorsPay(repo);
     if (hostOf(repo, plan) === "fly") return this.shipToFly(repo, github);
     if (!repo.template && !plan.automatic && repo.host !== "vercel") {
@@ -947,6 +972,8 @@ class Job {
     // It's online from here on, whatever happens to the folder.
     remember(repo.id, to);
     repos.update(repo.id, { shipped: to.commit ?? undefined, setup: undefined });
+    // A deploy that never got anything online doesn't get the older version to its name.
+    if (this.req.back || this.run.commit) runs.update(this.id, { commit: to.commit ?? undefined });
     const problem = repo.liveUrl ? await this.confirmLive(repo, repo.liveUrl, null) : await this.confirmRunning(repo.flyApp!);
     if (problem) throw new Error(problem);
     // What was already wrong in it isn't news: nothing should set out to fix it again by itself.
@@ -987,7 +1014,9 @@ class Job {
       this.down = Boolean(result.problem);
       const mayMend = (this.req.debug ?? settings.get("autoDebug", true)) && this.mended < 2;
       if (result.ok) {
-        repos.update(repo.id, { shipped: (await git(repo.path, ["rev-parse", "HEAD"])).trim() });
+        const commit = (await git(repo.path, ["rev-parse", "HEAD"])).trim();
+        repos.update(repo.id, { shipped: commit });
+        runs.update(this.id, { commit });
         const faults = page ? await this.tryIt(repos.get(repo.id)!) : [];
         const seen = repos.get(repo.id)!;
         this.worse = Boolean(had && this.good && keys().some((k) => !had!.has(k)));
@@ -1241,7 +1270,10 @@ export function noteFaults(repo: Repo, found: Fault[] | null, all = false): Faul
 }
 
 /** The person's choice first, then the template's own, then what the files call for. */
-const hostOf = (repo: Repo, plan: Analysis): "fly" | "vercel" => (repo.template ? (repo.template === "service" ? "fly" : "vercel") : (repo.host ?? (plan.target === "fly" && plan.automatic ? "fly" : "vercel")));
+const hostOf = (repo: Repo, plan: Analysis | null): "fly" | "vercel" => (repo.template ? (repo.template === "service" ? "fly" : "vercel") : (repo.host ?? (plan?.target === "fly" && plan.automatic ? "fly" : "vercel")));
+/** Everywhere shipping puts it. Only GitHub, when the rest is by hand or there's nothing to put online. */
+const servicesOf = (repo: Repo): HostedService[] =>
+  repo.template || repo.host || repo.analysis?.automatic ? ["github", ...(repo.template === "fullstack" || repo.neonProjectId ? ["neon" as const] : []), hostOf(repo, repo.analysis)] : ["github"];
 
 class GitError extends Error {}
 
@@ -1284,6 +1316,7 @@ export async function undo(runId: string) {
   if (run.undone) throw new Error("That run is already undone.");
   if (busy(run.repoId)) throw new Error("Wait for the current run to finish first.");
   const repo = repos.get(run.repoId)!;
+  if (repo.self && releasing()) throw new Error("Wait for the release to finish first.");
   const waiting = repo.self ? await change(repo) : null;
   if (waiting && waiting.state !== "open") throw new Error("That's already released. Ask for it to be taken out instead.");
   const files = await restore(repo.path, run.snapshot, run.after, `${runId}-undo`);

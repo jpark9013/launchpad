@@ -49,9 +49,9 @@ export function Instructions({ value, save, style }: { value: Instruction[]; sav
             const name = i.title.trim() || `block ${n + 1}`;
             return (
               <li key={i.id} className="rounded-lg border border-line bg-panel">
-                <div className="flex items-center gap-3 border-b border-line py-1 pr-1.5 pl-4">
-                  <input type="checkbox" className="size-4 shrink-0 accent-ink" aria-label={`Use ${name}`} title={i.on ? "On. Models follow this." : "Off. Models don't see this."} checked={i.on} onChange={(e) => edit(i.id, { on: e.target.checked }, 0)} />
-                  <input className="min-h-9 min-w-0 flex-1 bg-transparent font-medium placeholder:font-normal placeholder:text-soft" aria-label={`Name of ${name}`} placeholder="Name, such as Style or Data" maxLength={80} value={i.title} onChange={(e) => edit(i.id, { title: e.target.value })} />
+                <div className="flex items-center gap-1 border-b border-line px-1.5 py-1">
+                  <label className="tool cursor-pointer" title={i.on ? "On. Models follow this." : "Off. Models don't see this."}><input type="checkbox" className="size-4 accent-ink" aria-label={`Use ${name}`} checked={i.on} onChange={(e) => edit(i.id, { on: e.target.checked }, 0)} /></label>
+                  <input className="min-h-9 min-w-0 flex-1 bg-transparent px-1 font-medium placeholder:font-normal placeholder:text-soft" aria-label={`Name of ${name}`} placeholder="Name, such as Style or Data" maxLength={80} value={i.title} onChange={(e) => edit(i.id, { title: e.target.value })} />
                   <button type="button" className="tool" aria-label={`Remove ${name}`} title="Remove" onClick={() => (!i.text.trim() || confirm(`Remove ${name}? Its text is deleted.`)) && change(list.filter((x) => x.id !== i.id), 0)}><Trash2 className="size-4" /></button>
                 </div>
                 <textarea className={`block field-sizing-content min-h-20 w-full resize-none bg-transparent px-4 py-3 placeholder:text-soft ${i.on ? "" : "text-soft"}`} rows={3} maxLength={10_000} aria-label={`Text of ${name}`} placeholder="What models should always do, or never do" value={i.text} onChange={(e) => edit(i.id, { text: e.target.value })} />
@@ -65,7 +65,7 @@ export function Instructions({ value, save, style }: { value: Instruction[]; sav
         {style && list.length < MOST && !list.some((i) => i.text.includes(STYLE)) && <button type="button" className="btn" onClick={() => add("No generic AI look", STYLE)}>Add "no generic AI look"</button>}
         <span role="status" className="text-soft">{state === "saving" ? "Saving…" : state === "saved" ? "Saved" : ""}</span>
       </div>
-      <Err>{error}</Err>
+      <div className="mt-2 empty:hidden"><Err>{error}</Err></div>
     </div>
   );
 }

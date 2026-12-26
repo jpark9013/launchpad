@@ -1,9 +1,10 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { allFull, limitNotes, pressure, recordSpending, setBudget, setWindows } from "../server/limits.ts";
 import { MODELS, priceOf, findModel } from "../server/models.ts";
 import { choose, difficultyOf, escalate, rank, recordOutcome, secondOpinion, type Task } from "../server/router.ts";
 import { sizeByRules, toTask } from "../server/triage.ts";
 import type { Provider } from "../server/types.ts";
+import { change, chatKey, read, remember, sentBefore } from "../web/drafts.ts";
 
 const all: Provider[] = ["claude", "openai", "gemini"];
 const ability = (c: { model: string; provider: Provider; effort: string }) => findModel(c.provider, c.model).ability[c.effort as "high"]!;
@@ -100,4 +101,51 @@ test("a review goes to a model that didn't build it: on a plan first, never at t
   expect(secondOpinion({ provider: "claude", model: "claude-opus-5-6" }, ["claude", "openai"])).toEqual({ provider: "openai", model: "gpt-6.2-sol", effort: "medium" });
   expect(secondOpinion({ provider: "claude", model: "claude-opus-5-6" }, ["claude"])).toEqual({ provider: "claude", model: "claude-sonnet-5-6", effort: "medium" });
   expect(secondOpinion(undefined, [])).toBeNull();
+});
+
+test("unsent messages are kept per box, dropped when sent, and survive bad data and a full storage", () => {
+  const kept = new Map<string, string>();
+  let full = false;
+  vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { if (full) throw new Error("full"); kept.set(k, v); } });
+  const KEY = "launchpad-drafts";
+  const stored = () => JSON.parse(kept.get(KEY)!).map(([k]: [string]) => k);
+  const type = (key: string, text: string) => change(key, (d) => ({ ...d, text }));
+  const file = { id: "0123456789ab", name: "a.png", type: "image/png", size: 1 };
+  try {
+    type(chatKey("one"), "Make it blue");
+    change(chatKey("one"), (d) => ({ ...d, picks: { doing: "plan" } }));
+    change(chatKey("two"), (d) => ({ ...d, files: [file] })); // an upload that finished after leaving
+    expect(read(chatKey("one"))).toEqual({ text: "Make it blue", files: [], picks: { doing: "plan" } });
+    expect(read(chatKey("two")).files).toEqual([file]);
+    expect(read(chatKey("one"))).toBe(read(chatKey("one"))); // the same object, or React would never stop drawing
+    expect(read("new").text).toBe("");
+
+    // Sent, or emptied by hand.
+    type(chatKey("one"), "");
+    expect(stored()).toEqual([chatKey("two")]);
+
+    // Another window's change is seen, and what makes no sense is left out.
+    kept.set(KEY, JSON.stringify([["new", { text: "A game", files: [file, { id: 1 }, null], picks: { kind: "web", access: 2 } }], ["x"], ["y", null], 7]));
+    expect(read("new")).toEqual({ text: "A game", files: [file], picks: { kind: "web" } });
+    expect(read("y").text).toBe("");
+    for (const bad of ["{", "null", "{}", "7"]) (kept.set(KEY, bad), expect(read("new").text).toBe(""));
+
+    for (let i = 0; i < 60; i++) type(`run:${i}`, `${i}`);
+    type("run:10", "still being written");
+    type("run:60", "60");
+    expect(stored()).toHaveLength(50);
+    expect([read("run:9").text, read("run:10").text, read("run:11").text, read("run:12").text]).toEqual(["", "still being written", "", "12"]);
+
+    full = true;
+    type("new", "No room");
+    remember("No room");
+    expect(read("new").text).toBe("No room");
+    full = false;
+    type("new", "Room again");
+    expect(stored().at(-1)).toBe("new");
+    remember("first"), remember("second"), remember("first");
+    expect(sentBefore()).toEqual(["first", "second"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

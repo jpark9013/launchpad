@@ -72,6 +72,11 @@ export const runs = {
   get: (id: string) => parse<Run>(db.prepare("select data from runs where id = ?").get(id)),
   forRepo: (repoId: string, limit = 50) =>
     db.prepare("select data from runs where repo_id = ? order by started_at desc limit ?").all(repoId, limit).map((r) => parse<Run>(r)!),
+  /** Those that tried to put the app online, newest first. A pull request to Launchpad never goes live, so it isn't one. Kept runs from before `passed` have only the stage they ended at. */
+  deploys: (repoId: string, before = Number.MAX_SAFE_INTEGER, limit = 20) =>
+    db.prepare(`select data from runs where repo_id = ? and started_at < ? and exists (select 1 from json_each(data, '$.stages') where value = 'live')
+      and (data ->> 'mode' = 'ship' or data ->> 'stage' in ('commit', 'database', 'hosting', 'deploy', 'live') or exists (select 1 from json_each(data, '$.passed') where value = 'commit'))
+      order by started_at desc limit ?`).all(repoId, before, limit).map((r) => parse<Run>(r)!),
   recent: (limit = 200) => db.prepare("select data from runs order by started_at desc limit ?").all(limit).map((r) => parse<Run>(r)!),
   insert(run: Run) {
     db.prepare("insert into runs values (?, ?, ?, ?)").run(run.id, run.repoId, JSON.stringify(run), run.startedAt);

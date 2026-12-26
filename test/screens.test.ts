@@ -8,8 +8,7 @@ import { build } from "vite";
 import { events, repos, runs } from "../server/db.ts";
 import { openBrowser } from "../server/tryout.ts";
 import { launch } from "./harness.ts";
-import type { Stage } from "../server/types.ts";
-import { stepsOf } from "../web/steps.ts";
+import type { Run, Stage } from "../server/types.ts";
 import { gitRepo, patient, publish } from "./helpers.ts";
 
 /** Launchpad's own screens in a real browser: nothing throws, nothing runs off the side, and what sticks to the top lets nothing show above it. */
@@ -101,7 +100,7 @@ test("instructions come in blocks, for every app and for one, and are saved whil
   expect(wrong).toEqual([]);
 });
 
-test("nothing shows above the progress of a run while it scrolls underneath", { timeout: patient(90_000) }, async ({ skip }) => {
+test("a run's bar and the progress above it stay in place while the work scrolls underneath", { timeout: patient(90_000) }, async ({ skip }) => {
   if (!browser) return skip("There's no browser here.");
   let finish = () => {};
   const held = new Promise<void>((r) => (finish = r));
@@ -114,15 +113,18 @@ test("nothing shows above the progress of a run while it scrolls underneath", { 
       await page.goto(`${app.base}/#${to}`);
       await page.getByText("Line 79 of").waitFor();
       const gap = await page.evaluate(async () => {
-        const bar = document.querySelector("[aria-label=Progress]")!.closest<HTMLElement>(".sticky")!;
+        const bar = [...document.querySelectorAll<HTMLElement>("[data-scroll] .sticky")].find((e) => [...e.querySelectorAll("button")].some((b) => b.textContent!.includes("Stop")))!;
         const inner = bar.closest<HTMLElement>("[data-scroll]");
+        const progress = document.querySelector("[aria-label=Deployment] [aria-label=Progress]")!;
         const box = inner && inner.scrollHeight > inner.clientHeight + 100 && getComputedStyle(inner).overflowY === "auto" ? inner : document.scrollingElement!;
         box.scrollTop = 600;
         await new Promise((r) => setTimeout(r, 200));
         const top = box === inner ? inner.getBoundingClientRect().top + inner.clientTop : 0;
-        return { scrolled: box.scrollTop, gap: Math.round(bar.getBoundingClientRect().top - top) };
+        const at = progress.getBoundingClientRect();
+        // On a narrow screen the whole page scrolls, and the progress with it.
+        return { scrolled: box.scrollTop, gap: Math.round(bar.getBoundingClientRect().top - top), outside: !progress.closest("[data-scroll]"), seen: box !== inner || (at.top >= 0 && at.bottom <= top) };
       });
-      expect(gap, `${to} at ${width}`).toEqual({ scrolled: 600, gap: 0 });
+      expect(gap, `${to} at ${width}`).toEqual({ scrolled: 600, gap: 0, outside: true, seen: true });
       if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `gap-${width}-${to.split("/")[1]}.png`) });
       await page.context().close();
     }
@@ -286,40 +288,83 @@ test("apps have an icon, a folder and a count of what's ready to ship, and a tem
   expect(wrong).toEqual([]);
 });
 
-const SHIP: Stage[] = ["plan", "build", "check", "commit", "hosting", "deploy", "live"];
-test("saving, hosting, uploading and going live are one step called Deploy", () => {
-  const look = (stage: Stage, state: "running" | "failed" | "cancelled" | "succeeded", passed: Stage[] = SHIP.slice(0, SHIP.indexOf(stage) + 1), stages = SHIP) =>
-    stepsOf({ mode: "edit", stages, stage, state }, new Set(passed)).map((s) => `${s.name} ${s.state}`);
-  const built = ["Plan done", "Build done", "Check done"];
-  for (const s of SHIP.slice(3)) expect(look(s, "running")).toEqual([...built, "Deploy now"]);
-  expect(look("live", "succeeded")).toEqual([...built, "Deploy done"]);
-  expect(look("deploy", "failed")).toEqual([...built, "Deploy failed"]);
-  expect(look("live", "cancelled")).toEqual([...built, "Deploy stopped"]);
-  expect(look("commit", "succeeded")).toEqual([...built, "Deploy stopped"]); // saved, but nothing to host it yet
-  expect(look("build", "running", SHIP)).toEqual(["Plan done", "Build now", "Check todo", "Deploy todo"]); // fixing a failed deploy
-  expect(look("commit", "succeeded", undefined, ["plan", "build", "check", "commit"])).toEqual([...built, "Pull request done"]);
+const ALL: Stage[] = ["plan", "scaffold", "split", "team", "build", "check", "commit", "hosting", "deploy", "live"];
+/** Puts a run in the history as if it had been worked on. The server under test keeps its data in this test's folder. */
+const kept = (stage: Stage, state: Run["state"], over: Partial<Run> = {}) => {
+  const stages = over.stages ?? ALL;
+  return runs.insert({ id: randomUUID().slice(0, 12), repoId: id, mode: "edit", prompt: "Make a game", state, stage, stages, passed: stages.slice(0, stages.indexOf(stage) + 1), services: ["github", "neon", "vercel"], route: null, startedAt: Date.now() - 300_000, finishedAt: state === "running" ? null : Date.now(), cost: 0, tokensIn: 0, tokensOut: 0, summary: null, error: null, snapshot: null, after: null, changed: [], undone: false, needs: [], feedback: null, url: null, ...over });
+};
+
+test("the top of an app's page says how its last deploy went, and the Deploy tab lists them all", { timeout: patient(60_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const [first, second] = ["a".repeat(40), "b".repeat(40)];
+  const stages: Stage[] = ["commit", "hosting", "deploy", "live"];
+  const before = Date.now() - 3 * 3_600_000;
+  kept("live", "succeeded", { prompt: "First version", commit: first, startedAt: before, finishedAt: before + 60_000 });
+  kept("live", "succeeded", { mode: "ship", prompt: "", stages, commit: second });
+  repos.update(id, { lives: [second, first].map((commit, i) => ({ ref: `dpl_${2 - i}`, host: "vercel" as const, commit, at: Date.now() - i * 1000 })) });
+  const page = await open(1280);
+  page.setDefaultTimeout(patient(8000));
+  await page.goto(`${app.base}/#/repo/${id}`);
+  const strip = page.getByRole("region", { name: "Deployment", exact: true });
+  const row = strip.getByRole("button", { name: /Deployed just now to Vercel and Neon.*bbbbbbb/ });
+  await row.waitFor();
+  expect(await strip.getByRole("list", { name: "Progress" }).count()).toBe(0);
+  await row.click();
+  expect(await strip.getByRole("list", { name: "Progress" }).getByRole("listitem").count()).toBe(3);
+
+  await page.getByRole("tab", { name: "Deploy", exact: true }).click();
+  const list = page.getByRole("list", { name: "Deploys", exact: true });
+  await list.getByText("Shipped the current version").waitFor();
+  expect(await list.getByText("Online now").count()).toBe(1);
+  expect(await list.getByRole("button", { name: "Put back online" }).count()).toBe(1);
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "deploys.png") });
+
+  kept("deploy", "failed", { mode: "ship", prompt: "", stages, startedAt: Date.now(), error: "Vercel couldn't build or start it" });
+  await page.reload();
+  await strip.getByText("Failed at: uploading and building").waitFor();
+  await strip.getByText("Vercel couldn't build or start it").waitFor();
+  await strip.getByRole("button", { name: "Debug" }).waitFor();
+  const narrow = await open(390);
+  await narrow.goto(`${app.base}/#/repo/${id}`);
+  await narrow.getByRole("tab", { name: "Deploy", exact: true }).click();
+  await narrow.getByRole("list", { name: "Deploys", exact: true }).waitFor();
+  expect(await narrow.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await Promise.all([page.context().close(), narrow.context().close()]);
+  repos.update(id, { lives: [] });
+  expect(wrong).toEqual([]);
 });
 
-test("the steps of a run are joined by arrows and fit at every width", { timeout: patient(60_000) }, async ({ skip }) => {
+test("the steps of a run are joined by arrows, spread out to each service and fit at every width", { timeout: patient(60_000) }, async ({ skip }) => {
   if (!browser) return skip("There's no browser here.");
-  const all: Stage[] = ["plan", "scaffold", "split", "team", "build", "check", "commit", "hosting", "deploy", "live"];
   const show = async (stage: Stage, state: "running" | "failed" | "succeeded", name: string) => {
-    const run = runs.insert({ id: randomUUID().slice(0, 12), repoId: id, mode: "edit", prompt: "Make a game", state, stage, stages: all, route: null, startedAt: Date.now() - 300_000, finishedAt: state === "running" ? null : Date.now(), cost: 0, tokensIn: 0, tokensOut: 0, summary: null, error: null, snapshot: null, after: null, changed: [], undone: false, needs: [], feedback: null, url: null });
-    for (const s of all.slice(0, all.indexOf(stage) + 1)) events.add(run.id, "stage", { stage: s });
+    const run = kept(stage, state);
+    for (const s of run.passed!) events.add(run.id, "stage", { stage: s });
     await Promise.all([1280, 390].map(async (width) => {
       const page = await open(width);
       if (state === "running") await page.emulateMedia({ colorScheme: "dark" });
       await page.goto(`${app.base}/#/run/${run.id}`);
-      const steps = page.getByRole("list", { name: "Progress" }).getByRole("listitem");
+      const strip = page.getByRole("region", { name: "Deployment", exact: true });
+      const steps = strip.getByRole("list", { name: "Progress" }).getByRole("listitem");
       await steps.first().waitFor();
-      expect(await steps.count()).toBe(7);
-      // One row, and no name runs into the next.
-      const boxes = await steps.evaluateAll((l) => l.map((e) => ({ top: e.getBoundingClientRect().top, over: (e.lastElementChild as HTMLElement).offsetWidth - e.clientWidth })));
-      expect(new Set(boxes.map((b) => b.top)).size).toBe(1);
+      expect((await steps.allInnerTexts()).map((t) => t.split(",")[0].trim())).toEqual(["Plan", "Build", "Check", "GitHub", "Neon", "Vercel"]);
+      const boxes = await steps.evaluateAll((l) => l.map((e) => {
+        const { top, bottom, left } = e.getBoundingClientRect();
+        return { top: Math.round(top), bottom, left: Math.round(left), over: (e.lastElementChild as HTMLElement).offsetWidth - e.clientWidth, curves: e.querySelectorAll("svg path[vector-effect]").length };
+      }));
+      // One row up to GitHub, then a column of services with an arrow to each. No name runs into the next.
+      const [path4, [neon, vercel]] = [boxes.slice(0, 4), boxes.slice(4)];
+      expect(new Set(path4.map((b) => b.top)).size).toBe(1);
+      expect(neon.left).toBe(vercel.left);
+      expect(neon.left).toBeGreaterThan(path4[3].left);
+      expect(neon.top).toBeLessThan(path4[3].top);
+      expect(vercel.top).toBeGreaterThan(path4[3].top);
+      expect(vercel.top).toBeGreaterThanOrEqual(neon.bottom);
+      expect(boxes.map((b) => b.curves)).toEqual([0, 0, 0, 0, 1, 1]);
       expect(Math.max(...boxes.map((b) => b.over))).toBeLessThanOrEqual(0);
-      expect(await steps.last().innerText()).toMatch({ running: /Deploy[\s\S]*in progress/, failed: /Deploy[\s\S]*failed/, succeeded: /Deploy[\s\S]*done/ }[state]);
-      if (state === "running") await page.getByText("Getting the hosting ready…").first().waitFor();
-      if (state === "failed") await page.getByText("Failed at: uploading and building").waitFor();
+      expect(await steps.last().innerText()).toMatch({ running: /Vercel[\s\S]*in progress/, failed: /Vercel[\s\S]*failed/, succeeded: /Vercel[\s\S]*done/ }[state]);
+      if (state === "running") await strip.getByText("Getting the hosting ready…").waitFor();
+      if (state === "failed") await strip.getByText("Failed at: uploading and building").waitFor();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `flow-${name}-${width}.png`) });
       await page.context().close();

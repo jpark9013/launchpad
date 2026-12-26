@@ -4,6 +4,7 @@ import { onPlan } from "../server/plans.ts";
 import type { Choice, Effort, Mode, Provider } from "../server/types.ts";
 import { api, minutes, money, useAction, type ModelInfo, type Priority, type Route, type Run } from "./api.ts";
 import { Err } from "./bits.tsx";
+import { chatKey } from "./drafts.ts";
 import { Templates, type Start } from "./Templates.tsx";
 import { PromptBox, useDraft, type BuiltIn } from "./PromptBox.tsx";
 
@@ -27,22 +28,20 @@ const REVIEW = "Review the changes in this repo that aren't committed yet, or th
 
 /** `follows` is the plan this continues; `first` is what it starts out set to. */
 export function Composer({ mode, repoId, disabled, onRun, first = "change", follows, placeholder, ideas, templates, autoFocus }: { mode: "create" | "edit"; repoId?: string; disabled?: string; onRun: (r: Run) => void; first?: Doing; follows?: string; placeholder?: string; ideas?: string[]; templates?: ReactNode; autoFocus?: boolean }) {
-  const draft = useDraft();
+  const draft = useDraft(repoId ? chatKey(repoId) : "new", first === "change" ? {} : { doing: first });
   const prompt = draft.text;
-  const [doing, setDoing] = useState<Doing>(first);
+  const doing = Object.hasOwn(DOING, draft.picks.doing ?? "") ? (draft.picks.doing as Doing) : first;
   const sending = useRef(false);
   const [priority, setPriority] = useState<Choice>("auto");
   const [manual, setManual] = useState("");
   const [agents, setAgents] = useState("");
-  const [access, setAccess] = useState("");
-  const [kind, setKind] = useState("");
+  const { access = "", kind = "" } = draft.picks;
   const top = useRef<HTMLDivElement>(null);
-  const written = useRef(""); // by a template: replacing it unchanged loses nothing
+  const { template } = draft.picks; // what one wrote: replacing it unchanged loses nothing
   const begin = (s: Start) => {
-    if (!draft.empty && prompt !== written.current && !confirm("Replace what you've written so far?")) return false;
-    draft.setText((written.current = s.text));
-    setKind(s.kind);
-    setAccess(s.access);
+    if (!draft.empty && prompt !== template && !confirm("Replace what you've written so far?")) return false;
+    draft.pick({ kind: s.kind, access: s.access, template: s.text });
+    draft.setText(s.text);
     top.current?.scrollIntoView({ block: "center" });
     top.current?.querySelector("textarea")?.focus({ preventScroll: true });
     return true;
@@ -75,7 +74,7 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
       const [, name, rest = ""] = (mode === "edit" && /^\/(change|plan|ask|review|ship)(?:\s+([\s\S]*))?$/.exec(prompt.trim())) || [];
       const now: Doing = name === "review" ? "ask" : name && name !== "ship" ? (name as Doing) : doing;
       const words = name === "review" ? [REVIEW, rest].filter(Boolean).join("\n\n") : name ? rest : prompt;
-      if (name && name !== "review" && name !== "ship" && !rest.trim() && !draft.files.length) return setDoing(now), draft.setText("");
+      if (name && name !== "review" && name !== "ship" && !rest.trim() && !draft.files.length) return draft.pick({ doing: now }), draft.setText("");
       const { run } = await api<{ run: Run }>("POST", "/api/runs", name === "ship" ? { mode: "ship", repoId, prompt: "" } : {
         mode: mode === "create" ? "create" : now === "change" ? "edit" : "ask", repoId, prompt: words, files: draft.ids, ...(now === "plan" && mode === "edit" ? { plan: true } : {}), ...(follows && now === "plan" ? { follows } : {}),
         ...chosen(), ...(mode === "create" && kind ? { kind } : {}), ...(mode === "create" && access && kind !== "service" ? { access } : {}),
@@ -99,7 +98,7 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
         repoId={repoId}
         autoFocus={autoFocus}
         onSend={() => void send()}
-        rows={mode === "create" ? (written.current && prompt ? 10 : 4) : 3}
+        rows={mode === "create" ? (template && prompt ? 10 : 4) : 3}
         builtIn={mode === "edit" ? COMMANDS : []}
         label={mode === "create" ? "Describe the app" : "Describe the change or question"}
         placeholder={placeholder ?? (mode === "create" ? "A shared grocery list for my apartment. Anyone with the invite can add items and check them off, and it remembers what we buy most." : DOING[doing].hint)}
@@ -107,7 +106,7 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
           {mode === "edit" && (
             <div role="group" aria-label="What to do" className="flex shrink-0 rounded-md bg-sunk p-0.5">
               {(Object.keys(DOING) as Doing[]).map((d) => (
-                <button key={d} aria-pressed={doing === d} onClick={() => setDoing(d)} className="min-h-8 rounded px-2.5 font-medium text-soft @max-sm:px-2 aria-pressed:bg-panel aria-pressed:text-ink">{DOING[d].label}</button>
+                <button key={d} aria-pressed={doing === d} onClick={() => draft.pick({ doing: d })} className="min-h-8 rounded px-2.5 font-medium text-soft @max-sm:px-2 aria-pressed:bg-panel aria-pressed:text-ink">{DOING[d].label}</button>
               ))}
             </div>
           )}
@@ -115,14 +114,14 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
             {PRIORITIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
           {mode === "create" && (
-            <select aria-label="What to build" title="An always-on program is a bot, scraper or scheduled job. It runs on Fly.io." value={kind} onChange={(e) => setKind(e.target.value)} className="pick">
+            <select aria-label="What to build" title="An always-on program is a bot, scraper or scheduled job. It runs on Fly.io." value={kind} onChange={(e) => draft.pick({ kind: e.target.value })} className="pick">
               <option value="">Any kind</option>
               <option value="web">Website or app</option>
               <option value="service">Always-on program</option>
             </select>
           )}
           {mode === "create" && kind !== "service" && (
-            <select aria-label="Who can create an account" value={access} onChange={(e) => setAccess(e.target.value)} className="pick">
+            <select aria-label="Who can create an account" value={access} onChange={(e) => draft.pick({ access: e.target.value })} className="pick">
               <option value="">Any sign-ups</option>
               <option value="invite">Invite only</option>
               <option value="open">Anyone can join</option>
@@ -134,7 +133,7 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
       </PromptBox>
       {ideas && draft.empty && (
         <p className="mt-3 flex flex-wrap items-center gap-2 text-sm"><span className="text-soft">Or start from one of these:</span>
-          {ideas.map((i) => <button key={i} className="rounded-md border border-line px-2.5 py-1 text-left hover:border-soft" onClick={() => draft.setText(i)}>{i}</button>)}
+          {ideas.map((i) => <button key={i} className="min-h-9 rounded-md border border-line px-3 py-1 text-left hover:border-soft" onClick={() => draft.setText(i)}>{i}</button>)}
         </p>
       )}
       <div className="mt-2 space-y-1">
@@ -143,13 +142,13 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
         {disabled ? (
           <p className="text-soft">{disabled}</p>
         ) : best && (
-          <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex items-center gap-1.5 text-left text-soft hover:text-ink">
+          <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex min-h-9 items-center gap-1.5 text-left text-soft hover:text-ink">
             <span>
               {custom ? "Your settings: " : "Will likely use "}
               <strong className="font-semibold text-ink">{route.agents! > 1 ? `${route.agents} agents led by ${best.label}` : `one agent, ${best.label}`}</strong>
               {`, ${best.effort} effort, ${onPlan(best.provider) ? "on your plan" : `about ${money(crew?.cost ?? best.cost)}`}, ${minutes(crew?.minutes ?? best.minutes)}`}
             </span>
-            <ChevronDown className={`size-4 ${open ? "rotate-180" : ""}`} />
+            <ChevronDown className={`size-4 shrink-0 ${open ? "rotate-180" : ""}`} />
           </button>
         )}
       </div>

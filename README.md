@@ -12,7 +12,7 @@ Download the file for your system from [Releases](https://github.com/jpark9013/l
 - **Windows:** choose More info, then Run anyway.
 - **Linux:** the `.deb` also installs what the sandbox needs. With the `.AppImage`, install `bubblewrap` yourself.
 
-After that it updates itself. New versions download in the background, through the GitHub sign-in in Settings since this repo is private, and are checked against the checksum GitHub gives. **Restart to update** at the bottom left closes Launchpad, swaps it and opens it again; otherwise the new version is put in place when you quit. The `.deb` only updates when you press the button, because it asks for your password. Turn the background part off under **Updates** in Settings. On a Mac, Launchpad has to be in Applications, not opened from the disk image.
+After that it updates itself. New versions download in the background, through the GitHub sign-in in Settings since this repo is private, and are checked against the checksum GitHub gives. **Restart to update** at the bottom left closes Launchpad, swaps it and opens it again; otherwise the new version is put in place when you quit. The `.deb` only updates when you press the button, because it asks for your password. Pressed while something is running, it waits until that has finished. If you quit during a run, or Launchpad crashes, what you asked for carries on by itself the next time it opens. Turn the background part off under **Updates** in Settings. On a Mac, Launchpad has to be in Applications, not opened from the disk image.
 
 Or run it from source on a Mac, with Node 24 or newer: `npm install`, then `npm start`. Its **Update** button brings in the newest `main`, rebuilds and restarts in place, as long as that folder is on `main` without changes of its own. The app and the source version share the same data, so only one runs at a time. If a different version is already running when you open the app, it offers to close that one.
 
@@ -64,12 +64,14 @@ Imported repos behave differently: changes wait in the folder for you to review 
 
 **New app** at the top left starts one. **Import a repo** at the bottom left adds code you already have.
 
-An app's page has the conversation on the left: each request, what came of it, and **Go back to here** to return the whole folder to that point. On the right is the live app, at phone or full width, with tabs for its deploys, reviewer, secrets, services and options.
+An app's page has the conversation on the left: each request, what came of it, and **Go back to here** to return the whole folder to that point. On the right is the live app, at phone or full width, with tabs for its deployment history, reviewer, secrets, services and options. Drag the line between them to resize, or double-click it to reset. Across the top is where the latest work stands: Plan, Build, Check, GitHub, then each service it goes to. Runs that only put the app online are listed there and under **Deploy**, not in the conversation.
+
+A message you haven't sent is kept for each app, on this computer, until you send or clear it. Unsent attachments are kept for a day.
 
 A request that was stopped or failed has a **Continue** button. The model gets the request again, what was added to it, the files it had changed and where it had got to. Undo then covers both halves.
 
 ## Editing Launchpad itself
-**Edit Launchpad** appears in the menu when you're signed in to GitHub with an account that may change this repo. Ask for changes there like in any app. They're made in a separate copy of the source (`~/.launchpad-source`), checked, and sent as a pull request; further requests join it while it's open. **Release it** then runs every test, builds the app and tries it, all on your Mac, and only if that works merges the pull request and publishes the version. Launchpad then offers to update itself. This step runs outside the sandbox, so look at the pull request first. A change to `.github` is refused, since that decides what GitHub runs.
+**Edit Launchpad** appears in the menu when you're signed in to GitHub with an account that may change this repo. Ask for changes there like in any app. They're made in a separate copy of the source (`~/.launchpad-source`), checked, and sent as a pull request; further requests join it while it's open. **Release it** then runs every test, builds the app and tries it, all on your Mac, and only if that works merges the pull request and publishes the version. Launchpad then offers to update itself. A release keeps going when Launchpad is closed or restarted, and a change asked for meanwhile waits and gets a pull request of its own. If one fails, the reason is shown there and given to the model with your next request. This step runs outside the sandbox, so look at the pull request first. A change to `.github` is refused, since that decides what GitHub runs.
 
 ## Working by itself
 
@@ -83,7 +85,7 @@ Launchpad watches live apps on this computer while it's running. If you used the
 
 Only when something is found does it act, cheapest first. A crashed program is restarted. An app that Launchpad would now set up differently is deployed again as it is. Then a low-cost model gets the few lines of the log that matter, and if its fix doesn't hold, a stronger one that hears what the first tried. It stops after two tries, doesn't work on the same fault twice, and doesn't touch your code while the folder has changes that aren't online yet. A missing secret is reported without asking a model at all. With the switch off you still see what was found, with a **Debug** button.
 
-**Going back** is one click. Launchpad remembers the last ten versions that were online and worked. **Go back** at the top of an app's page puts the previous one online again, and **Deploy** lists them all. Nothing is built, so it takes seconds on Vercel and about a minute on Fly.io, and you can go forward the same way. The folder follows, as a new commit, unless it has changes you haven't committed. The database isn't touched: if a newer version changed its tables, an older one may not get along with them.
+**Going back** is one click. Launchpad remembers the last ten versions that were online and worked. **Go back a version**, under **More** at the top of an app's page, puts the previous one online again. **Deploy** lists every deployment, with **Put back online** next to those the host still has. Nothing is built, so it takes seconds on Vercel and about a minute on Fly.io, and you can go forward the same way. The folder follows, as a new commit, unless it has changes you haven't committed. The database isn't touched: if a newer version changed its tables, an older one may not get along with them.
 
 It also happens by itself while **Debug automatically** is on. If a deploy takes down an app that was working, the last good version goes back online while your new code stays in the folder. If a fix nobody asked for breaks something that worked, both the app and the folder go back, and that fault isn't tried again. Such a fix can spend at most $1.
 
@@ -111,7 +113,7 @@ The same box is on the home page, a repo's page and under every finished run.
 
 ## Running and limits
 
-One page shows everything running at once, with the limit of the account each is using, and below that how much is left everywhere:
+Any number of apps can be worked on at once, with one request at a time in each. One page shows everything that's running, with the limit of the account each is using, and below that how much is left everywhere:
 
 | Account | What it shows |
 |---|---|
@@ -126,7 +128,7 @@ One page shows everything running at once, with the limit of the account each is
 
 ## Pausing and removing
 
-Both are at the top of the page of any app that's online. The **Services** tab does the same for one service at a time. **Pause** is immediate and keeps everything: Vercel shows visitors a paused page, Fly.io's machine stops, Neon refuses connections, and GitHub archives the repo. Nothing ships until you resume. **Remove** has you pick the services and type the app's name, then deletes it from them for good. Your folder is never touched. Deleting a GitHub repo needs a permission the normal sign-in doesn't have, so Launchpad may point you to its settings page instead.
+Both are under **More** at the top of the page of any app that's online. The **Services** tab does the same for one service at a time. **Pause** is immediate and keeps everything: Vercel shows visitors a paused page, Fly.io's machine stops, Neon refuses connections, and GitHub archives the repo. Nothing ships until you resume. **Remove** has you pick the services and type the app's name, then deletes it from them for good. Your folder is never touched. Deleting a GitHub repo needs a permission the normal sign-in doesn't have, so Launchpad may point you to its settings page instead.
 
 ## The common library
 

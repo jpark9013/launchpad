@@ -37,11 +37,25 @@ export function gitLine(r: LiveRepo) {
 
 export const Err = ({ children }: { children: ReactNode }) => (children ? <p role="alert" className="font-medium text-bad">{children}</p> : null);
 
+/** Where a section's link leads. */
+export const anchor = (title: string) => title.toLowerCase().replaceAll(" ", "-");
+
+/** A screen that isn't an app's: the same width, margins and size of title on each. */
+export function Page({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="mx-auto max-w-5xl p-5 md:p-8">
+      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      {note && <p className="mt-1 max-w-prose text-soft">{note}</p>}
+      <div className="mt-6">{children}</div>
+    </div>
+  );
+}
+
 export function Section({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
   return (
-    <section className="border-t border-line py-6 first:border-0 first:pt-0">
+    <section id={anchor(title)} className="border-t border-line py-7 outline-none first:border-0 first:pt-0">
       <h2 className="text-lg font-semibold">{title}</h2>
-      {note && <p className="mt-0.5 max-w-prose break-words text-soft">{note}</p>}
+      {note && <p className="mt-1 max-w-prose break-words text-soft">{note}</p>}
       <div className="mt-4">{children}</div>
     </section>
   );

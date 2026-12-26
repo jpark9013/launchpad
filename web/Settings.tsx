@@ -1,11 +1,11 @@
 import { ChevronRight, ClipboardPaste, Copy } from "lucide-react";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import type { Service, SignIn } from "../server/types.ts";
 import { Appearance } from "./Appearance.tsx";
 import { api, useAction, WEB, type Choice, type Connections } from "./api.ts";
 import { Devices } from "./Devices.tsx";
 import { hasModel } from "./Home.tsx";
-import { Dot, Err, Section } from "./bits.tsx";
+import { anchor, Dot, Err, Page, Section } from "./bits.tsx";
 import { Library } from "./Library.tsx";
 import { Mcp } from "./Mcp.tsx";
 import { Updates } from "./Update.tsx";
@@ -38,8 +38,10 @@ export function SettingsPage({ connections: c, reload }: { connections: Connecti
   const using = metered.filter((id) => c[id].ok).map((id) => SERVICES[id].name);
   const keyed = (["vercel", "neon", "fly"] as Service[]).filter((id) => !c[id].ok && signsIn(id));
   return (
-    <div className="mx-auto max-w-3xl p-5 md:p-8">
-      <h1 className="mb-6 text-2xl font-semibold tracking-tight">Settings</h1>
+    <Page title="Settings">
+      <div className="xl:grid xl:grid-cols-[11rem_minmax(0,1fr)] xl:gap-10">
+      <Contents />
+      <div className="min-w-0 max-w-3xl">
       {WEB && !hasModel(c) && <p className="mb-6 rounded-md border border-ink bg-panel px-4 py-3"><strong className="font-semibold">Connect your own AI to begin.</strong> Launchpad has none of its own, so nothing can be built or changed until you do.</p>}
       <SandboxWarning c={c} reload={reload} />
       {!WEB && <Appearance />}
@@ -61,7 +63,35 @@ export function SettingsPage({ connections: c, reload }: { connections: Connecti
       <Prefs />
       <Self />
       {!WEB && <Updates />}
-    </div>
+      </div>
+      </div>
+    </Page>
+  );
+}
+
+const SECTIONS = [
+  ...(WEB ? [] : ["Appearance"]), "AI models", "Getting online", ...(WEB ? ["Appearance", "Sign-in and devices"] : []),
+  "Instructions for every app", "Common library", "Working by itself", "Local checks", "Tools for every AI", "How each run is set up", "Launchpad itself", ...(WEB ? [] : ["Updates"]),
+];
+/** Titles too long for a list. */
+const SHORT: Record<string, string> = { "Instructions for every app": "Instructions", "How each run is set up": "Run setup" };
+
+/** Links to each section. The address stays the same, since what follows its # is the screen. */
+function Contents() {
+  const jump = (e: MouseEvent, title: string) => {
+    e.preventDefault();
+    const at = document.getElementById(anchor(title));
+    if (!at) return;
+    at.scrollIntoView();
+    at.tabIndex = -1; // so Tab carries on from here
+    at.focus({ preventScroll: true });
+  };
+  return (
+    <nav aria-label="Sections" className="mb-7 border-b border-line pb-4 xl:sticky xl:top-8 xl:mb-0 xl:self-start xl:border-0 xl:pb-0">
+      <ul className="grid grid-cols-2 gap-x-4 sm:grid-cols-3 xl:block">
+        {SECTIONS.map((title) => <li key={title}><a href="#/settings" onClick={(e) => jump(e, title)} className="flex min-h-9 items-center text-soft decoration-line decoration-2 underline-offset-4 hover:text-ink hover:underline">{SHORT[title] ?? title}</a></li>)}
+      </ul>
+    </nav>
   );
 }
 
@@ -70,7 +100,7 @@ function Fold({ title, note, open, children }: { title: string; note: string; op
   return (
     <details className="group mt-3" open={open}>
       <summary className="flex min-h-10 cursor-pointer list-none flex-wrap items-center gap-x-2 [&::-webkit-details-marker]:hidden">
-        <ChevronRight className="size-4 text-soft group-open:rotate-90" /><span className="font-medium">{title}</span><span className="text-soft">{note}</span>
+        <ChevronRight className="size-4 shrink-0 text-soft group-open:rotate-90" /><span className="font-medium">{title}</span><span className="text-soft">{note}</span>
       </summary>
       <div className="mt-1">{children}</div>
     </details>
@@ -81,26 +111,28 @@ function Fold({ title, note, open, children }: { title: string; note: string; op
 function Always() {
   const [p, setP] = useState<Habits | null>(null);
   const { busy, error, act } = useAction();
-  useEffect(() => void api<Habits>("GET", "/api/prefs").then(setP, () => {}), []);
-  if (!p) return null;
+  useEffect(() => void act(async () => setP(await api<Habits>("GET", "/api/prefs"))), []);
+  const wait = <p className="text-soft">{error || "Loading…"}</p>;
   const save = (patch: Partial<Habits>) => void act(async () => setP(await api<Habits>("PUT", "/api/prefs", patch)));
   return (
     <>
       <Section title="Instructions for every app" note="Every model follows these, in apps you have now and ones you make later. Give each subject a block of its own, and switch off what you don't need for now. A request wins where the two conflict. Each app can have more of its own, under Instructions on its page.">
-        <Instructions style value={p.instructions} save={(instructions) => api("PUT", "/api/prefs", { instructions })} />
+        {p ? <Instructions style value={p.instructions} save={(instructions) => api("PUT", "/api/prefs", { instructions })} /> : wait}
       </Section>
       <Library />
       <Section title="Working by itself">
+        {p ? <>
         <label className="flex items-start gap-3">
           <input type="checkbox" className="mt-1 size-4 accent-ink" checked={p.autoDebug} disabled={busy} onChange={(e) => save({ autoDebug: e.target.checked })} />
-          <span><span className="font-medium">Debug automatically</span><span className="block max-w-prose text-soft">When a deploy fails, a live app goes down or a button in it doesn't work, find the cause, fix it and deploy again. After every deploy and every six hours, Launchpad goes through each live app in a hidden browser, which costs no tokens. A crashed program is restarted first, which costs nothing. Then a cheap model reads only the telling part of the log, and a stronger one steps in if that isn't enough. It stops after two tries.</span></span>
+          <span><span className="font-medium">Debug automatically</span><span className="mt-0.5 block max-w-prose text-soft">When a deploy fails, a live app goes down or a button in it doesn't work, find the cause, fix it and deploy again. After every deploy and every six hours, Launchpad goes through each live app in a hidden browser, which costs no tokens. A crashed program is restarted first, which costs nothing. Then a cheap model reads only the telling part of the log, and a stronger one steps in if that isn't enough. It stops after two tries.</span></span>
         </label>
         <div className="mt-5">
           <p className="font-medium">Have another model review every app</p>
-          <p className="mb-2 max-w-prose text-soft">Set it per app under Reviewer on its page. This is for the ones you haven't set.</p>
+          <p className="mt-0.5 mb-3 max-w-prose text-soft">Set it per app under Reviewer on its page. This is for the ones you haven't set.</p>
           <ReviewChoice value={p.review} disabled={busy} onChange={(review) => save({ review })} />
         </div>
-        <div className="mt-2"><Err>{error}</Err></div>
+        <div className="mt-2 empty:hidden"><Err>{error}</Err></div>
+        </> : wait}
       </Section>
     </>
   );
@@ -153,34 +185,34 @@ function ServiceRow({ id, c, reload, byKey }: { id: Service; c: Connections; rel
         <Dot state={now.ok ? "ok" : going ? "busy" : "idle"} />
         <div className="min-w-0 flex-1 basis-60">
           <span className="font-semibold">{info.name}</span>
-          {detail && <span className="block text-soft">{detail}</span>}
+          {detail && <span className="mt-0.5 block break-words text-soft">{detail}</span>}
           {going && <Waiting flow={flow} name={info.name} />}
         </div>
-        {going ? <button className="btn" onClick={() => void stop()}>Cancel</button> : now.ok ? (
-          <span className="flex items-center gap-4">
-            {info.key && now.via === "key" && <button className="link" aria-expanded={open} onClick={() => setOpen(!open)}>Replace key</button>}
-            {id !== "github" && <button className="link" disabled={busy} onClick={disconnect}>Disconnect</button>}
+        {going ? <button className="btn max-sm:ml-6.5" onClick={() => void stop()}>Cancel</button> : now.ok ? (
+          <span className="flex items-center gap-4 max-sm:pl-6.5">
+            {info.key && now.via === "key" && <button className="link min-h-9" aria-expanded={open} onClick={() => setOpen(!open)}>Replace key</button>}
+            {id !== "github" && <button className="link min-h-9 disabled:opacity-50" disabled={busy} onClick={disconnect}>Disconnect</button>}
           </span>
         ) : (
-          <span className="flex items-center gap-4">
-            {id === "claude" && browser && <button className="link" aria-expanded={open} onClick={() => setOpen(!open)}>Use a key</button>}
+          <span className="flex items-center gap-4 max-sm:pl-6.5">
+            {id === "claude" && browser && <button className="link min-h-9" aria-expanded={open} onClick={() => setOpen(!open)}>Use a key</button>}
             {browser ? <button className="btn" disabled={busy} onClick={() => void signIn()}>{now.ready && flow.state !== "failed" ? "Use this account" : (info.button ?? `Sign in to ${info.name}`)}</button>
               : <button className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>Add key</button>}
           </span>
         )}
       </div>
       {open && info.key && <KeyForm id={id} name={info.name} url={info.key} done={() => (setOpen(false), setFlow({ state: "idle" }), reload())} />}
-      <Err>{error || (flow.state === "failed" ? flow.error : "")}</Err>
+      <div className="mt-2 empty:hidden"><Err>{error || (flow.state === "failed" ? flow.error : "")}</Err></div>
     </div>
   );
 }
 
 export function Waiting({ flow, name }: { flow: SignIn; name: string }) {
   const [copied, setCopied] = useState(false);
-  if (flow.state === "preparing") return <span className="block text-soft">Getting ready. The first time can take a few minutes while its program downloads.</span>;
+  if (flow.state === "preparing") return <span className="mt-0.5 block text-soft">Getting ready. The first time can take a few minutes while its program downloads.</span>;
   return (
     <div role="status">
-      <span className="block text-soft">{WEB ? `Open the ${name} page below and finish signing in there.` : `Finish signing in on the ${name} page that opened in your browser.`}</span>
+      <span className="mt-0.5 block text-soft">{WEB ? `Open the ${name} page below and finish signing in there.` : `Finish signing in on the ${name} page that opened in your browser.`}</span>
       {flow.code && (
         <span className="mt-2 flex flex-wrap items-center gap-3">
           <span>Enter this code:</span>
@@ -188,7 +220,7 @@ export function Waiting({ flow, name }: { flow: SignIn; name: string }) {
           <button className="btn" onClick={() => void navigator.clipboard.writeText(flow.code!).then(() => setCopied(true), () => {})}><Copy className="size-4" /> {copied ? "Copied" : "Copy"}</button>
         </span>
       )}
-      {flow.url && <a href={flow.url} target="_blank" rel="noreferrer" className="link mt-2 inline-block">{WEB ? `Open the ${name} page` : "Page didn't open? Open it here"}</a>}
+      {flow.url && <a href={flow.url} target="_blank" rel="noreferrer" className="link mt-1 inline-flex min-h-9 items-center">{WEB ? `Open the ${name} page` : "Page didn't open? Open it here"}</a>}
     </div>
   );
 }
@@ -233,9 +265,12 @@ function Prefs() {
   const [parent, setParent] = useState("");
   const { error, act } = useAction();
   useEffect(() => {
-    api<NonNullable<typeof p>>("GET", "/api/prefs").then((r) => (setP(r), setCap(r.cap?.toString() ?? ""), setParent(r.parent)), () => {});
+    void act(async () => {
+      const r = await api<NonNullable<typeof p>>("GET", "/api/prefs");
+      (setP(r), setCap(r.cap?.toString() ?? ""), setParent(r.parent));
+    });
   }, []);
-  if (!p) return null;
+  if (!p) return <Section title="How each run is set up"><p className="text-soft">{error || "Loading…"}</p></Section>;
   const save = (patch: Partial<typeof p>) =>
     act(async () => {
       const now = await api<typeof p>("PUT", "/api/prefs", patch);
@@ -261,7 +296,7 @@ function Prefs() {
       </label>
       <form className="mt-4" onSubmit={(e) => (e.preventDefault(), void save({ cap: cap.trim() ? Number(cap) : null }))}>
         <label className="font-medium" htmlFor="cap">Most to spend on one run, in dollars</label>
-        <div className="mt-1 flex max-w-xs gap-2"><input id="cap" className="field" inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value.replace(/[^\d.]/g, ""))} placeholder="No limit" /><button className="btn">Save</button></div>
+        <div className="mt-1 flex max-w-xs gap-2"><input id="cap" className="field" inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value.replace(/[^\d.]/g, ""))} placeholder="No limit" /><button className="btn" disabled={cap.trim() === (p.cap?.toString() ?? "")}>Save</button></div>
         <p className="mt-1 text-soft">A run stops when it gets there and keeps its work. Leave empty for no limit.</p>
       </form>
       {!WEB && <form className="mt-4" onSubmit={(e) => (e.preventDefault(), void save({ parent }))}>
@@ -272,7 +307,7 @@ function Prefs() {
           <button className="btn" disabled={!parent.trim() || parent === p.parent}>Save</button>
         </div>
       </form>}
-      <div className="mt-2"><Err>{error}</Err></div>
+      <div className="mt-2 empty:hidden"><Err>{error}</Err></div>
     </Section>
   );
 }

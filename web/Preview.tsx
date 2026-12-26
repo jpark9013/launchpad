@@ -2,25 +2,29 @@ import { ExternalLink, Monitor, RotateCw, Smartphone } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { api, host, type LiveRepo, type Preview, WEB } from "./api.ts";
 
+const Note = ({ children }: { children: ReactNode }) => <div className="grid min-h-60 flex-1 place-items-center rounded-lg border border-dashed border-line p-6 text-center text-soft"><p className="max-w-sm">{children}</p></div>;
+
 /** The live app, as wide as the pane or at phone size. */
 export function AppPreview({ repo, version }: { repo: LiveRepo; version: string }) {
   const [state, setState] = useState<Preview | null>(null);
+  const [failed, setFailed] = useState(false);
   const [turn, setTurn] = useState(0);
   const [phone, setPhone] = useState(localStorage.getItem("preview") !== "wide");
   // A new deployment or address loads it again; so does the button.
   useEffect(() => {
     let current = true;
-    api<Preview>("GET", `/api/repos/${repo.id}/preview`).then((p) => current && setState(p), () => {});
+    setFailed(false);
+    api<Preview>("GET", `/api/repos/${repo.id}/preview`).then((p) => current && setState(p), () => current && setFailed(true));
     return () => void (current = false);
   }, [repo.id, repo.liveUrl, version, turn]);
   const size = (p: boolean) => (setPhone(p), localStorage.setItem("preview", p ? "phone" : "wide"));
-  const Note = ({ children }: { children: ReactNode }) => <div className="grid h-full min-h-60 place-items-center rounded-lg border border-dashed border-line p-6 text-center text-soft"><p className="max-w-sm">{children}</p></div>;
   if (repo.paused?.length) return <Note>It's paused. Press Resume above to put it back online.</Note>;
   if (!repo.liveUrl) return <Note>{repo.busy ? "Your app shows up here as soon as it's online." : "Nothing online yet. Press Ship and the app shows up here."}</Note>;
+  if (!state && failed) return <Note>Couldn't find out where the app is. <button className="link" onClick={() => setTurn(turn + 1)}>Try again</button></Note>;
   if (!state) return <Note>Loading the app…</Note>;
   if (!state.url || !state.page) return <Note>{repo.status?.health && !repo.status.health.ok ? "The app isn't answering right now. Debug finds out why." : "This one has no page to look at. Its log is under Deploy."}</Note>;
   return (
-    <div className="flex h-full min-h-[70vh] flex-col">
+    <div className="flex min-h-80 flex-1 flex-col max-lg:min-h-[70dvh]">
       <div className="mb-3 flex items-center gap-1">
         <h2 className="min-w-0 flex-1 truncate font-medium">{host(state.url)}</h2>
         {state.allowed && (

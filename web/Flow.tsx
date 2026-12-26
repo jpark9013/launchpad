@@ -1,6 +1,6 @@
 import { Check, Square, X } from "lucide-react";
-import type { Run, Stage } from "../server/types.ts";
-import { PARTS, partOf, stepsOf, type StepState } from "./steps.ts";
+import type { Repo, Run } from "../server/types.ts";
+import { lineOf, passedOf, servicesOf, stepsOf, type StepState } from "./steps.ts";
 
 const LOOK: Record<StepState, string> = {
   done: "border-ok text-ok",
@@ -11,28 +11,48 @@ const LOOK: Record<StepState, string> = {
 };
 const SAID: Record<StepState, string> = { done: "done", now: "in progress", failed: "failed", stopped: "not finished", todo: "to do" };
 
-export function Flow({ run, passed, detail }: { run: Run; passed: Set<Stage>; detail?: string }) {
-  const steps = stepsOf(run, passed);
-  const part = run.stage && PARTS[run.stage] ? partOf(run.stage, detail) : undefined;
+/** From one service to the next one down, in rem: a row and the gap under it. */
+const PITCH = 3.75;
+
+/** The arrow into a step from the one before. `down` is how much lower this step is, in rem. */
+function Edge({ state, down }: { state: StepState; down: number }) {
+  const box = `absolute right-[calc(50%+1.2rem)] left-[calc(-50%+1.2rem)] ${state === "todo" ? "text-line" : "text-ok"}`;
+  const head = "absolute right-0 size-2 rotate-45 border-t-2 border-r-2 border-current";
+  if (!down) return <span aria-hidden className={`${box} top-3.5 h-0.5 -translate-y-1/2 bg-current`}><span className={`${head} top-1/2 -translate-y-1/2`} /></span>;
+  return (
+    <span aria-hidden className={box} style={{ top: `${0.875 - Math.max(down, 0)}rem`, height: `${Math.abs(down)}rem` }}>
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="size-full overflow-visible">
+        <path d={down > 0 ? "M0 0C60 0 40 100 100 100" : "M0 100C60 100 40 0 100 0"} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+      </svg>
+      <span className={`${head} ${down > 0 ? "bottom-0 translate-y-1/2" : "top-0 -translate-y-1/2"}`} />
+    </span>
+  );
+}
+
+/** The steps of a run. GitHub has an arrow to each service, and those are stacked in the last column. */
+export function Flow({ run, repo, line = true }: { run: Run; /** For kept runs that don't say where they went. */ repo?: Repo; /** Whether to say underneath what's going on. */ line?: boolean }) {
+  const steps = stepsOf({ ...run, services: servicesOf(run, repo) }, passedOf(run));
+  const rows = Math.max(1, steps.filter((s) => s.fans).length);
+  const path = steps.filter((s) => !s.fans).length;
+  const said = line && lineOf(run);
   return (
     <div>
-      <ol className="flex" aria-label="Progress">
-        {steps.map(({ name, state }, i) => (
-          <li key={name} aria-current={state === "now" ? "step" : undefined} className="relative flex max-w-32 min-w-0 flex-1 flex-col items-center gap-1">
-            {i > 0 && (
-              <span aria-hidden className={`absolute top-3.5 right-[calc(50%+1.2rem)] left-[calc(-50%+1.2rem)] h-0.5 -translate-y-1/2 ${state === "todo" ? "text-line" : "text-ok"} bg-current`}>
-                <span className="absolute top-1/2 right-0 size-2 -translate-y-1/2 rotate-45 border-t-2 border-r-2 border-current" />
+      <ol className={`grid gap-y-2 ${rows > 1 ? "auto-rows-[3.25rem]" : ""}`} style={{ gridTemplateColumns: `repeat(${path + (steps.length > path ? 1 : 0)}, minmax(0, 6rem))` }} aria-label="Progress">
+        {steps.map(({ name, state, fans }, i) => {
+          const middle = ((rows - 1) * PITCH) / 2;
+          return (
+            <li key={name} aria-current={state === "now" ? "step" : undefined} className="relative flex min-w-0 flex-col items-center gap-1 self-start"
+              style={fans ? { gridColumn: path + 1, gridRow: i - path + 1 } : { gridColumn: i + 1, gridRow: `1 / span ${rows}`, marginTop: `${middle}rem` }}>
+              {(fans ? path : i) > 0 && <Edge state={state} down={fans ? (i - path) * PITCH - middle : 0} />}
+              <span aria-hidden className={`grid size-7 place-items-center rounded-full border-2 ${LOOK[state]}`}>
+                {state === "done" ? <Check className="size-4" /> : state === "failed" ? <X className="size-4" /> : state === "stopped" ? <Square className="size-3" /> : state === "now" ? <span className="pulsing size-2.5 rounded-full bg-go-ink" /> : null}
               </span>
-            )}
-            <span aria-hidden className={`grid size-7 place-items-center rounded-full border-2 ${LOOK[state]}`}>
-              {state === "done" ? <Check className="size-4" /> : state === "failed" ? <X className="size-4" /> : state === "stopped" ? <Square className="size-3" /> : state === "now" ? <span className="pulsing size-2.5 rounded-full bg-go-ink" /> : null}
-            </span>
-            <span className={`text-center text-sm leading-tight ${state === "now" ? "font-semibold" : state === "failed" ? "font-semibold text-bad" : state === "done" ? "font-medium" : "text-soft"}`}>{name}<span className="sr-only">, {SAID[state]}</span></span>
-          </li>
-        ))}
+              <span className={`text-center text-sm leading-tight ${state === "now" ? "font-semibold" : state === "failed" ? "font-semibold text-bad" : state === "done" ? "font-medium" : "text-soft"}`}>{name}<span className="sr-only">, {SAID[state]}</span></span>
+            </li>
+          );
+        })}
       </ol>
-      {part && run.state === "running" && <p className="mt-2 text-sm text-soft">{part}…</p>}
-      {part && run.state === "failed" && <p className="mt-2 text-sm text-bad">Failed at: {part[0].toLowerCase() + part.slice(1)}</p>}
+      {said && <p className={`mt-2 text-sm ${run.state === "failed" ? "text-bad" : "text-soft"}`}>{said}</p>}
     </div>
   );
 }

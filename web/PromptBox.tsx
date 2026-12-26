@@ -1,19 +1,11 @@
 import { AtSign, FileText, Paperclip, X } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Command } from "../server/files.ts";
 import type { Attached } from "../server/types.ts";
 import { api } from "./api.ts";
+import { change, read, remember, sentBefore, uploading, uploads, watch } from "./drafts.ts";
 
 /* ---------- What's being written ---------- */
-
-const KEPT = "launchpad-prompts";
-const sentBefore = (): string[] => {
-  try {
-    return JSON.parse(localStorage.getItem(KEPT) ?? "[]");
-  } catch {
-    return [];
-  }
-};
 
 async function send(method: string, url: string, body: Blob) {
   const r = await fetch(url, { method, headers: { "x-launchpad": "1" }, body }).catch(() => Promise.reject(new Error("Launchpad isn't running. Open it again to continue.")));
@@ -36,37 +28,50 @@ async function smaller(file: File): Promise<Blob | null> {
   return new Promise((done) => canvas.toBlob(done, "image/jpeg", 0.88));
 }
 
-export function useDraft(initial = "") {
-  const [text, setText] = useState(initial);
-  const [files, setFiles] = useState<Attached[]>([]);
-  const [uploading, setUploading] = useState(0);
+/** What's in one box, kept under `key` until it's sent. `picks` are the choices made with it; `fixed` ones win over what was kept. */
+export function useDraft(key: string, fixed: Record<string, string> = {}) {
+  const { text, files } = useSyncExternalStore(watch, () => read(key));
+  const busy = useSyncExternalStore(watch, () => uploads(key));
+  const [picks, setPicks] = useState(() => ({ ...read(key).picks, ...fixed }));
+  const latest = useRef(picks); // an upload can finish after a choice changed
   const [error, setError] = useState("");
+  // Unused attachments are deleted after a day.
+  useEffect(() => {
+    for (const { id } of read(key).files) {
+      fetch(`/api/files/${id}`, { cache: "no-store" }).then((r) => (r.body?.cancel().catch(() => {}), (r.status === 400 || r.status === 404) && drop(id)), () => {});
+    }
+  }, [key]);
+  const drop = (id: string) => change(key, (d) => ({ ...d, files: d.files.filter((f) => f.id !== id) }));
+  const pick = (more: Record<string, string>) => {
+    setPicks((latest.current = { ...latest.current, ...more }));
+    change(key, (d) => ({ ...d, picks: latest.current }));
+  };
   const add = async (list: File[]) => {
     setError("");
-    setUploading((n) => n + list.length);
+    uploading(key, list.length);
     for (const file of list) {
       try {
         const { file: saved } = (await send("POST", `/api/files?name=${encodeURIComponent(file.name || "pasted.png")}`, file)) as { file: Attached };
         const view = await smaller(file);
         if (view) await send("PUT", `/api/files/${saved.id}/view`, view);
-        setFiles((old) => [...old, saved].slice(0, 20));
+        change(key, (d) => ({ text: d.text, files: [...d.files, saved].slice(0, 20), picks: { ...latest.current, ...d.picks } }));
       } catch (e) {
         setError((e as Error).message);
       } finally {
-        setUploading((n) => n - 1);
+        uploading(key, -1);
       }
     }
   };
   return {
-    text, setText, files, uploading, error, setError, add,
-    remove: (id: string) => setFiles((old) => old.filter((f) => f.id !== id)),
+    text, files, uploading: busy, error, setError, add, picks, pick,
+    setText: (to: string) => change(key, (d) => ({ ...d, text: to, picks: latest.current })),
+    remove: drop,
     ids: files.map((f) => f.id),
     empty: !text.trim() && !files.length,
     /** After sending: remembers the words for the up arrow and starts afresh. */
     clear() {
-      if (text.trim()) localStorage.setItem(KEPT, JSON.stringify([text.trim(), ...sentBefore().filter((t) => t !== text.trim())].slice(0, 50)));
-      setText("");
-      setFiles([]);
+      if (text.trim()) remember(text.trim());
+      change(key, (d) => ({ ...d, text: "", files: [] }));
     },
   };
 }
@@ -79,12 +84,12 @@ export function Files({ files, onRemove }: { files: Attached[]; onRemove?: (id: 
   return (
     <ul className="flex flex-wrap gap-2" aria-label="Attachments">
       {files.map((f) => (
-        <li key={f.id} className="flex h-11 max-w-60 items-center gap-2 rounded-md border border-line bg-panel pr-2 pl-1 text-sm">
-          <a href={`/api/files/${f.id}`} target="_blank" rel="noreferrer" className="flex min-w-0 items-center gap-2" title={f.name}>
+        <li key={f.id} className="flex h-11 max-w-60 items-center gap-2 rounded-md border border-line bg-panel pr-1 pl-1 text-sm">
+          <a href={`/api/files/${f.id}`} target="_blank" rel="noreferrer" className="flex min-w-0 items-center gap-2 pr-1 hover:underline" title={f.name}>
             {f.type.startsWith("image/") ? <img src={`/api/files/${f.id}`} alt="" className="size-9 rounded object-cover" /> : <FileText className="mx-2 size-5 shrink-0 text-soft" />}
             <span className="truncate">{f.name}</span>
           </a>
-          {onRemove && <button className="grid size-6 shrink-0 place-items-center rounded hover:bg-sunk" aria-label={`Remove ${f.name}`} onClick={() => onRemove(f.id)}><X className="size-4" /></button>}
+          {onRemove && <button className="grid size-9 shrink-0 place-items-center rounded-md hover:bg-sunk" aria-label={`Remove ${f.name}`} onClick={() => onRemove(f.id)}><X className="size-4" /></button>}
         </li>
       ))}
     </ul>

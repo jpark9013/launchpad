@@ -1,5 +1,5 @@
-import { Pause, Play, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Ellipsis, Pause, Play, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, useAction, type HostedService, type LiveRepo } from "./api.ts";
 import { Dot, Err } from "./bits.tsx";
 
@@ -34,18 +34,37 @@ function useServices(repo: LiveRepo, again: () => Promise<void>) {
   return { linked, paused, running: linked.filter((s) => !paused.includes(s)), change, doing, error, off: busy || repo.busy };
 }
 
-/** Pause and Remove for the whole app, at the top of its page. */
-export function PowerButtons({ repo, again }: { repo: LiveRepo; again: () => Promise<void> }) {
+/** What's seldom wanted, out of the way until asked for. */
+function More({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDetailsElement>(null);
+  const close = () => void (box.current && (box.current.open = false));
+  useEffect(() => {
+    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && close();
+    document.addEventListener("pointerdown", away);
+    window.addEventListener("blur", close); // a click in the preview is only noticed this way
+    return () => (document.removeEventListener("pointerdown", away), window.removeEventListener("blur", close));
+  }, []);
+  return (
+    <details ref={box} className="relative -ml-2" onKeyDown={(e) => e.key === "Escape" && (close(), box.current!.querySelector("summary")!.focus())} onBlur={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && close()}>
+      <summary className="tool list-none" aria-label="More" title="More"><Ellipsis className="size-4" /></summary>
+      <div className="menu max-sm:left-0 sm:right-0" onClick={close}>{children}</div>
+    </details>
+  );
+}
+
+/** Pause and Remove for the whole app, in a menu at the top of its page with whatever else belongs there. Resume is a button, since it's what a paused app needs. */
+export function PowerButtons({ repo, again, children }: { repo: LiveRepo; again: () => Promise<void>; children?: ReactNode }) {
   const s = useServices(repo, again);
   const [removing, setRemoving] = useState(false);
   if (!s.linked.length) return null;
-  const on = s.running.length > 0 && !s.paused.length;
   return (
     <>
-      <button className="btn" disabled={s.off} title={on ? "Takes it offline and keeps everything. Resume any time." : "Puts it back online"} onClick={() => void s.change(on ? "pause" : "resume", on ? s.linked : s.paused)}>
-        {on ? <Pause className="size-4" /> : <Play className="size-4" />} {s.doing || (on ? "Pause" : "Resume")}
-      </button>
-      <button className="btn text-bad" disabled={s.off} title="Deletes it from Vercel, GitHub and so on. Asks first." onClick={() => setRemoving(true)}><Trash2 className="size-4" /> Remove</button>
+      <More>
+        {children}
+        {!s.paused.length && <button disabled={s.off} title="Takes it offline and keeps everything. Resume any time." onClick={() => void s.change("pause", s.linked)}><Pause className="size-4" /> Pause</button>}
+        <button className="text-bad" disabled={s.off} title="Deletes it from Vercel, GitHub and so on. Asks first." onClick={() => setRemoving(true)}><Trash2 className="size-4" /> Remove</button>
+      </More>
+      {s.doing ? <span role="status" className="text-soft">{s.doing}</span> : s.paused.length > 0 && <button className="btn" disabled={s.off} title="Puts it back online" onClick={() => void s.change("resume", s.paused)}><Play className="size-4" /> Resume</button>}
       {s.error && <div className="w-full whitespace-pre-line"><Err>{s.error}</Err></div>}
       {removing && <Remove repo={repo} linked={s.linked} close={() => setRemoving(false)} remove={(which) => (setRemoving(false), void s.change("remove", which))} />}
     </>
@@ -70,7 +89,7 @@ function Remove({ repo, linked, close, remove }: { repo: LiveRepo; linked: Hoste
             <li key={s}>
               <label className="flex items-start gap-3">
                 <input type="checkbox" className="mt-1 size-4 accent-ink" checked={which.includes(s)} onChange={(e) => setWhich(e.target.checked ? [...which, s] : which.filter((x) => x !== s))} />
-                <span><span className="font-medium">{ABOUT[s].label}</span><span className="block text-soft">{ABOUT[s].loses(repo)}</span></span>
+                <span><span className="font-medium">{ABOUT[s].label}</span><span className="mt-0.5 block text-soft">{ABOUT[s].loses(repo)}</span></span>
               </label>
             </li>
           ))}

@@ -163,7 +163,7 @@ async function leave() {
     const state = await fetch(`${origin}/api/state`, { headers: { cookie: `launchpad=${token}` }, signal: AbortSignal.timeout(3000) }).then((r) => r.json(), () => null);
     const working = /** @type {{state: string}[]} */ (state?.runs ?? []).filter((r) => r.state === "running").length;
     if (working) {
-      const { response } = await dialog.showMessageBox({ type: "warning", message: working === 1 ? "A run is still going." : `${working} runs are still going.`, detail: `${reopen ? "Restarting to update" : "Quitting"} stops it. The files changed so far are kept.`, buttons: ["Keep working", reopen ? "Update anyway" : "Quit anyway"], defaultId: 0, cancelId: 0 });
+      const { response } = await dialog.showMessageBox({ type: "warning", message: working === 1 ? "A run is still going." : `${working} runs are still going.`, detail: `${reopen ? "Restarting to update" : "Quitting"} interrupts it. What you asked for carries on when Launchpad opens again, from the files as they are now.`, buttons: ["Keep working", reopen ? "Update anyway" : "Quit anyway"], defaultId: 0, cancelId: 0 });
       if (response === 0) return (reopen = false), child.send({ updateProblem: "" }), show();
     }
   }

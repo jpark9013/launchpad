@@ -55,7 +55,7 @@ async function outage(id: string) {
   if (Date.now() - r.downAt < (QUICK ? 0 : 2 * MIN)) return;
   r = await refresh(id);
   const seen = trouble(r);
-  if (!seen || !settings.get("autoDebug", true) || going() >= 3 || !(await online(r))) return;
+  if (!seen || !settings.get("autoDebug", true) || !(await online(r))) return;
   start({ mode: "ship", repoId: id, prompt: `${r.name} stopped working`, auto: "debug", debug: true, cap: UNWATCHED, outage: { seen, again: Date.now() - (r.fixedAt ?? 0) < 24 * HOUR } });
   repos.update(id, { up: false, downAt: null, fixedAt: Date.now() });
 }

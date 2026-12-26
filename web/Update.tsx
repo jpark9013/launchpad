@@ -4,7 +4,7 @@ import type { UpdateState } from "../server/types.ts";
 import { api, useAction, usePoll } from "./api.ts";
 import { Err, Section } from "./bits.tsx";
 
-export interface About { version: string; build: string; automatic: boolean; update: UpdateState }
+export interface About { version: string; build: string; automatic: boolean; update: UpdateState; /** It waits for what's running. */ queued: boolean }
 
 /** What this copy is and what's newer. Reloads the page once Launchpad has come back as something else. */
 export function useAbout() {
@@ -18,13 +18,20 @@ export function useAbout() {
   return { about: data, reload };
 }
 
-export function UpdateButton({ update: u }: { update: UpdateState }) {
+export function UpdateButton({ about: { update: u, queued }, reload }: { about: About; reload: () => Promise<void> }) {
   const { busy, error, act } = useAction();
   const [leaving, setLeaving] = useState(false);
   if (u.stage === "none" || u.stage === "problem") return null;
   if (u.stage === "downloading") return <p className="text-center text-sm text-soft" role="status">Downloading {u.version}, {u.percent}%</p>;
+  if (queued) return (
+    <div className="space-y-1 text-sm">
+      <p role="status">Launchpad updates when everything running has finished.</p>
+      <button className="link min-h-9" disabled={busy} onClick={() => void act(async () => (await api("DELETE", "/api/update"), await reload()))}>Don't update yet</button>
+      <Err>{error}</Err>
+    </div>
+  );
   const go = () => act(async () => {
-    await api("POST", "/api/update");
+    if ((await api<{ queued: boolean }>("POST", "/api/update")).queued) return void (await reload());
     setLeaving(true);
     setTimeout(() => setLeaving(false), 90_000); // the person may have chosen to go on working
   });
@@ -41,7 +48,7 @@ export function UpdateButton({ update: u }: { update: UpdateState }) {
 export function Updates() {
   const { about, reload } = useAbout();
   const { busy, error, act } = useAction();
-  if (!about) return null;
+  if (!about) return <Section title="Updates"><p className="text-soft">Loading…</p></Section>;
   const u = about.update;
   return (
     <Section title="Updates">
@@ -49,12 +56,12 @@ export function Updates() {
         <p>{u.stage === "problem" ? u.problem : u.stage === "none" ? `Version ${about.version} is the newest.` : `You have ${about.version}. ${u.version ? `Version ${u.version}` : "A newer version"} is ${u.stage === "ready" ? "ready" : "out"}.`}</p>
         {u.stage === "none" || u.stage === "problem"
           ? <button className="btn" disabled={busy} onClick={() => void act(async () => (await api("POST", "/api/update/check"), await reload()))}>{busy ? "Checking…" : "Check now"}</button>
-          : <UpdateButton update={u} />}
+          : <UpdateButton about={about} reload={reload} />}
       </div>
-      <Err>{error}</Err>
+      <div className="mt-2 empty:hidden"><Err>{error}</Err></div>
       <label className="mt-4 flex items-start gap-3">
         <input type="checkbox" className="mt-1 size-4 accent-ink" checked={about.automatic} disabled={busy} onChange={(e) => void act(async () => (await api("PUT", "/api/prefs", { autoUpdate: e.target.checked }), await reload()))} />
-        <span><span className="font-medium">Update by itself</span><span className="block max-w-prose text-soft">Downloads new versions in the background and puts them in place when you quit, or right away when you press Restart to update.</span></span>
+        <span><span className="font-medium">Update by itself</span><span className="mt-0.5 block max-w-prose text-soft">Downloads new versions in the background and puts them in place when you quit, or right away when you press Restart to update.</span></span>
       </label>
     </Section>
   );

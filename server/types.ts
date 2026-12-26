@@ -243,10 +243,19 @@ export interface Run {
   follows?: string;
   /** The run that stopped part-way and is carried on here, and what else was chosen when sending this one. */
   resumes?: string;
-  asked?: { priority?: Choice; agents?: number; manual?: { model: string; provider: Provider; effort?: Effort }; cap?: number | null; access?: Access; kind?: Kind };
+  asked?: { priority?: Choice; agents?: number; manual?: { model: string; provider: Provider; effort?: Effort }; cap?: number | null; access?: Access; kind?: Kind; debug?: boolean };
+  /** Launchpad was closed in an orderly way while this was going. */
+  closed?: boolean;
   state: RunState;
   stage: Stage | null;
   stages: Stage[];
+  /** The stages it got to, and what the current one is doing. Runs from before these were kept have neither. */
+  passed?: Stage[];
+  doing?: string;
+  /** Where it puts the app: GitHub, then each service that gets it from there. */
+  services?: HostedService[];
+  /** The commit it put online. */
+  commit?: string;
   route: Route | null;
   startedAt: number;
   finishedAt: number | null;
@@ -262,7 +271,7 @@ export interface Run {
   changed: string[];
   team?: TeamMember[];
   notes?: Note[];
-  /** The run that took over whatever was added too late for this one. */
+  /** The run that took over whatever was added too late for this one, or all of it when Launchpad closed. */
   next?: string;
   undone: boolean;
   needs: string[];

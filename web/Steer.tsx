@@ -7,7 +7,7 @@ import { Files, PromptBox, useDraft } from "./PromptBox.tsx";
 
 /** Adding to a run, or rewording it, while it works. */
 export function Steer({ run, onChange }: { run: Run; onChange: () => unknown }) {
-  const draft = useDraft();
+  const draft = useDraft(`run:${run.id}`);
   const [rewording, setRewording] = useState(false);
   const { busy, error, act } = useAction();
   if (run.state !== "running" || run.mode === "ship") return null;
@@ -41,7 +41,7 @@ function Waiting({ run, note, onChange }: { run: Run; note: Note; onChange: () =
   const url = `/api/runs/${run.id}/notes/${note.id}`;
   if (editing) return <li className="p-3"><Reword text={note.text} label="What you added" onCancel={() => setEditing(false)} onSave={async (text) => (await api("PUT", url, { text }), setEditing(false), await onChange())} /></li>;
   return (
-    <li className="flex items-start gap-3 px-4 py-2.5">
+    <li className="flex items-start gap-3 py-2.5 pr-2 pl-4">
       <div className="min-w-0 flex-1 space-y-1.5">
         <span className="text-sm text-soft">{note.kind === "edit" ? "New wording, not read yet" : "Not read yet"}</span>
         {note.text && <p className="line-clamp-4 break-words whitespace-pre-wrap">{note.text}</p>}

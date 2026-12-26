@@ -1,7 +1,7 @@
 import { Activity, Columns2, FolderInput, Plus, Settings2, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { usePoll, WEB, type Connections, type LiveRepo, type Run } from "./api.ts";
-import { AppList, Waiting, waiting } from "./AppList.tsx";
+import { AppList, Unsent, Waiting, waiting } from "./AppList.tsx";
 import { Chats, chatsWith } from "./Chats.tsx";
 import { hasModel, Home } from "./Home.tsx";
 import { Import } from "./Import.tsx";
@@ -40,7 +40,7 @@ export function App() {
     const t = setTimeout(() => void links.reload(), 3000);
     return () => clearTimeout(t);
   }, [links.data]);
-  const { about } = useAbout();
+  const { about, reload: lookAgain } = useAbout();
   const [, page, id] = route.split("/");
 
   // Says so when something finishes while you're looking at something else.
@@ -84,8 +84,8 @@ export function App() {
       <nav className="flex flex-col border-line max-md:border-b md:sticky md:top-0 md:h-dvh md:border-r" aria-label="Repos">
         <div className="flex items-center gap-2.5 px-4 pt-4 pb-3">
           <img src="/icon.svg" alt="" className="size-7" />
-          <a href="#/" className="text-lg font-semibold tracking-tight">Launchpad</a>
-          <a href="#/settings" className="ml-auto grid size-9 place-items-center rounded-md hover:bg-sunk" aria-label="Settings">
+          <a href="#/" className="flex min-h-9 items-center text-lg font-semibold tracking-tight">Launchpad</a>
+          <a href="#/settings" aria-current={page === "settings" ? "page" : undefined} className="tool ml-auto aria-[current=page]:bg-sunk" aria-label="Settings">
             <Settings2 className="size-4.5" />
           </a>
         </div>
@@ -107,21 +107,21 @@ export function App() {
           {s.own && (
             <li className="shrink-0">
               <a href={`#/repo/${s.own.id}`} aria-current={at === s.own.id ? "page" : undefined} className="flex min-h-9 items-center gap-2 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
-                <Wrench className="size-4 shrink-0" /> <span className="whitespace-nowrap">Edit Launchpad</span><Waiting n={waiting(s.own)} />
+                <Wrench className="size-4 shrink-0" /> <span className="flex-1 whitespace-nowrap">Edit Launchpad</span><Unsent id={s.own.id} /><Waiting n={waiting(s.own)} />
               </a>
             </li>
           )}
           <li className="max-md:contents"><AppList repos={s.repos} folders={s.folders} icons={s.folderIcons} at={at} onChange={reload} /></li>
         </ul>
         <div className="space-y-2 p-3 max-md:hidden">
-          {about && <UpdateButton update={about.update} />}
+          {about && <UpdateButton about={about} reload={lookAgain} />}
           {s.fix && <a href={s.fix} target="_blank" rel="noreferrer" className="btn w-full text-center whitespace-normal">Launchpad wrote a fix for itself. Look it over</a>}
           <a href="#/import" className="btn w-full"><FolderInput className="size-4" /> Import a repo</a>
           {about && <p className="text-center text-sm text-soft">Version {about.version}</p>}
         </div>
       </nav>
       <main className="min-w-0">
-        {state.error && <p role="alert" className="border-b border-line bg-panel px-6 py-2 text-bad">{state.error}</p>}
+        {state.error && <p role="alert" className="border-b border-line bg-panel px-5 py-2 text-bad md:px-8">{state.error}</p>}
         {at && at === s.own?.id && !(WEB && !hasModel(c)) ? (
           <OwnPage key={at} id={at} runId={shown} connections={c} onChange={reload} />
         ) : at && !(WEB && !hasModel(c)) ? (

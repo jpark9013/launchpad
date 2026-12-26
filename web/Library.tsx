@@ -12,14 +12,14 @@ export function Library() {
         <ul className="divide-y divide-line rounded-lg border border-line bg-panel">
           {data.pieces.map((p) => (
             <li key={p.name} className="px-4 py-3">
-              <p className="font-medium">{p.name}</p>
-              <p className="max-w-prose text-soft">{p.about}</p>
-              <p className="text-sm text-soft">{p.usedBy.length ? `Used by ${p.usedBy.join(", ")}` : "No app uses it yet"}</p>
+              <p className="font-medium break-words">{p.name}</p>
+              <p className="mt-0.5 max-w-prose text-soft">{p.about}</p>
+              <p className="mt-1 text-sm text-soft">{p.usedBy.length ? `Used by ${p.usedBy.join(", ")}` : "No app uses it yet"}</p>
             </li>
           ))}
         </ul>
       ) : <p className="text-soft">{loadError || (data ? "Nothing here yet." : "Loading…")}</p>}
-      {!WEB && <button className="link mt-3" onClick={() => void act(() => api("POST", "/api/library/open"))}>Show the folder</button>}
+      {!WEB && <button className="link mt-2 min-h-9" onClick={() => void act(() => api("POST", "/api/library/open"))}>Show the folder</button>}
       <Err>{error}</Err>
     </Section>
   );
