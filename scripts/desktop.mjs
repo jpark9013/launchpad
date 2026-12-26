@@ -39,6 +39,8 @@ async function fetchNode() {
   writeFileSync(path.join(out, `.${name}`), "");
 }
 
+// Pull requests are otherwise left unsigned, and an unsigned copy refuses to update. The signature has no secret in it.
+process.env.CSC_FOR_PULL_REQUEST = "true";
 await fetchNode();
 // Not into dist/: a Launchpad running from this folder is serving that.
 execFileSync(process.execPath, [path.join(root, "node_modules/vite/bin/vite.js"), "build", "--logLevel", "warn", "--outDir", path.join(work, "dist")], { cwd: root, stdio: "inherit" });
