@@ -46,7 +46,7 @@ Computer opponents are ordinary code in the game, never an AI model, so nobody h
 ## Your list of apps
 
 - **Ready to ship.** A yellow number beside an app counts its changes that aren't online yet: commits since it was last shipped, plus one for uncommitted files. The total is on the Dock icon, and Launchpad notifies you when an app becomes ready while you're elsewhere. An app that was never online has no number.
-- **Folders.** Press the folder button next to **Apps**, then drag apps onto it, or choose the folder in the app's **Options**. A closed folder shows its apps' total. Click the icon next to a folder name to change it or go back to Automatic. Removing a folder keeps its apps.
+- **Folders.** Press the folder button next to **Apps**, then press **+** on the folder and tick its apps. You can also drag apps onto it, or choose the folder in the app's **Options**. A closed folder shows its apps' total. Click the folder picture next to a name to change it or go back to Automatic. Removing a folder keeps its apps.
 - **Icons.** An app shows its own icon if it has one, otherwise one that suits its name. Choose another in **Options**.
 
 ## What happens on "Build and launch"

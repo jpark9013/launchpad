@@ -1,4 +1,4 @@
-import { ChevronRight, FolderPlus, Pencil, Trash2 } from "lucide-react";
+import { ChevronRight, FolderPlus, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState, useSyncExternalStore, type DragEvent } from "react";
 import { api, useAction, type LiveRepo } from "./api.ts";
 import { AppIcon, FolderIcon, IconChoice } from "./AppIcon.tsx";
@@ -26,11 +26,29 @@ export const waiting = (r: LiveRepo) => (r.busy || r.paused?.length ? 0 : (r.sta
 
 export const inFolder = (repos: LiveRepo[], folders: string[], f: string | null) => repos.filter((r) => (f ? r.folder === f : !r.folder || !folders.includes(r.folder)));
 
-/** The apps in the menu, by folder. Drag one onto a folder, or choose its folder under Options. */
+/** Every app, ticked if it's in the folder. */
+export function FolderApps({ name, repos, folders, move }: { name: string; repos: LiveRepo[]; folders: string[]; move: (id: string, folder: string | null) => void }) {
+  if (!repos.length) return <p className="px-1 text-sm text-soft">No apps yet.</p>;
+  return (
+    <fieldset>
+      <legend className="px-1 pb-1 text-sm text-soft">Apps in this folder</legend>
+      {repos.map((r) => (
+        <label key={r.id} className="flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-1 hover:bg-sunk">
+          <input type="checkbox" className="size-4 shrink-0 accent-ink" checked={r.folder === name} onChange={(e) => move(r.id, e.target.checked ? name : null)} />
+          <span className="min-w-0 flex-1 truncate" title={r.name}>{r.name}</span>
+          {r.folder && r.folder !== name && folders.includes(r.folder) && <span className="max-w-20 shrink-0 truncate text-sm text-soft">in {r.folder}</span>}
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+/** The apps in the menu, by folder. Press + on a folder, drag an app onto it, or choose its folder under Options. */
 export function AppList({ repos, folders, icons, at, onChange }: { repos: LiveRepo[]; folders: string[]; icons: Record<string, string>; at: string; onChange: () => void }) {
   const [closed, setClosed] = useState(closedNow);
   const [naming, setNaming] = useState<string | null>(null); // "" is a new one
   const [picking, setPicking] = useState<string | null>(null);
+  const [adding, setAdding] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const { busy, error, act } = useAction();
   const toggle = (f: string) => {
@@ -43,6 +61,7 @@ export function AppList({ repos, folders, icons, at, onChange }: { repos: LiveRe
     if (to.trim() && to.trim() !== was) void act(async () => (await (was ? api("PATCH", "/api/folders", { name: was, to }) : api("POST", "/api/folders", { name: to })), onChange()));
   };
   const remove = (f: string) => confirm(`Remove the folder ${f}? Its apps stay, outside any folder.`) && void act(async () => (await api("DELETE", "/api/folders", { name: f }), onChange()));
+  const move = (id: string, folder: string | null) => void act(async () => (await api("PATCH", `/api/repos/${id}`, { folder }), onChange()));
   const drop = (f: string | null) => ({
     onDragOver: (e: DragEvent) => e.dataTransfer.types.includes(DRAG) && (e.preventDefault(), setOver(f ?? "")),
     onDragLeave: () => setOver(null),
@@ -50,7 +69,7 @@ export function AppList({ repos, folders, icons, at, onChange }: { repos: LiveRe
       e.preventDefault();
       setOver(null);
       const id = e.dataTransfer.getData(DRAG);
-      if (id) void act(async () => (await api("PATCH", `/api/repos/${id}`, { folder: f }), onChange()));
+      if (id) move(id, f);
     },
   });
   // Not a component: made anew on each poll, it would lose what's being typed.
@@ -90,15 +109,16 @@ export function AppList({ repos, folders, icons, at, onChange }: { repos: LiveRe
             <div className="group flex items-center max-md:hidden">
               {naming === f ? nameBox(f) : (
                 <>
-                  <button className="grid size-9 shrink-0 place-items-center rounded-md hover:bg-sunk" title="Change folder icon" aria-label={`Change icon for ${f}`} aria-expanded={picking === f} onClick={() => setPicking(picking === f ? null : f)}><FolderIcon name={f} icon={icon ?? undefined} /></button>
+                  <button className="grid size-9 shrink-0 place-items-center rounded-md hover:bg-sunk" title="Change folder icon" aria-label={`Change icon for ${f}`} aria-expanded={picking === f} onClick={() => (setAdding(null), setPicking(picking === f ? null : f))}><FolderIcon name={f} icon={icon ?? undefined} /></button>
                   <button aria-expanded={open} onClick={() => toggle(f)} className="flex min-h-9 min-w-0 flex-1 items-center gap-1 rounded-md pr-1 text-left font-medium hover:bg-sunk">
                     <ChevronRight className={`size-4 shrink-0 ${open ? "rotate-90" : ""}`} /><span className="truncate">{f}</span>
                     {!open && <Waiting n={mine.reduce((n, r) => n + waiting(r), 0)} />}
                   </button>
-                  <span className="hidden shrink-0 group-focus-within:flex group-hover:flex [&>button]:grid [&>button]:size-9 [&>button]:place-items-center [&>button]:rounded-md [&>button]:hover:bg-sunk">
+                  <span className="hidden shrink-0 group-focus-within:flex group-hover:flex [&>button]:grid [&>button]:h-9 [&>button]:w-7 [&>button]:place-items-center [&>button]:rounded-md [&>button]:hover:bg-sunk">
                     <button aria-label={`Rename ${f}`} title="Rename" onClick={() => setNaming(f)}><Pencil className="size-3.5" /></button>
                     <button aria-label={`Remove the folder ${f}`} title="Remove the folder" onClick={() => remove(f)}><Trash2 className="size-3.5" /></button>
                   </span>
+                  <button className="grid size-9 shrink-0 place-items-center rounded-md text-soft hover:bg-sunk hover:text-ink" aria-label={`Add apps to ${f}`} title="Add apps" aria-expanded={adding === f} onClick={() => (setPicking(null), setAdding(adding === f ? null : f))}><Plus className="size-4" /></button>
                 </>
               )}
             </div>
@@ -109,9 +129,12 @@ export function AppList({ repos, folders, icons, at, onChange }: { repos: LiveRe
                 onChange();
               })} />
             </div>}
-            <ul className={`max-md:contents md:pl-4 ${open ? "" : "md:hidden"}`}>
+            {adding === f && <div className="my-1 max-h-60 overflow-y-auto rounded-md border border-line bg-panel p-2 max-md:hidden" onKeyDown={(e) => e.key === "Escape" && setAdding(null)}>
+              <FolderApps name={f} repos={repos} folders={folders} move={move} />
+            </div>}
+            <ul className={`max-md:contents md:ml-4.5 md:border-l md:border-line md:pl-2 ${open ? "" : "md:hidden"}`}>
               {mine.map(row)}
-              {!mine.length && <li className="px-2 pb-1 text-sm text-soft max-md:hidden">Drag an app here</li>}
+              {!mine.length && <li className="px-2 pb-1 text-sm text-soft max-md:hidden">Empty. Press + or drag an app here.</li>}
             </ul>
           </section>
         );
