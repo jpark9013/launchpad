@@ -10,7 +10,7 @@ import { streamSSE } from "hono/streaming";
 import QRCode from "qrcode";
 import { z } from "zod";
 import { analyze } from "./analyze.ts";
-import { DATA_DIR, DESKTOP, DIST, HOST, PORT } from "./config.ts";
+import { DATA_DIR, DESKTOP, DIST, HOST, PORT, WEB } from "./config.ts";
 import { availableProviders, connect, connections, disconnect, finishSignIn, KEYS } from "./connections.ts";
 import { events, parentDir, repos, runs, settings } from "./db.ts";
 import { faults, noteFault } from "./faults.ts";
@@ -19,6 +19,7 @@ import * as vercel from "./deploy/vercel.ts";
 import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, trackedAndNew } from "./git.ts";
 import { commands, dataOf, findFile, MAX_FILE, saveFile, saveView, sweepFiles } from "./files.ts";
 import { FREE_DAILY, FREE_KEY, freeAi, setDaily, startFreeAi, stopFreeAi } from "./freeai.ts";
+import { gate, justProved, sessionOf } from "./gate.ts";
 import { iconOf } from "./icon.ts";
 import { forEveryApp } from "./instructions.ts";
 import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
@@ -49,8 +50,10 @@ if (!existsSync(tokenFile)) writeFileSync(tokenFile, randomBytes(32).toString("h
 const token = readFileSync(tokenFile, "utf8").trim();
 const valid = (t: string | undefined) => t !== undefined && t.length === token.length && timingSafeEqual(Buffer.from(t), Buffer.from(token));
 
-const origin = `http://${HOST}:${PORT}`;
+const origin = WEB ?? `http://${HOST}:${PORT}`;
 const app = new Hono();
+// Fly.io asks this under another name, and only wants to know that there's an answer.
+if (WEB) app.get("/health", (c) => c.text("ok"));
 
 app.onError((e, c) => {
   if (!(e instanceof z.ZodError)) noteFault(`${c.req.method} ${c.req.path.replace(/\/[0-9a-f-]{8,}/g, "/:id")}`, e);
@@ -60,9 +63,9 @@ app.onError((e, c) => {
 
 app.use(async (c, next) => {
   // Exact host stops DNS rebinding; origin and custom header stop other sites and other local apps.
-  if (c.req.header("host") !== `${HOST}:${PORT}`) return c.text("Wrong host.", 421);
+  if (c.req.header("host") !== new URL(origin).host) return c.text("Wrong host.", 421);
   const from = c.req.header("origin");
-  if (from && from !== origin) return c.text("Wrong origin.", 403);
+  if ((from || (WEB && c.req.method !== "GET" && c.req.method !== "HEAD")) && from !== origin) return c.text("Wrong origin.", 403);
   if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("x-launchpad") !== "1") return c.text("Missing header.", 403);
   c.header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src https: http:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   c.header("X-Content-Type-Options", "nosniff");
@@ -70,6 +73,7 @@ app.use(async (c, next) => {
   // Otherwise a window can go on showing an older version's screens after an update. Files in assets are named after their contents.
   if (!c.req.path.startsWith("/assets/")) c.header("Cache-Control", "no-store");
 
+  if (WEB) return online(c, next);
   const key = c.req.query("k");
   if (key !== undefined) {
     if (valid(key)) setCookie(c, "launchpad", token, { httpOnly: true, sameSite: "Strict", path: "/", maxAge: 60 * 60 * 24 * 90 });
@@ -82,12 +86,39 @@ app.use(async (c, next) => {
   await next();
 });
 
+/** On the internet: the owner's passkey, then their own AI, before anything can be done. See gate.ts. */
+let lastUse = Date.now();
+async function online(c: Context, next: () => Promise<void>) {
+  const { path: to, method } = c.req;
+  if (WEB!.startsWith("https:")) c.header("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
+  c.header("Cross-Origin-Opener-Policy", "same-origin");
+  c.header("X-Robots-Tag", "noindex");
+  const session = sessionOf(c);
+  if (to === "/api/gate" || to.startsWith("/api/gate/") || STRANGERS.has(to)) return next();
+  if (!session) return to.startsWith("/api/") ? c.json({ error: "You've been signed out.", signIn: true }, 401) : c.html(page("gate.html"));
+  lastUse = Date.now();
+  const does = `${method} ${to}`;
+  if (AT_HOME.test(does)) throw new Error("This only works when Launchpad runs on your own computer.");
+  if (method !== "GET" && !BEFORE_AI.test(to) && !(await availableProviders()).length) return c.json({ error: "Connect your own AI in Settings first. Nothing here runs without it." }, 403);
+  if (PROVE.test(does) && !justProved(session)) return c.json({ error: "Confirm it's you first.", prove: true }, 428);
+  return next();
+}
+const page = (name: string) => readFileSync(path.join(DIST, name), "utf8");
+const STRANGERS = new Set(["/gate.js", "/gate.css", "/icon.svg"]);
+/** What needs the person at the computer, or names folders on it. */
+const AT_HOME = /^\w+ \/api\/(quit|update|update\/check|sandbox|pick-folder|scan|library\/open|repos\/[^/]+\/open)$|^POST \/api\/repos$/;
+const BEFORE_AI = /^\/api\/(connections|signin)\//;
+/** Can delete a project everywhere, or start a program outside the sandbox. */
+const PROVE = /^POST \/api\/(mcp|repos\/[^/]+\/services)$|^PATCH \/api\/mcp\//;
+
 const body = async <T>(c: { req: { json: () => Promise<unknown> } }, schema: z.ZodType<T>) => schema.parse(await c.req.json());
 const theRepo = (id: string) => {
   const r = repos.get(id);
   if (!r) throw new Error("That repo is no longer tracked.");
   return r;
 };
+
+if (WEB) app.route("/api/gate", gate);
 
 /* ---------- Overview ---------- */
 
@@ -156,6 +187,7 @@ app.put("/api/prefs", async (c) => {
   const p = await body(c, z.object({ priority: PriorityChoice, cap: z.number().min(0.1).max(500).nullable(), maxAgents: z.int().min(1).max(6), parent: z.string().trim().min(1).max(1000),
     autoDebug: z.boolean(), instructions: Blocks, review: ReviewChoice, reviewPaused: z.boolean(), autoUpdate: z.boolean() }).partial());
   if (p.parent !== undefined) {
+    if (WEB) throw new Error("This only works when Launchpad runs on your own computer.");
     const dir = path.resolve(p.parent.replace(/^~(?=[\\/]|$)/, homedir()));
     if (!path.isAbsolute(p.parent.replace(/^~/, homedir())) || !existsSync(dir) || !statSync(dir).isDirectory()) throw new Error("There's no folder at that path.");
     settings.set("parent", dir);
@@ -555,15 +587,18 @@ app.all("/api/*", (c) => c.json({ error: "No such endpoint." }, 404));
 
 /* ---------- Web app ---------- */
 
+const home = (c: Context) => c.html(WEB ? page("index.html").replace("<html ", "<html data-web ") : page("index.html"));
+app.get("/", home);
 app.use("*", serveStatic({ root: path.relative(process.cwd(), DIST) || "." }));
-app.get("*", (c) => c.html(readFileSync(path.join(DIST, "index.html"), "utf8")));
+app.get("*", home);
 
 recoverInterrupted();
 void pinAll();
 sweepFiles();
 // Remember where a source checkout keeps its apps, so the desktop app uses the same folder.
 if (!DESKTOP && !process.env.LAUNCHPAD_PARENT && !settings.get("parent", null)) settings.set("parent", parentDir());
-const server = serve({ fetch: app.fetch, hostname: HOST, port: PORT }, () => {
+const server = serve({ fetch: app.fetch, hostname: WEB?.startsWith("https:") ? "0.0.0.0" : HOST, port: PORT }, () => {
+  if (WEB) return console.log(`Launchpad is running at ${WEB}`);
   const url = `${origin}/?k=${token}`;
   console.log(`\nLaunchpad is running at ${origin}`);
   console.log("If the page says it isn't signed in, open this link once (it works like a password, so don't share it):");
@@ -587,6 +622,11 @@ const leave = () => {
   leaving = true;
   void stopAll().finally(() => process.exit(0));
 };
+// Online, an unused machine costs money for nothing: ending well stops it, and Fly.io starts it at the next visit.
+const quiet = Number(process.env.LAUNCHPAD_IDLE_MINUTES ?? 0) * 60_000;
+if (WEB && quiet) setInterval(() => {
+  if (Date.now() - lastUse > quiet && !tending && !runs.recent(30).some((r) => r.state === "running")) leave();
+}, 30_000).unref();
 for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, leave);
 // The desktop app says "quit" when it closes; if it crashes, the channel just ends.
 process.on("message", (m: unknown) => (m === "quit" ? leave() : typeof m === "object" && m && "updateProblem" in m && updateProblem(String(m.updateProblem))));

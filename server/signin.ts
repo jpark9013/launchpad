@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { codexLogin, codexStatus } from "./agent/codex.ts";
-import { DATA_DIR } from "./config.ts";
+import { DATA_DIR, WEB } from "./config.ts";
 import { settings } from "./db.ts";
 import { flyctl, flyEnv, LOGIN_DIR } from "./deploy/fly.ts";
 import { killTree, openWith, OS } from "./platform.ts";
@@ -46,6 +46,7 @@ export async function existingSession(s: SignInService): Promise<string | null> 
 }
 
 export async function signIn(s: SignInService, finish: (s: SignInService) => Promise<void>, usage = false): Promise<SignIn> {
+  if (WEB && (s === "neon" || s === "claude")) throw new Error("This sign-in only works on your own computer. Use a key here.");
   // Trying again after a failure means the saved session was no good, so start a new one.
   const retry = signInState(s).state === "failed";
   cancelSignIn(s);
@@ -82,8 +83,11 @@ const GITHUB_USAGE: (typeof COMMANDS)["github"] = { tool: "gh", args: ["auth", "
 
 async function browser(s: SignInService, entry: { child?: ChildProcess; state: SignIn }, settle: (s: SignIn) => void, usage = false) {
   if (s === "chatgpt") {
-    codexLogin();
     settle({ state: "waiting" });
+    codexLogin(WEB ? (out) => {
+      const found = parseSignIn("chatgpt", out);
+      if (found) settle({ state: "waiting", ...found });
+    } : undefined);
     for (let i = 0; i < 300; i++) {
       await new Promise((r) => setTimeout(r, 2000));
       if (live.get(s) !== entry) return;
@@ -121,10 +125,11 @@ async function browser(s: SignInService, entry: { child?: ChildProcess; state: S
 
 /** The address and any code to type, from a tool's output. Only the service's own site counts. */
 export function parseSignIn(s: SignInService, out: string): { url: string; code?: string } | null {
-  const site = { github: /https:\/\/github\.com\/login\/device\S*/, vercel: /https:\/\/vercel\.com\/\S+/, neon: /https:\/\/oauth2\.neon\.tech\/\S+(?=\s)/, claude: /https:\/\/platform\.claude\.com\/\S+(?=\s)/, fly: /https:\/\/fly\.io\/app\/auth\/\S+(?=\s)/, chatgpt: /$^/ }[s];
+  const site = { github: /https:\/\/github\.com\/login\/device\S*/, vercel: /https:\/\/vercel\.com\/\S+/, neon: /https:\/\/oauth2\.neon\.tech\/\S+(?=\s)/, claude: /https:\/\/platform\.claude\.com\/\S+(?=\s)/, fly: /https:\/\/fly\.io\/app\/auth\/\S+(?=\s)/, chatgpt: /https:\/\/auth\.openai\.com\/[\w/.-]+/ }[s];
+  out = out.replace(/\x1b\[[0-9;]*m/g, "");
   const url = site.exec(out)?.[0];
   if (!url) return null;
-  const code = s === "github" ? /\b[0-9A-F]{4}-[0-9A-F]{4}\b/.exec(out)?.[0] : s === "vercel" ? /user_code=([A-Z0-9-]+)/.exec(url)?.[1] : undefined;
+  const code = s === "github" ? /\b[0-9A-F]{4}-[0-9A-F]{4}\b/.exec(out)?.[0] : s === "vercel" ? /user_code=([A-Z0-9-]+)/.exec(url)?.[1] : s === "chatgpt" ? /\b[A-Z0-9]{4}-[A-Z0-9]{4,5}\b/.exec(out)?.[0] : undefined;
   return { url, code };
 }
 

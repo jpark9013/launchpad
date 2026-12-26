@@ -8,7 +8,7 @@ import { fakes, type Script } from "./fakes.ts";
 import { tmp } from "./helpers.ts";
 
 /** The real server in its own process, with every outside service faked. */
-export function launch(env: Record<string, string> = {}) {
+export function launch(env: Record<string, string> = {}, web = false) {
   const parent = tmp();
   const remotes = tmp();
   const PORT = 20_000 + Math.floor(Math.random() * 20_000);
@@ -110,12 +110,13 @@ else if (a[0] === "deploy") {
         // Never the real ChatGPT sign-in: its limits are the person's own.
         LAUNCHPAD_NO_CHATGPT: "1", LAUNCHPAD_GH: gh, LAUNCHPAD_VERCEL_CLI: vercelCli, LAUNCHPAD_FLYCTL: flyctl, LAUNCHPAD_FLY_URL: fake("fly"), LAUNCHPAD_FLY_HOST: `127.0.0.1:${app.services.port}`, LAUNCHPAD_VERCEL_AUTH: path.join(parent, "none.json"), ANTHROPIC_CONFIG_DIR: path.join(parent, "none"),
         LAUNCHPAD_ANTHROPIC_URL: fake("anthropic"), LAUNCHPAD_OPENAI_URL: fake("openai"), LAUNCHPAD_GEMINI_URL: fake("gemini"), LAUNCHPAD_VERCEL_URL: fake("vercel"), LAUNCHPAD_NEON_URL: fake("neon"), LAUNCHPAD_OPENROUTER_URL: fake("openrouter"), LAUNCHPAD_NO_BROWSER: "1",
-        GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: `url.${remotes.replaceAll("\\", "/")}/.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/", GIT_CONFIG_KEY_1: "user.name", GIT_CONFIG_VALUE_1: "t", GIT_CONFIG_KEY_2: "user.email", GIT_CONFIG_VALUE_2: "t@example.com", ...env,
+        GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: `url.${remotes.replaceAll("\\", "/")}/.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/", GIT_CONFIG_KEY_1: "user.name", GIT_CONFIG_VALUE_1: "t", GIT_CONFIG_KEY_2: "user.email", GIT_CONFIG_VALUE_2: "t@example.com", ...(web ? { LAUNCHPAD_WEB: `http://localhost:${PORT}` } : {}), ...env,
       },
     });
     server.stdout!.on("data", (d) => (log += d));
     server.stderr!.on("data", (d) => (log += d));
-    for (let i = 0; i < 300 && !log.includes("?k="); i++) await new Promise((r) => setTimeout(r, 100));
+    for (let i = 0; i < 300 && !log.includes(web ? "running at" : "?k="); i++) await new Promise((r) => setTimeout(r, 100));
+    if (web && log.includes("running at")) return;
     const link = /\?k=([0-9a-f]+)/.exec(log);
     if (!link) throw new Error(`The server didn't start:\n${log}`);
     app.token = link[1];

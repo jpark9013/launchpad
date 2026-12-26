@@ -2,7 +2,9 @@ import { ClipboardPaste, Copy } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import type { Service, SignIn } from "../server/types.ts";
 import { Appearance } from "./Appearance.tsx";
-import { api, useAction, type Choice, type Connections } from "./api.ts";
+import { api, useAction, WEB, type Choice, type Connections } from "./api.ts";
+import { Devices } from "./Devices.tsx";
+import { hasModel } from "./Home.tsx";
 import { Dot, Err, Section } from "./bits.tsx";
 import { Library } from "./Library.tsx";
 import { Mcp } from "./Mcp.tsx";
@@ -33,10 +35,13 @@ export function SettingsPage({ connections: c, reload }: { connections: Connecti
   return (
     <div className="mx-auto max-w-3xl p-5 md:p-8">
       <h1 className="mb-6 text-2xl font-semibold tracking-tight">Settings</h1>
+      {WEB && !hasModel(c) && <p className="mb-6 rounded-md border border-ink bg-panel px-4 py-3"><strong className="font-semibold">Connect your own AI to begin.</strong> Launchpad has none of its own, so nothing can be built or changed until you do.</p>}
       <SandboxWarning c={c} reload={reload} />
-      <Appearance />
+      {!WEB && <Appearance />}
       <Section title="AI models" note="Connect at least one. With more than one, Launchpad picks per request and can switch if a provider is down.">{list(["chatgpt", "claude", "openai", "gemini"])}</Section>
       <Section title="Getting online" note="GitHub and Vercel take an app from this computer to a public address. The other two are only for apps that need them.">{list(["github", "vercel", "neon", "fly"])}</Section>
+      {WEB && <Appearance />}
+      {WEB && <Devices />}
       <Always />
       <Cloud />
       <Section title="Tools for every AI" note="MCP servers give models more to work with, such as documentation, a browser or your issue tracker. Claude, OpenAI, Gemini and ChatGPT all get the same ones. They run outside the sandbox and see what a model sends them, so add only ones you trust. When you only ask a question, models can use just the tools marked as changing nothing.">
@@ -44,7 +49,7 @@ export function SettingsPage({ connections: c, reload }: { connections: Connecti
       </Section>
       <Prefs />
       <Self />
-      <Updates />
+      {!WEB && <Updates />}
     </div>
   );
 }
@@ -93,7 +98,8 @@ export function SandboxWarning({ c, reload }: { c: Connections; reload: () => vo
 function ServiceRow({ id, c, reload }: { id: Service; c: Connections; reload: () => void }) {
   const info = SERVICES[id];
   const now = c[id];
-  const browser = id !== "openai" && id !== "gemini";
+  // Two of the sign-in tools end at an address on the computer they run on, which only works at home.
+  const browser = id !== "openai" && id !== "gemini" && !(WEB && (id === "neon" || id === "claude"));
   const [flow, setFlow] = useState<SignIn>({ state: "idle" });
   const [open, setOpen] = useState(false);
   const { busy, error, act } = useAction();
@@ -149,7 +155,7 @@ export function Waiting({ flow, name }: { flow: SignIn; name: string }) {
   if (flow.state === "preparing") return <span className="block text-soft">Getting ready. The first time can take a minute while a sign-in tool downloads.</span>;
   return (
     <div role="status">
-      <span className="block text-soft">Finish signing in on the {name} page that opened in your browser.</span>
+      <span className="block text-soft">{WEB ? `Open the ${name} page below and finish signing in there.` : `Finish signing in on the ${name} page that opened in your browser.`}</span>
       {flow.code && (
         <span className="mt-2 flex flex-wrap items-center gap-3">
           <span>Enter this code:</span>
@@ -157,7 +163,7 @@ export function Waiting({ flow, name }: { flow: SignIn; name: string }) {
           <button className="btn" onClick={() => void navigator.clipboard.writeText(flow.code!).then(() => setCopied(true), () => {})}><Copy className="size-4" /> {copied ? "Copied" : "Copy"}</button>
         </span>
       )}
-      {flow.url && <a href={flow.url} target="_blank" rel="noreferrer" className="link mt-2 inline-block">Page didn't open? Open it here</a>}
+      {flow.url && <a href={flow.url} target="_blank" rel="noreferrer" className="link mt-2 inline-block">{WEB ? `Open the ${name} page` : "Page didn't open? Open it here"}</a>}
     </div>
   );
 }
@@ -233,14 +239,14 @@ function Prefs() {
         <div className="mt-1 flex max-w-xs gap-2"><input id="cap" className="field" inputMode="decimal" value={cap} onChange={(e) => setCap(e.target.value.replace(/[^\d.]/g, ""))} placeholder="No limit" /><button className="btn">Save</button></div>
         <p className="mt-1 text-soft">A run stops when it gets there and keeps its work. Leave empty for no limit.</p>
       </form>
-      <form className="mt-4" onSubmit={(e) => (e.preventDefault(), void save({ parent }))}>
+      {!WEB && <form className="mt-4" onSubmit={(e) => (e.preventDefault(), void save({ parent }))}>
         <label className="font-medium" htmlFor="parent">Folder for new apps</label>
         <div className="mt-1 flex max-w-xl flex-wrap gap-2">
           <input id="parent" className="field flex-1 basis-60 font-mono text-[13px]" value={parent} onChange={(e) => setParent(e.target.value)} />
           <button type="button" className="btn" onClick={() => void act(async () => { const { folder } = await api<{ folder: string | null }>("POST", "/api/pick-folder"); if (folder) await save({ parent: folder }); })}>Choose…</button>
           <button className="btn" disabled={!parent.trim() || parent === p.parent}>Save</button>
         </div>
-      </form>
+      </form>}
       <div className="mt-2"><Err>{error}</Err></div>
     </Section>
   );

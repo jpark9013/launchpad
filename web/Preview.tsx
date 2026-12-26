@@ -1,6 +1,6 @@
 import { ExternalLink, Monitor, RotateCw, Smartphone } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { api, host, type LiveRepo, type Preview } from "./api.ts";
+import { api, host, type LiveRepo, type Preview, WEB } from "./api.ts";
 
 /** The live app, as wide as the pane or at phone size. */
 export function AppPreview({ repo, version }: { repo: LiveRepo; version: string }) {
@@ -36,7 +36,7 @@ export function AppPreview({ repo, version }: { repo: LiveRepo; version: string 
         // Its own origin, and no way to move this window: the app can't reach Launchpad.
         <iframe key={`${version}:${turn}`} src={state.url} title={`Preview of ${repo.name}`} sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" className={`mx-auto min-h-0 w-full flex-1 rounded-lg border border-line bg-white ${phone ? "max-w-[24.5rem]" : ""}`} />
       ) : (
-        <Note>{repo.template ? "This version of the app doesn't allow a preview here. Press Ship after your next change and it will." : "This site doesn't allow itself to be shown inside another page."} <a className="link" href={state.url} target="_blank" rel="noreferrer">Open it in the browser</a></Note>
+        <Note>{WEB ? "Your apps only allow themselves to be shown inside the Launchpad on your own computer." : repo.template ? "This version of the app doesn't allow a preview here. Press Ship after your next change and it will." : "This site doesn't allow itself to be shown inside another page."} <a className="link" href={state.url} target="_blank" rel="noreferrer">Open it in the browser</a></Note>
       )}
     </div>
   );

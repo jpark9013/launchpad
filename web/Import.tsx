@@ -1,6 +1,6 @@
 import { FolderOpen } from "lucide-react";
 import { useState } from "react";
-import { api, useAction, type Repo } from "./api.ts";
+import { api, useAction, WEB, type Repo } from "./api.ts";
 import { go } from "./App.tsx";
 import { Err, Section } from "./bits.tsx";
 
@@ -25,7 +25,7 @@ export function Import({ parent, onDone }: { parent: string; onDone: () => void 
   return (
     <div className="mx-auto max-w-3xl p-5 md:p-8">
       <h1 className="mb-6 text-2xl font-semibold tracking-tight">Import a repo</h1>
-      <Section title="From a folder on this computer" note="The folder stays where it is. Pick one project, or a folder that holds several.">
+      {!WEB && <Section title="From a folder on this computer" note="The folder stays where it is. Pick one project, or a folder that holds several.">
         <form className="flex flex-wrap gap-2" onSubmit={(e) => (e.preventDefault(), void scan(folder))}>
           <input className="field min-w-0 flex-1 font-mono text-sm" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="~/Documents/Coding_Projects" aria-label="Folder path" />
           <button type="button" className="btn" disabled={local.busy} onClick={() => void local.act(async () => {
@@ -57,8 +57,8 @@ export function Import({ parent, onDone }: { parent: string; onDone: () => void 
             </button>
           </>
         )}
-      </Section>
-      <Section title="From GitHub" note={`Clones into ${parent}. Works for your private repos too.`}>
+      </Section>}
+      <Section title="From GitHub" note={WEB ? "Works for your private repos too, once GitHub is connected in Settings." : `Clones into ${parent}. Works for your private repos too.`}>
         <form className="flex flex-wrap gap-2" onSubmit={(e) => (e.preventDefault(), void remote.act(async () => done((await api<{ repos: Repo[] }>("POST", "/api/clone", { url })).repos)))}>
           <input className="field min-w-0 flex-1 font-mono text-sm" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="owner/name" aria-label="GitHub repo" />
           <button className="btn" disabled={!url.trim() || remote.busy}>{remote.busy ? "Cloning…" : "Clone"}</button>

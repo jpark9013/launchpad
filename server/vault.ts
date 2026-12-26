@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { WEB } from "./config.ts";
 import { db } from "./db.ts";
 import { OS } from "./platform.ts";
 
@@ -16,7 +17,11 @@ if (fromDesktop && fromDesktop.length !== 32) throw new Error("The desktop app s
 const SERVICE = "launchpad-master-key";
 
 function masterKey(): Buffer {
-  if (process.env.LAUNCHPAD_MASTER_KEY) return Buffer.from(process.env.LAUNCHPAD_MASTER_KEY, "hex");
+  if (process.env.LAUNCHPAD_MASTER_KEY) {
+    const given = Buffer.from(process.env.LAUNCHPAD_MASTER_KEY, "hex");
+    if (given.length !== 32) throw new Error("LAUNCHPAD_MASTER_KEY must be 64 hexadecimal characters.");
+    return given;
+  }
   if (fromDesktop) return fromDesktop;
   if (OS !== "mac") throw new Error("Start Launchpad from its desktop app, which keeps the encryption key in this computer's own credential store.");
   const found = spawnSync("/usr/bin/security", ["find-generic-password", "-a", "launchpad", "-s", SERVICE, "-w"], { encoding: "utf8" });
@@ -34,6 +39,10 @@ function masterKey(): Buffer {
 
 let key: Buffer | undefined;
 const getKey = () => (key ??= masterKey());
+if (WEB) {
+  getKey();
+  delete process.env.LAUNCHPAD_MASTER_KEY; // so no tool started from here gets it
+}
 
 export type Scope = "provider" | "mcp" | `repo:${string}`;
 const aad = (scope: string, name: string) => Buffer.from(JSON.stringify([scope, name]));

@@ -1,7 +1,7 @@
 import { Code2, ExternalLink, Rocket } from "lucide-react";
 import { useState } from "react";
 import type { OwnChange } from "../server/types.ts";
-import { api, useAction, usePoll, type Connections } from "./api.ts";
+import { api, useAction, usePoll, type Connections, WEB } from "./api.ts";
 import { Dot, Err, type Tone } from "./bits.tsx";
 import { Chat, type Data } from "./RepoPage.tsx";
 import { RunView } from "./RunView.tsx";
@@ -31,7 +31,7 @@ export function OwnPage({ id, runId, connections, onChange }: { id: string; runI
           <h1 className="text-lg font-semibold tracking-tight">Edit Launchpad</h1>
           <p className="text-soft">Work happens in a separate copy, so the one you're using keeps running until you release the change.</p>
         </div>
-        {repo.status?.exists && <button className="btn" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "editor" }))}><Code2 className="size-4" /> Open in VS Code</button>}
+        {!WEB && repo.status?.exists && <button className="btn" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "editor" }))}><Code2 className="size-4" /> Open in VS Code</button>}
         <a className="btn" href={`https://github.com/${repo.github}`} target="_blank" rel="noreferrer">GitHub <ExternalLink className="size-3.5" /></a>
       </header>
       {c?.state === "open" && (

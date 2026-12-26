@@ -9,6 +9,9 @@ export const DESKTOP = process.env.LAUNCHPAD_DESKTOP === "1";
 export const DEFAULT_PARENT = DESKTOP ? path.join(homedir(), "Launchpad Apps") : path.dirname(APP_DIR);
 export const DATA_DIR = path.resolve(process.env.LAUNCHPAD_DATA ?? path.join(homedir(), ".launchpad"));
 export const PORT = Number(process.env.LAUNCHPAD_PORT ?? 4321);
+/** The address it's reached at when it runs on the internet for its owner, like https://name.fly.dev. Otherwise it's only for this computer. */
+export const WEB = process.env.LAUNCHPAD_WEB || null;
+if (WEB && (new URL(WEB).origin !== WEB || !/^(https:\/\/|http:\/\/localhost:)/.test(WEB))) throw new Error("LAUNCHPAD_WEB must be an https address with nothing after the name.");
 export const HOST = "127.0.0.1";
 
 mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });

@@ -165,6 +165,25 @@ score = (API dollars + minutes x value of a minute) / p  +  value of a follow-up
 
 Ability scores in `server/models.ts` start from published index results where they exist and my interpolation where they don't. Prices were read from the providers' pages on 25 December 2026. Update that file when either changes.
 
+## On the internet
+
+Launchpad can also run on a machine of your own at Fly.io, so you can use it from a phone or any computer. It's the same program behind a stricter door, and separate from the one on your computer: it has its own sign-ins and settings, and works on the apps you clone from GitHub or make there.
+
+```sh
+fly auth login
+node scripts/web.mjs create          # prints a link that works once, to make your passkey
+node scripts/web.mjs update <name>   # puts a newer version there
+node scripts/web.mjs recover <name>  # a new link, if you lose every passkey
+```
+
+- **Only you get in,** with a passkey: Touch ID, Face ID, Windows Hello or a security key. There's no password. A stranger sees the sign-in page and nothing else. Settings lists your passkeys and signed-in devices. A sign-in ends after a week unused, or 30 days.
+- **Nothing runs without your own AI.** It comes with none. ChatGPT, GitHub, Vercel and Fly.io sign in on their own pages. Claude, OpenAI, Gemini and Neon take a key there, because their sign-in tools only work on your own computer.
+- **Your passkey is asked for again** before adding a tool that runs outside the sandbox, or pausing or removing a project.
+- **Your keys are stored on that machine,** encrypted, with the encryption key kept apart as a Fly.io secret. Some sign-in tools (GitHub, Vercel, ChatGPT) keep their own files on its disk, which Fly.io encrypts. Anyone who controls your Fly.io account controls this Launchpad, so protect that account with two-factor sign-in.
+- **It stops after 20 minutes** with nobody there and nothing running, and starts at the next visit. While stopped it doesn't watch your apps or debug them.
+
+What isn't there: importing a folder, opening files in an editor, updating itself, and the preview beside an app.
+
 ## Security
 
 - **Secrets** are AES-256-GCM encrypted in `~/.launchpad`, with the key in the Mac Keychain, or encrypted by Windows or your Linux keyring. Each is bound to one repo, so it can't be decrypted under another. The page can set secrets but never read them back, except the invite link.

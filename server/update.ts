@@ -5,7 +5,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import type { Installation, Ready } from "../desktop/update.mjs";
-import { APP_DIR, DATA_DIR } from "./config.ts";
+import { APP_DIR, DATA_DIR, WEB } from "./config.ts";
 import { settings } from "./db.ts";
 import { gh, git, githubAccount, isRepo, parseGithub, remoteOf } from "./git.ts";
 import { newer } from "./platform.ts";
@@ -52,7 +52,7 @@ if (here && failedOn && !newer(failedOn, pkg.version)) {
 
 /** The state right now. Also starts a look for something newer when the last one is a while ago. */
 export function updates(now = false) {
-  if (!working && (now || Date.now() - checkedAt > (Date.now() < soon ? 60_000 : EVERY))) {
+  if (!WEB && !working && (now || Date.now() - checkedAt > (Date.now() < soon ? 60_000 : EVERY))) {
     checkedAt = Date.now();
     working = (here ? look(now) : lookInGit()).catch((e: Error) => void (state = { stage: "problem", problem: e.message })).finally(() => (working = null));
   }

@@ -1,9 +1,9 @@
 import { Activity, Columns2, FolderInput, Plus, Settings2, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { usePoll, type Connections, type LiveRepo, type Run } from "./api.ts";
+import { usePoll, WEB, type Connections, type LiveRepo, type Run } from "./api.ts";
 import { AppList, Waiting, waiting } from "./AppList.tsx";
 import { Chats, chatsWith } from "./Chats.tsx";
-import { Home } from "./Home.tsx";
+import { hasModel, Home } from "./Home.tsx";
 import { Import } from "./Import.tsx";
 import { OwnPage } from "./Own.tsx";
 import { RepoPage } from "./RepoPage.tsx";
@@ -121,15 +121,15 @@ export function App() {
       </nav>
       <main className="min-w-0">
         {state.error && <p role="alert" className="border-b border-line bg-panel px-6 py-2 text-bad">{state.error}</p>}
-        {at && at === s.own?.id ? (
+        {at && at === s.own?.id && !(WEB && !hasModel(c)) ? (
           <OwnPage key={at} id={at} runId={shown} connections={c} onChange={reload} />
-        ) : at ? (
+        ) : at && !(WEB && !hasModel(c)) ? (
           <RepoPage key={at} id={at} runId={shown} connections={c} onChange={reload} />
         ) : page === "run" ? (
           <div className="mx-auto max-w-4xl p-5 md:p-8"><RunView key={id} id={id} onChange={reload} /></div>
         ) : page === "chats" ? (
           <Chats ids={(id ?? "").split(",")} repos={all} connections={c} onChange={reload} />
-        ) : page === "settings" ? (
+        ) : page === "settings" || (WEB && !hasModel(c) && !run) ? (
           <SettingsPage connections={c} reload={() => void links.reload()} />
         ) : page === "running" ? (
           <Running repos={s.repos} />

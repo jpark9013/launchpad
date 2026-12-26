@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import type { AiUse } from "../server/guardrail.ts";
 import type { Finding } from "../server/scan.ts";
-import { ago, api, host, minutes, money, useAction, usePoll, type Connections, type LiveRepo, type Repo, type Run } from "./api.ts";
+import { ago, api, host, minutes, money, useAction, usePoll, type Connections, type LiveRepo, type Repo, type Run, WEB } from "./api.ts";
 import { go } from "./App.tsx";
 import { Dot, Err, gitLine, repoState, Section, type Tone } from "./bits.tsx";
 import { chatsWith } from "./Chats.tsx";
@@ -64,8 +64,8 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex">
             <button className="tool" aria-label="Open beside other chats" title="Open beside other chats" onClick={() => go(chatsWith(id))}><Columns2 className="size-4" /></button>
-            <button className="tool" aria-label="Show the folder" title="Show the folder" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "finder" }))}><FolderOpen className="size-4" /></button>
-            <button className="tool" aria-label="Open in VS Code" title="Open in VS Code" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "editor" }))}><Code2 className="size-4" /></button>
+            {!WEB && <><button className="tool" aria-label="Show the folder" title="Show the folder" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "finder" }))}><FolderOpen className="size-4" /></button>
+            <button className="tool" aria-label="Open in VS Code" title="Open in VS Code" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "editor" }))}><Code2 className="size-4" /></button></>}
             <button className="tool" aria-label="Refresh status" title="Refresh status" disabled={busy} onClick={() => void act(async () => (await api("POST", `/api/repos/${id}/refresh`), await again()))}><RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} /></button>
           </span>
           {(repo.lives?.length ?? 0) > 1 && !repo.paused?.length && <button className="btn" disabled={busy || repo.busy} title={`Puts the version from ${ago(repo.lives![1].at)} back online, with its code. You can switch forward again under Deploy.`} onClick={() => void back()}><Undo2 className="size-4" /> Go back</button>}
