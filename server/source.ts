@@ -1,10 +1,13 @@
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { DATA_DIR } from "./config.ts";
 import { repos } from "./db.ts";
 import { freshCopy, gh, git, githubAccount, isRepo } from "./git.ts";
+import { killTree, OS } from "./platform.ts";
 import { runSandboxed } from "./sandbox.ts";
+import { redact } from "./scan.ts";
 import type { OwnChange, Repo } from "./types.ts";
 import { expectRelease, SOURCE } from "./update.ts";
 
@@ -36,7 +39,7 @@ export function source(): Repo | null {
   return known?.may ? ownRepo(HOME) : null;
 }
 
-export const ABOUT = `This repo is the source of Launchpad, the program you're running in, and the person asking owns it. You're in a separate copy, so nothing you do affects the one that's running. Add or adjust a test for what you change, in one of the files \`npm run quick\` runs if it can be tested there. The full tests need things this sandbox doesn't have; they run on GitHub afterwards. Leave .github and the version number alone.`;
+export const ABOUT = `This repo is the source of Launchpad, the program you're running in, and the person asking owns it. You're in a separate copy, so nothing you do affects the one that's running. Add or adjust a test for what you change, in one of the files \`npm run quick\` runs if it can be tested there. The full tests need things this sandbox doesn't have; they run when the person releases the change. Leave .github and the version number alone.`;
 
 export async function installPackages(repo: Repo, signal?: AbortSignal) {
   const r = await runSandboxed({ repoId: repo.id, repoPath: repo.path, command: "npm ci --ignore-scripts --prefer-offline --no-audit --no-fund", signal, timeoutMs: 600_000 });
@@ -58,38 +61,56 @@ export async function ready(repo: Repo, signal: AbortSignal) {
   await installPackages(repo, signal);
 }
 
-interface Check { status?: string; conclusion?: string; state?: string }
-/** The pull request for what's in the folder, and what GitHub's tests say about it. */
+/** A release being made on this computer. */
+let making: { head: string; step: string; problem?: string; done?: boolean } | null = null;
+
+/** The pull request for what's in the folder, and how far its release is. */
 export async function change(repo: Repo): Promise<OwnChange | null> {
   if (!isRepo(repo.path)) return null;
   const branch = (await git(repo.path, ["branch", "--show-current"])).trim();
-  const found = await gh(["pr", "view", branch, "--repo", SOURCE, "--json", "state,url,title,headRefOid,statusCheckRollup"]).catch((e: Error) => {
+  const found = await gh(["pr", "view", branch, "--repo", SOURCE, "--json", "state,url,title,headRefOid"]).catch((e: Error) => {
     if (/no pull requests found/i.test(e.message)) return null;
     throw e;
   });
   if (!found) return null;
-  const p = JSON.parse(found) as { state: string; url: string; title: string; headRefOid: string; statusCheckRollup: Check[] | null };
-  const results = (p.statusCheckRollup ?? []).map((c) => (c.status && c.status !== "COMPLETED" ? "" : (c.conclusion || c.state || "")));
-  const checks = results.some((r) => r && !/^(SUCCESS|SKIPPED|NEUTRAL|PENDING|EXPECTED)$/.test(r)) ? "failed" : results.includes("SUCCESS") && results.every((r) => /^(SUCCESS|SKIPPED|NEUTRAL)$/.test(r)) ? "passed" : "running";
-  return { state: p.state.toLowerCase() as OwnChange["state"], url: p.url, title: p.title, head: p.headRefOid, checks };
+  const p = JSON.parse(found) as { state: string; url: string; title: string; headRefOid: string };
+  const now = making?.head === p.headRefOid ? making : null;
+  return { state: p.state.toLowerCase() as OwnChange["state"], url: p.url, title: p.title, head: p.headRefOid, step: now && !now.problem && !now.done ? now.step : null, problem: now?.problem ?? null };
 }
 
 let seen = { at: 0, ready: 0 };
-/** 1 when a change to Launchpad has passed its tests and waits to be released. Asks GitHub at most once a minute, in the background. */
+/** 1 when a change to Launchpad waits to be released. Asks GitHub at most once a minute, in the background. */
 export function readyToRelease(repo: Repo) {
   if (Date.now() - seen.at > 60_000) {
     seen = { ...seen, at: Date.now() };
-    void change(repo).then((c) => (seen.ready = c?.state === "open" && c.checks === "passed" ? 1 : 0), () => {});
+    void change(repo).then((c) => (seen.ready = c?.state === "open" && !c.step ? 1 : 0), () => {});
   }
   return seen.ready;
 }
 
-/** Exactly the commit whose tests passed. */
+/**
+ * Tests, builds, merges and publishes the change on this Mac, with the change's own scripts/publish.mjs.
+ * That runs outside the sandbox, which building and starting an app needs, so only ever after the person's click.
+ */
 export async function release(repo: Repo) {
+  if (OS !== "mac") throw new Error("The Mac app is built on a Mac, so release this from Launchpad there.");
+  if (making && !making.problem && !making.done) throw new Error("A release is already being made.");
   const c = await change(repo);
   if (c?.state !== "open") throw new Error("There's no open pull request to merge.");
-  if (c.checks !== "passed") throw new Error(c.checks === "failed" ? "The tests on GitHub failed, so this can't be released yet." : "The tests on GitHub are still running.");
-  await gh(["pr", "merge", c.url, "--merge", "--match-head-commit", c.head]);
+  const now: NonNullable<typeof making> = (making = { head: c.head, step: "Starting" });
   seen.ready = 0;
-  expectRelease();
+  // Nothing of this running copy's own: the tests start Launchpads of their own.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("LAUNCHPAD_")));
+  const child = spawn(process.execPath, ["scripts/publish.mjs", c.url, c.head], { cwd: repo.path, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  process.once("exit", () => killTree(child));
+  let out = "";
+  for (const s of [child.stdout, child.stderr]) s.on("data", (d) => {
+    out = (out + d).slice(-20_000);
+    now.step = [...out.matchAll(/^== (.+)$/gm)].at(-1)?.[1] ?? now.step;
+  });
+  child.on("error", (e) => (now.problem = e.message));
+  child.on("close", (code) => {
+    if (code === 0) return (now.done = true), expectRelease();
+    now.problem ??= `It stopped at "${now.step}", and what wasn't finished is as it was. ${redact(out).replace(/\x1b\[[0-9;]*m/g, "").trim().slice(-1500)}`;
+  });
 }

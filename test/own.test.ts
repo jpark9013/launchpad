@@ -2,9 +2,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeAll, expect, test } from "vitest";
-import type { Repo, Run } from "../server/types.ts";
+import type { OwnChange, Repo, Run } from "../server/types.ts";
 import { launch } from "./harness.ts";
-import { gitRepo, patient, sh } from "./helpers.ts";
+import { gitRepo, patient, publish, sh } from "./helpers.ts";
 
 const app = launch();
 const { call, remotes } = app;
@@ -40,14 +40,14 @@ test("only someone GitHub lets change Launchpad can edit it from inside", { time
   expect((await call("POST", "/api/self/release")).json.error).toMatch(/Sign in to GitHub/);
   const source = gitRepo({
     "package.json": JSON.stringify({ name: "launchpad", version: "0.1.0", scripts: { quick: "node check.js" } }), "package-lock.json": JSON.stringify({ name: "launchpad", version: "0.1.0", lockfileVersion: 3, requires: true, packages: { "": { name: "launchpad", version: "0.1.0" } } }),
-    "check.js": "if (require('fs').existsSync('bad.js')) process.exit(1)\n", "app.js": "old\n", ".gitignore": "node_modules\n",
+    "check.js": "if (require('fs').existsSync('bad.js')) process.exit(1)\n", "app.js": "old\n", "scripts/publish.mjs": publish(remotes), ".gitignore": "node_modules\n",
   });
   mkdirSync(path.join(remotes, "jpark9013"));
   execFileSync("git", ["clone", "-q", "--bare", source, remote]);
   expect(await until(own)).toMatchObject({ name: "Launchpad", self: true });
 });
 
-test("a change to Launchpad becomes a pull request, more of it joins that, and it's released once GitHub's tests pass", { timeout: patient(120_000) }, async () => {
+test("a change to Launchpad becomes a pull request, more of it joins that, and it's released from here", { timeout: patient(120_000) }, async () => {
   const repo = (await own())!;
   const told: string[] = [];
   writes("app.js", "new\n", told);
@@ -73,13 +73,22 @@ test("a change to Launchpad becomes a pull request, more of it joins that, and i
   expect(sh(remote, "ls-tree", "--name-only", branch)).not.toContain("oops.js");
   expect((await call("POST", `/api/runs/${run.id}/rollback`)).json.error).toMatch(/can't go back this way/);
 
-  expect((await call("GET", "/api/self/change")).json.change).toMatchObject({ state: "open", checks: "running" });
-  expect((await call("POST", "/api/self/release")).json.error).toMatch(/still running/);
-  writeFileSync(path.join(remotes, "checks"), "FAILURE");
-  expect((await call("POST", "/api/self/release")).json.error).toMatch(/failed/);
-  writeFileSync(path.join(remotes, "checks"), "SUCCESS");
-  expect((await call("POST", "/api/self/release")).json).toEqual({ ok: true });
-  expect(readFileSync(path.join(remotes, "changed"), "utf8")).toContain(`--match-head-commit ${sh(remote, "rev-parse", branch).trim()}`);
+  const now = async () => (await call("GET", "/api/self/change")).json.change as OwnChange;
+  expect(await now()).toMatchObject({ state: "open", step: null, problem: null });
+  if (process.platform !== "darwin") {
+    expect((await call("POST", "/api/self/release")).json.error).toMatch(/on a Mac/);
+    writeFileSync(path.join(remotes, "merged"), "");
+  } else {
+    writeFileSync(path.join(remotes, "broken"), "");
+    expect((await call("POST", "/api/self/release")).json).toEqual({ ok: true });
+    expect((await call("POST", "/api/self/release")).json.error).toMatch(/already being made/);
+    expect(await until(async () => { const c = await now(); return c.problem && c; })).toMatchObject({ state: "open", step: null, problem: expect.stringMatching(/stopped at "Testing"[\s\S]*one test failed/) });
+    rmSync(path.join(remotes, "broken"));
+    expect((await call("POST", "/api/self/release")).json).toEqual({ ok: true });
+    expect(await until(async () => { const c = await now(); return c.state === "merged" && c; })).toMatchObject({ problem: null });
+    // Exactly the commit that was looked at, and none of the running copy's own settings.
+    expect(JSON.parse(readFileSync(path.join(remotes, "published"), "utf8"))).toEqual({ args: ["https://github.com/x/pull/1", sh(remote, "rev-parse", branch).trim()], own: [] });
+  }
 
   // What comes next starts from the newest source on a branch of its own.
   writes("next.js", "next\n");

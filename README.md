@@ -66,7 +66,7 @@ An app's page has the conversation on the left: each request, what came of it, a
 A request that was stopped or failed has a **Continue** button. The model gets the request again, what was added to it, the files it had changed and where it had got to. Undo then covers both halves.
 
 ## Editing Launchpad itself
-**Edit Launchpad** appears in the menu when you're signed in to GitHub with an account that may change this repo. Ask for changes there like in any app. They're made in a separate copy of the source (`~/.launchpad-source`), checked, and sent as a pull request; further requests join it while it's open. When GitHub's full tests pass, **Release it** merges it, which releases a new version, and Launchpad then offers to update itself. A change to `.github` is refused, since that decides what GitHub runs.
+**Edit Launchpad** appears in the menu when you're signed in to GitHub with an account that may change this repo. Ask for changes there like in any app. They're made in a separate copy of the source (`~/.launchpad-source`), checked, and sent as a pull request; further requests join it while it's open. **Release it** then runs every test, builds the app and tries it, all on your Mac, and only if that works merges the pull request and publishes the version. Launchpad then offers to update itself. This step runs outside the sandbox, so look at the pull request first. A change to `.github` is refused, since that decides what GitHub runs.
 
 ## Working by itself
 
@@ -206,8 +206,8 @@ npm run package     # installers for this system, in release/
 
 `npm install` turns on the git hooks: a commit is checked for keys, types and quick tests; a push runs everything. Commit messages start with a type (`feat: `, `fix: `, `docs: `…).
 
-GitHub Actions tests every pull request on Linux. When a `feat` or `fix` reaches `main`, it tests, builds and starts the Mac app and publishes a release, numbered from the commit messages. Linux and Windows then do the same separately and add their files to that release, so the slower ones (Windows takes the longest) never hold up the Mac. If one of them fails, that release simply lacks its file.
+Nothing runs on GitHub by itself, because private repos pay for it. To release a pull request, run `node scripts/publish.mjs <number>` on a Mac. It tests, builds, starts and updates the app from a clean copy, then merges and publishes, numbered from the commit messages. That takes a few minutes and about 4 GB of free disk space.
 
-To try things out without releasing, label a pull request `package` for the Mac app, or run `gh workflow run system.yml --ref my-branch -f system=windows`.
+Linux and Windows files are made on GitHub, when you want them: `gh workflow run system.yml -f system=windows -f tag=v1.2.3` adds one to a release, and without a tag it's a trial. A Windows run uses the most minutes by far. `gh workflow run ci.yml --ref my-branch` tests a branch on Linux.
 
 `LAUNCHPAD_DATA`, `LAUNCHPAD_PORT` and `LAUNCHPAD_NO_OPEN=1` let a second copy run beside the first.

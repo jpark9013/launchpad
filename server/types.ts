@@ -126,8 +126,8 @@ export interface OwnFault {
   work?: { at: number; run: string; url?: string; state?: "open" | "merged" | "closed"; checked?: number };
 }
 
-/** A change to Launchpad made from inside it, waiting on GitHub. */
-export interface OwnChange { state: "open" | "merged" | "closed"; url: string; title: string; head: string; checks: "running" | "passed" | "failed" }
+/** A change to Launchpad made from inside it, waiting to be released. */
+export interface OwnChange { state: "open" | "merged" | "closed"; url: string; title: string; head: string; /** What its release is doing now. */ step: string | null; problem: string | null }
 
 /** One block of standing instructions. Models only see it while it's on. */
 export interface Instruction { id: string; title: string; text: string; on: boolean }

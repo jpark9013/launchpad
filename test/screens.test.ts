@@ -7,7 +7,7 @@ import { build } from "vite";
 import { repos } from "../server/db.ts";
 import { openBrowser } from "../server/tryout.ts";
 import { launch } from "./harness.ts";
-import { gitRepo, patient } from "./helpers.ts";
+import { gitRepo, patient, publish } from "./helpers.ts";
 
 /** Launchpad's own screens in a real browser: nothing throws, nothing runs off the side, and what sticks to the top lets nothing show above it. */
 const DIST = path.resolve("node_modules/.screens");
@@ -43,7 +43,7 @@ test("every screen opens at every width", { timeout: patient(120_000) }, async (
       await page.goto(`${app.base}/#${to}`);
       await settle(page);
       if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) wrong.push(`${to} is wider than ${width}`);
-      if (!(await page.locator("main").innerText()).trim()) wrong.push(`${to} is blank at ${width}`);
+      if (!(await page.locator("main").filter({ hasText: /\S/ }).waitFor({ timeout: patient(8000) }).then(() => true, () => false))) wrong.push(`${to} is blank at ${width}`);
     }
     await page.goto(`${app.base}/#/repo/${id}`);
     for (const tab of await page.getByRole("tab").all()) if (await tab.isVisible()) (await tab.click(), await settle(page));
@@ -155,7 +155,7 @@ test("the owner switches free uses on by approving a key, and sees what the apps
 
 test("Launchpad can be edited from inside it, and a stopped request has a Continue button", { timeout: patient(90_000) }, async ({ skip }) => {
   if (!browser) return skip("There's no browser here.");
-  const source = gitRepo({ "package.json": JSON.stringify({ name: "launchpad", version: "0.1.0", scripts: { quick: "node -v" } }), "package-lock.json": JSON.stringify({ name: "launchpad", version: "0.1.0", lockfileVersion: 3, requires: true, packages: { "": { name: "launchpad", version: "0.1.0" } } }), ".gitignore": "node_modules\n" });
+  const source = gitRepo({ "package.json": JSON.stringify({ name: "launchpad", version: "0.1.0", scripts: { quick: "node -v" } }), "package-lock.json": JSON.stringify({ name: "launchpad", version: "0.1.0", lockfileVersion: 3, requires: true, packages: { "": { name: "launchpad", version: "0.1.0" } } }), "scripts/publish.mjs": publish(app.remotes), ".gitignore": "node_modules\n" });
   mkdirSync(path.join(app.remotes, "jpark9013"));
   execFileSync("git", ["clone", "-q", "--bare", source, path.join(app.remotes, "jpark9013/launchpad.git")]);
   const page = await open(1280);
@@ -174,14 +174,14 @@ test("Launchpad can be edited from inside it, and a stopped request has a Contin
   app.script = () => ({ text: "The header is taller now." });
   await more.click();
   await page.getByText("The header is taller now.").first().waitFor();
-  await page.getByText("GitHub is running the full tests").waitFor({ timeout: 30_000 });
-  expect(await page.getByRole("button", { name: "Release it" }).isDisabled()).toBe(true);
-  writeFileSync(path.join(app.remotes, "checks"), "SUCCESS");
-  await page.reload();
+  await page.getByText("Ready. Releasing it runs every test first.").waitFor({ timeout: 30_000 });
   page.on("dialog", (d) => void d.accept());
-  if (process.env.SHOTS) (await page.getByText("The full tests passed.").waitFor(), await page.screenshot({ path: path.join(process.env.SHOTS, "own.png") }));
-  await page.getByRole("button", { name: "Release it" }).click();
-  await page.getByText("GitHub is building the new version").waitFor();
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "own.png") });
+  if (process.platform === "darwin") {
+    await page.getByRole("button", { name: "Release it" }).click();
+    await page.getByText("Testing…").waitFor();
+    await page.getByText("Released.").waitFor();
+  }
   const phone = await open(390);
   await phone.goto(page.url());
   await phone.getByText("The header is taller now.").first().waitFor();

@@ -53,11 +53,11 @@ else if (/^api repos\\/.*\\/issues\\?/.test(what)) console.log(existsSync(root +
 else if (a.at(-1) === ".description" && existsSync(root + "/" + a[1].slice(6) + ".about")) console.log(readFileSync(root + "/" + a[1].slice(6) + ".about", "utf8"));
 else if (a.at(-1) === ".permissions.push") console.log(existsSync(root + "/" + a[1].slice(6) + ".git"));
 else if (what === "pr create") { appendFileSync(root + "/pulls", JSON.stringify(a) + "\\n"); console.log("https://github.com/" + a[a.indexOf("--repo") + 1] + "/pull/1"); }
-else if (what === "pr view" && a.at(-1).includes("statusCheckRollup")) {
+else if (what === "pr view" && a.at(-1).includes("headRefOid")) {
   const made = existsSync(root + "/pulls") ? readFileSync(root + "/pulls", "utf8").trim().split("\\n").map((l) => JSON.parse(l)).findLast((p) => p[p.indexOf("--head") + 1] === a[2]) : null;
   if (!made) { console.error('no pull requests found for branch "' + a[2] + '"'); process.exit(1); }
   const head = execFileSync("git", ["-C", root + "/" + a[a.indexOf("--repo") + 1] + ".git", "rev-parse", a[2]], { encoding: "utf8" }).trim();
-  console.log(JSON.stringify({ state: existsSync(root + "/merged") ? "MERGED" : "OPEN", url: "https://github.com/x/pull/1", title: made[made.indexOf("--title") + 1], headRefOid: head, statusCheckRollup: [{ status: "COMPLETED", conclusion: "SKIPPED" }, existsSync(root + "/checks") ? { status: "COMPLETED", conclusion: readFileSync(root + "/checks", "utf8") } : { status: "IN_PROGRESS", conclusion: "" }] }));
+  console.log(JSON.stringify({ state: existsSync(root + "/merged") ? "MERGED" : "OPEN", url: "https://github.com/x/pull/1", title: made[made.indexOf("--title") + 1], headRefOid: head }));
 }
 else if (what === "pr merge") { appendFileSync(root + "/changed", a.join(" ") + "\\n"); writeFileSync(root + "/merged", ""); }
 else if (what === "pr view") console.log(existsSync(root + "/merged") ? "MERGED" : "OPEN");
