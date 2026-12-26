@@ -11,7 +11,7 @@ import path from "node:path";
 export function installation(exe = process.execPath, env = process.env, platform = process.platform) {
   if (platform === "win32") return { kind: "windows", target: path.dirname(exe), problem: null };
   if (platform === "linux" && !env.APPIMAGE) return { kind: "deb", target: exe, problem: null };
-  const target = platform === "darwin" ? path.resolve(exe, "../../..") : /** @type {string} */ (env.APPIMAGE);
+  const target = platform === "darwin" ? path.posix.resolve(exe, "../../..") : /** @type {string} */ (env.APPIMAGE);
   let problem = null;
   if (/^\/Volumes\/|\/AppTranslocation\//.test(target)) problem = "Move Launchpad to your Applications folder first, then open it from there.";
   else {
