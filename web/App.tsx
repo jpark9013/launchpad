@@ -40,7 +40,7 @@ export function App() {
     const t = setTimeout(() => void links.reload(), 3000);
     return () => clearTimeout(t);
   }, [links.data]);
-  const { about } = useAbout();
+  const { about, reload: lookAgain } = useAbout();
   const [, page, id] = route.split("/");
 
   // Says so when something finishes while you're looking at something else.
@@ -114,7 +114,7 @@ export function App() {
           <li className="max-md:contents"><AppList repos={s.repos} folders={s.folders} icons={s.folderIcons} at={at} onChange={reload} /></li>
         </ul>
         <div className="space-y-2 p-3 max-md:hidden">
-          {about && <UpdateButton update={about.update} />}
+          {about && <UpdateButton about={about} reload={lookAgain} />}
           {s.fix && <a href={s.fix} target="_blank" rel="noreferrer" className="btn w-full text-center whitespace-normal">Launchpad wrote a fix for itself. Look it over</a>}
           <a href="#/import" className="btn w-full"><FolderInput className="size-4" /> Import a repo</a>
           {about && <p className="text-center text-sm text-soft">Version {about.version}</p>}

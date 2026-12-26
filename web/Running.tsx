@@ -24,7 +24,7 @@ export function Running({ repos }: { repos: LiveRepo[] }) {
         <ul className="grid items-start gap-4 lg:grid-cols-2">
           {data.runs.map((r) => <Going key={r.id} run={r} usage={data.usage.find((u) => u.provider === r.route?.chosen.provider)} again={reload} />)}
         </ul>
-      ) : <p className="text-soft">Nothing is running. Up to four requests can run at once, in different repos.</p>)}
+      ) : <p className="text-soft">Nothing is running. Any number of apps can be worked on at once, with one request at a time in each.</p>)}
       <div className="mt-8 border-t border-line pt-7">
         <Section title="Reviewers" note="Models that look over your apps by themselves, on the schedule you set."><Reviewers repos={repos} /></Section>
         <Section title="AI limits" note="Auto weighs these. It holds back an account that's running low and skips one that has run out.">

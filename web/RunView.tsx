@@ -175,7 +175,7 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
         <div className="mt-5 space-y-4" aria-live="off">
           <Blocks blocks={lead} team={<Team members={run.team ?? []} blocks={members} live={running} />} />
           {running && run.stage !== "team" && <p className="flex items-center gap-2 text-soft"><span className="pulsing size-2 rounded-full bg-ink" />{stageName(run, run.stage ?? "plan")}…</p>}
-          {!running && run.next && <p><a href={`#/run/${run.next}`} className="link font-medium">What you added near the end carried on as its own request</a></p>}
+          {!running && run.next && <p><a href={`#/run/${run.next}`} className="link font-medium">{run.state === "cancelled" ? "It carried on here" : "What you added near the end carried on as its own request"}</a></p>}
         </div>
       )}
       {running && !inThread && run.mode !== "ship" && <div className="mt-8"><Steer run={run} onChange={reload} /></div>}
@@ -192,7 +192,7 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
 export function Then({ run, repo, onChange }: { run: Run; repo?: LiveRepo; onChange: () => void }) {
   const { busy, error, act } = useAction();
   if (run.state === "running") return null;
-  const unfinished = (run.state === "cancelled" || run.state === "failed") && run.mode !== "ship" && !run.auto && !repo?.busy && (
+  const unfinished = (run.state === "cancelled" || run.state === "failed") && run.mode !== "ship" && !run.auto && !run.next && !repo?.busy && (
     <Next text={run.changed.length > 0 && !run.undone ? "Continue finishes this request, starting from the files as they are now." : "Continue picks this request up again."} button={<><Play className="size-4" /> Continue</>} busy={busy} onClick={() => void act(async () => {
       const next = (await api<{ run: Run }>("POST", `/api/runs/${run.id}/continue`)).run;
       onChange();

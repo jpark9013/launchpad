@@ -1,11 +1,16 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { nextVersion, notes, wellFormed } from "../scripts/release.mjs";
 import { repos, runs } from "../server/db.ts";
-import { ABOUT } from "../server/source.ts";
+import { carriesOn, going, recoverInterrupted, start, stopAll } from "../server/pipeline.ts";
+import { ABOUT, progressOf } from "../server/source.ts";
 import { newer } from "../server/platform.ts";
 import type { Run, Stage } from "../server/types.ts";
 import { lineOf, outcomeOf, passedOf, servicesOf, stageName, stepsOf, triesToShip } from "../web/steps.ts";
-import { repo } from "./helpers.ts";
+import { gitRepo, repo } from "./helpers.ts";
+
+/** Every run waits here first, and then ends without asking a model or the network for anything. */
+const door = vi.hoisted(() => ({ open: () => {}, shut: Promise.resolve() }));
+vi.mock("../server/sandbox.ts", async (real) => ({ ...(await real<object>()), sandboxProblem: () => door.shut.then(() => "Not in this test.") }));
 
 test("versions follow the commit messages", () => {
   expect(nextVersion(null, ["feat: first"])).toBe("1.0.0");
@@ -112,4 +117,50 @@ test("the deploy history has what tried to go online, newest first, a page at a 
   expect(ids(4)).toEqual(["ship", "old"]);
   // The strip on the page picks by the same rule.
   expect(runs.forRepo("d1").filter(triesToShip).map((r) => r.id)).toEqual(ids());
+});
+
+test("any number of apps can be worked on at once, and closing Launchpad only pauses them", async () => {
+  door.shut = new Promise((r) => (door.open = r));
+  const ids = Array.from({ length: 7 }, (_, i) => repos.insert(repo(gitRepo({ "a.txt": "1" }), { id: `many${i}` })).id);
+  const before = ids.map((repoId) => start({ mode: "ask", repoId, prompt: `Look at ${repoId}`, agents: 1 }));
+  expect(going()).toBe(7);
+  expect(() => start({ mode: "ask", repoId: ids[0], prompt: "Another" })).toThrow(/already has a run/);
+  const stopped = stopAll();
+  door.open();
+  await stopped;
+  expect(going()).toBe(0);
+  for (const r of before) expect(runs.get(r.id)).toMatchObject({ state: "running", closed: true, error: null });
+
+  door.shut = new Promise((r) => (door.open = r));
+  await recoverInterrupted(); // what the next start does
+  expect(going()).toBe(7);
+  for (const r of before) {
+    const was = runs.get(r.id)!;
+    expect(was).toMatchObject({ state: "cancelled", error: expect.stringMatching(/carried on/) });
+    expect(runs.get(was.next!)).toMatchObject({ state: "running", resumes: r.id, prompt: r.prompt, asked: { agents: 1 } });
+  }
+  door.open();
+  await vi.waitFor(() => expect(going()).toBe(0));
+});
+
+test("what carries on by itself after a restart", () => {
+  const cut = (over: Partial<Run>) => carriesOn(made(over));
+  expect(cut({})).toBe(true);
+  expect(cut({ mode: "ship", stages: SHIP })).toBe(true);
+  expect(cut({ mode: "ship", stages: ["deploy", "live"] })).toBe(false); // going back a version
+  expect(cut({ auto: "review" })).toBe(false);
+  // Carried on once and crashed again, against closed again by the person.
+  expect(cut({ resumes: "y" })).toBe(false);
+  expect(cut({ resumes: "y", closed: true })).toBe(true);
+});
+
+test("how far a release is can be told from its log alone, and a failure says why", () => {
+  const log = "== Getting a clean copy\nadded 400 packages\n== Testing 1.7.0\n";
+  expect(progressOf("", true)).toEqual({ step: "Starting", version: null, done: false, problem: null });
+  expect(progressOf(log, true)).toEqual({ step: "Testing 1.7.0", version: "1.7.0", done: false, problem: null });
+  const { problem, step, done } = progressOf(`${log} FAIL  test/screens.test.ts > every screen opens\n${"fine\n".repeat(200)}`, false);
+  expect([step, done]).toEqual([null, false]);
+  expect(problem).toMatch(/stopped at "Testing 1\.7\.0"[\s\S]*every screen opens/); // however much came after it
+  expect(progressOf(`${log}== Publishing 1.7.0\n== Published 1.7.0\n`, false)).toEqual({ step: null, version: "1.7.0", done: true, problem: null });
+  expect(progressOf("== Merged. Nothing in it needs a new version.\n", false)).toMatchObject({ done: true, version: null, problem: null });
 });

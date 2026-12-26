@@ -29,12 +29,12 @@ import { addMcp, mcpServers, pinAll, removeMcp, switchMcp } from "./mcp.ts";
 import { LIBRARY, pieces } from "./library.ts";
 import { modelsFor } from "./models.ts";
 import { readPlan, setBudget, usage } from "./limits.ts";
-import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, goBackLive, isWeb, recoverInterrupted, resume, staff, start, stopAll, rollback, stopReviews, undo } from "./pipeline.ts";
+import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, goBackLive, going, isWeb, recoverInterrupted, resume, staff, start, stopAll, rollback, stopReviews, undo } from "./pipeline.ts";
 import { isInside, OS, openEditor, openWith, pickFolder, real } from "./platform.ts";
 import { isEnv, prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
 import { change as changeServices } from "./services.ts";
-import { change, release, source, readyToRelease } from "./source.ts";
+import { change, release, releasing, source, readyToRelease } from "./source.ts";
 import { preview, refresh, refreshAll, refreshNow, web } from "./tracker.ts";
 import { cancelSignIn, signIn, signInState } from "./signin.ts";
 import { sizeByRules } from "./triage.ts";
@@ -142,17 +142,30 @@ app.post("/api/quit", (c) => {
   return c.json({ ok: true });
 });
 
-app.get("/api/version", (c) => c.json(updates()));
+/** The update was asked for while something was going. It waits, so that nothing is cut off. */
+let queued = false;
+const idle = () => !going() && !releasing();
+const install = async () => {
+  if ((await update()) === "restart") setTimeout(() => void stopAll().finally(again), 200);
+};
+setInterval(() => {
+  if (!queued || !idle()) return;
+  queued = false;
+  void install().catch((e: Error) => updateProblem(redact(e.message)));
+}, 1000).unref();
+app.get("/api/version", (c) => c.json({ ...updates(), queued }));
 app.post("/api/update/check", async (c) => {
   updates(true);
   // Long enough to hear whether there is one; a download goes on by itself.
   await Promise.race([settled(), new Promise((r) => setTimeout(r, 4000))]);
-  return c.json(updates());
+  return c.json({ ...updates(), queued });
 });
 app.post("/api/update", async (c) => {
-  if ((await update()) === "restart") setTimeout(() => void stopAll().finally(again), 200);
-  return c.json({ ok: true });
+  queued = !idle();
+  if (!queued) await install();
+  return c.json({ queued });
 });
+app.delete("/api/update", (c) => ((queued = false), c.json({ queued })));
 /** The same process with the new code, so it stays in the terminal it was started from. */
 const again = () => process.execve!(process.execPath, [process.execPath, ...process.execArgv, ...process.argv.slice(1)], { ...process.env, LAUNCHPAD_NO_OPEN: "1" });
 
@@ -552,8 +565,8 @@ app.put("/api/runs/:id/prompt", async (c) => c.json({ run: addNote(c.req.param("
 app.get("/api/running", async (c) => {
   const providers = await availableProviders();
   if (providers.includes("chatgpt")) void readPlan();
-  const going = runs.recent(100).filter((r) => r.state === "running");
-  return c.json({ runs: going.map((r) => ({ ...r, repoName: r.repoId ? (repos.get(r.repoId)?.name ?? null) : null, step: events.step(r.id) })), usage: usage(providers) });
+  const now = runs.recent(100).filter((r) => r.state === "running");
+  return c.json({ runs: now.map((r) => ({ ...r, repoName: r.repoId ? (repos.get(r.repoId)?.name ?? null) : null, step: events.step(r.id) })), usage: usage(providers) });
 });
 /** The hosting accounts take a few seconds to answer, so they're asked separately and rarely. */
 app.get("/api/usage", async (c) => c.json({ hosts: await hostUsage(c.req.query("fresh") === "1") }));
@@ -609,7 +622,7 @@ app.get("/", home);
 app.use("*", serveStatic({ root: path.relative(process.cwd(), DIST) || "." }));
 app.get("*", home);
 
-recoverInterrupted();
+void recoverInterrupted();
 void pinAll();
 sweepFiles();
 // Remember where a source checkout keeps its apps, so the desktop app uses the same folder.

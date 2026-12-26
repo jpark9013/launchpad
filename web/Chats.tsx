@@ -6,7 +6,7 @@ import { Dot, repoState } from "./bits.tsx";
 import { DeployStrip } from "./DeployStrip.tsx";
 import { Chat, type Data } from "./RepoPage.tsx";
 
-/** More wouldn't fit, and Launchpad works on four things at once at most. */
+/** Each open chat streams its run, and a browser keeps six connections at most. Any number can run without being open here. */
 export const MOST = 4;
 const KEY = "launchpad-chats";
 const link = (ids: string[]) => `/chats/${ids.join(",")}`;

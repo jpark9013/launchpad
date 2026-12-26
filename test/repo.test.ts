@@ -6,7 +6,7 @@ import { existsSync, readFileSync, utimesSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
 import { analyze } from "../server/analyze.ts";
-import { changedSince, parseGithub, restore, snapshot, trackedAndNew } from "../server/git.ts";
+import { bringIn, changedSince, parseGithub, restore, snapshot, trackedAndNew } from "../server/git.ts";
 import { nearestRegion, recipe, tooBig } from "../server/deploy/recipe.ts";
 import { scanFiles } from "../server/scan.ts";
 import { slugify } from "../server/triage.ts";
@@ -170,6 +170,24 @@ test("the line between chat and app leaves room for both, whatever was kept", ()
   expect(split(0.7, 50).share).toBeCloseTo(0.56);
   // Too narrow for both, or not measured yet: it stays put.
   for (const room of [40, 0, NaN]) expect(split(0.9, room)).toEqual({ share: 20 / 42, min: 20 / 42, max: 20 / 42 });
+});
+
+test("work done while its pull request was merged goes on from the new main", async () => {
+  const remote = gitRepo({ "a.txt": "1" });
+  const r = tmp();
+  sh(r, "clone", "-q", remote, ".");
+  sh(r, "config", "user.name", "t"), sh(r, "config", "user.email", "t@example.com");
+  sh(r, "checkout", "-q", "-b", "one");
+  const commit = (file: string) => (put(r, { [file]: "x" }), sh(r, "add", "-A"), sh(r, "commit", "-qm", file));
+  commit("released.txt");
+  sh(r, "push", "-q", "origin", "one");
+  sh(remote, "merge", "-q", "--no-ff", "-m", "Merge", "one");
+  commit("later.txt");
+  await bringIn(r, "two");
+  expect(sh(r, "branch", "--show-current").trim()).toBe("two");
+  // The publisher refuses a pull request that's behind main, and this one holds only what's new.
+  expect(sh(r, "rev-list", "--count", "HEAD..origin/main").trim()).toBe("0");
+  expect(sh(r, "diff", "--name-only", "origin/main", "HEAD").trim()).toBe("later.txt");
 });
 
 test("nothing in Launchpad's own source stops an edit to it from being sent", async () => {

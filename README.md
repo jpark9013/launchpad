@@ -12,7 +12,7 @@ Download the file for your system from [Releases](https://github.com/jpark9013/l
 - **Windows:** choose More info, then Run anyway.
 - **Linux:** the `.deb` also installs what the sandbox needs. With the `.AppImage`, install `bubblewrap` yourself.
 
-After that it updates itself. New versions download in the background, through the GitHub sign-in in Settings since this repo is private, and are checked against the checksum GitHub gives. **Restart to update** at the bottom left closes Launchpad, swaps it and opens it again; otherwise the new version is put in place when you quit. The `.deb` only updates when you press the button, because it asks for your password. Turn the background part off under **Updates** in Settings. On a Mac, Launchpad has to be in Applications, not opened from the disk image.
+After that it updates itself. New versions download in the background, through the GitHub sign-in in Settings since this repo is private, and are checked against the checksum GitHub gives. **Restart to update** at the bottom left closes Launchpad, swaps it and opens it again; otherwise the new version is put in place when you quit. The `.deb` only updates when you press the button, because it asks for your password. Pressed while something is running, it waits until that has finished. If you quit during a run, or Launchpad crashes, what you asked for carries on by itself the next time it opens. Turn the background part off under **Updates** in Settings. On a Mac, Launchpad has to be in Applications, not opened from the disk image.
 
 Or run it from source on a Mac, with Node 24 or newer: `npm install`, then `npm start`. Its **Update** button brings in the newest `main`, rebuilds and restarts in place, as long as that folder is on `main` without changes of its own. The app and the source version share the same data, so only one runs at a time. If a different version is already running when you open the app, it offers to close that one.
 
@@ -71,7 +71,7 @@ A message you haven't sent is kept for each app, on this computer, until you sen
 A request that was stopped or failed has a **Continue** button. The model gets the request again, what was added to it, the files it had changed and where it had got to. Undo then covers both halves.
 
 ## Editing Launchpad itself
-**Edit Launchpad** appears in the menu when you're signed in to GitHub with an account that may change this repo. Ask for changes there like in any app. They're made in a separate copy of the source (`~/.launchpad-source`), checked, and sent as a pull request; further requests join it while it's open. **Release it** then runs every test, builds the app and tries it, all on your Mac, and only if that works merges the pull request and publishes the version. Launchpad then offers to update itself. This step runs outside the sandbox, so look at the pull request first. A change to `.github` is refused, since that decides what GitHub runs.
+**Edit Launchpad** appears in the menu when you're signed in to GitHub with an account that may change this repo. Ask for changes there like in any app. They're made in a separate copy of the source (`~/.launchpad-source`), checked, and sent as a pull request; further requests join it while it's open. **Release it** then runs every test, builds the app and tries it, all on your Mac, and only if that works merges the pull request and publishes the version. Launchpad then offers to update itself. A release keeps going when Launchpad is closed or restarted, and a change asked for meanwhile waits and gets a pull request of its own. If one fails, the reason is shown there and given to the model with your next request. This step runs outside the sandbox, so look at the pull request first. A change to `.github` is refused, since that decides what GitHub runs.
 
 ## Working by itself
 
@@ -113,7 +113,7 @@ The same box is on the home page, a repo's page and under every finished run.
 
 ## Running and limits
 
-One page shows everything running at once, with the limit of the account each is using, and below that how much is left everywhere:
+Any number of apps can be worked on at once, with one request at a time in each. One page shows everything that's running, with the limit of the account each is using, and below that how much is left everywhere:
 
 | Account | What it shows |
 |---|---|
