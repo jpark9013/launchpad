@@ -98,7 +98,9 @@ async function review() {
     const { every, paused } = reviewOf(r);
     return every && !paused && !busy(r.id) && existsSync(r.path) && isRepo(r.path);
   });
-  const headOf = (r: Repo) => git(r.path, ["rev-parse", "HEAD"]).then((s) => s.trim(), () => "");
+  // Read once each time round: a commit arriving half way would look like one the review hadn't made.
+  const heads = new Map<string, Promise<string>>();
+  const headOf = (r: Repo) => heads.get(r.id) ?? heads.set(r.id, git(r.path, ["rev-parse", "HEAD"]).then((s) => s.trim(), () => "")).get(r.id)!;
   for (const r of on) {
     const last = runs.forRepo(r.id, 1)[0];
     if (last?.auto !== "review" || last.state !== "succeeded") continue;
