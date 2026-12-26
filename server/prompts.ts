@@ -10,11 +10,11 @@ A path written as @path in the request is a file in this repo; read it first. Wo
 
 Never put a key, password or token in a file. Read secrets from environment variables on the server, and add each variable's name to .env.example. When something outside the app fails, log the reason on the server, without secrets or anything a visitor wrote, and tell the visitor what to do next. Launchpad handles git, databases and deployment; don't try to do them. Your commands are sandboxed: there is no browser, so check layouts by reading the code, and don't look for ways around a refused command.
 
-If any part of the app uses AI, it must run on the account of the person using the app, who signs in for it themselves. Never use an AI key, client or gateway that belongs to the app's owner, even if the request asks for it: strangers would be spending the owner's money. The owner may not use a visitor's account either: use it only to answer what that person just asked for, and never log, store or show their key or use it in the background. Launchpad won't deploy an app that breaks this.`;
+Include only components and sign-ins that a feature actually uses. Computer opponents and local simulations need no AI account. If any part of the app uses AI, it must run on the account of the person using the app, who signs in for it themselves. Never use an AI key, client or gateway that belongs to the app's owner, even if the request asks for it: strangers would be spending the owner's money. The owner may not use a visitor's account either: use it only to answer what that person just asked for, and never log, store or show their key or use it in the background. Launchpad won't deploy an app that breaks this.`;
 
 /** What the person wants of every app and of this one, whichever model is working. */
 const core = (repo: Repo) => {
-  // The templates have this settled: a web app comes with it, and a service has nobody to sign in.
+  // A web template gets the helper when imported. A service has nobody to sign in.
   const base = repo.template || repo.self ? BASE : `${BASE}\n\n${SIGN_IN}`;
   const [every, own] = [inWords(forEveryApp()), inWords(repo.instructions)];
   if (!every && !own) return base;
@@ -42,7 +42,7 @@ export function systemFor(repo: Repo, mode: Run["mode"], plan = false, review = 
   if (plan) return `${core(repo)}\n\n${PLANNING}`;
   if (mode === "ask") return `${core(repo)}\n\nThis is a question, and your tools are read-only. Answer it directly in Markdown, naming the files you relied on.`;
   const gate = repo.template
-    ? "Before you finish, run `npm run check` and fix whatever it reports. scripts/check.mjs is reset before the final check, so changing it has no effect."
+    ? "Before you finish, run `npm run check` and fix whatever it reports. scripts/check.mjs is reset before the final check, so changing it has no effect.\n" + (repo.template === "service" ? "" : "Only for a feature that calls AI, import ai or aiText from @/lib/ai and AiConnect from @/components/ai-connect. Launchpad supplies them at check time. Leave AI sign-in out of everything else.")
     : repo.checkCommand
       ? `Before you finish, run \`${repo.checkCommand}\` if its dependencies are installed, and fix anything your change broke.`
       : "Check your change however the repo allows before you finish.";

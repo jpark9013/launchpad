@@ -1,11 +1,14 @@
 import { settings } from "../server/db.ts";
+import { AI_BUTTON, AI_FILES, aiParts } from "../server/guardrail.ts";
+import { restoreGate, writeTemplate } from "../server/scaffold.ts";
 import { forEveryApp } from "../server/instructions.ts";
 import { existsSync, readFileSync, utimesSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
 import { analyze } from "../server/analyze.ts";
-import { changedSince, parseGithub, restore, snapshot } from "../server/git.ts";
+import { changedSince, parseGithub, restore, snapshot, trackedAndNew } from "../server/git.ts";
 import { nearestRegion, recipe, tooBig } from "../server/deploy/recipe.ts";
+import { scanFiles } from "../server/scan.ts";
 import { slugify } from "../server/triage.ts";
 import { gitRepo, put, sh, tmp } from "./helpers.ts";
 
@@ -87,6 +90,7 @@ test("names", () => {
   expect(parseGithub("git@github.com:a/b.git")).toBe("a/b");
   expect(parseGithub("https://github.com/a/b")).toBe("a/b");
   expect(parseGithub("https://gitlab.com/a/b")).toBeNull();
+  expect(parseGithub("https://notgithub.com/a/b")).toBeNull();
 });
 
 test("Fly.io files are written only where the repo has none, and say how it starts", () => {
@@ -116,4 +120,46 @@ test("instructions written as one text before blocks existed become the first bl
   expect(forEveryApp()).toEqual([{ id: "first", title: "General", text: "Use British spelling.", on: true }]);
   settings.set("instructionBlocks", []);
   expect(forEveryApp()).toEqual([]); // removed means removed
+});
+
+test("a game gets no AI sign-in, and only an AI feature brings in the managed files", () => {
+  const dir = path.join(tmp(), "game");
+  const game = { name: "Tower Control", template: "base" as const };
+  writeTemplate(dir, { ...game, description: "A local game", slug: "game", kind: "web", backend: false });
+  const managed = [...AI_FILES, AI_BUTTON];
+  const installed = () => managed.filter((f) => existsSync(path.join(dir, f)));
+  expect(installed()).toEqual([]);
+  const files = [...managed, "app/page.tsx", "lib/answer.ts", "scripts/check.mjs", "ai.test.ts"];
+  put(dir, { "app/page.tsx": '/* import { ai } from "@/lib/ai"; */ export const ai = "opponent";', "ai.test.ts": 'import { ai } from "@/lib/ai";' });
+  restoreGate(dir, game, files);
+  expect(installed()).toEqual([]);
+  put(dir, { "app/page.tsx": 'import { aiAccess, aiText } from "@/lib/ai"; import { AiConnect } from "@/components/ai-connect";' });
+  expect(restoreGate(dir, game, files)).toMatch(/Remove the AI sign-in/);
+  expect(installed()).toEqual([]);
+  put(dir, { "app/page.tsx": 'import { aiText as ask } from "@/lib/ai"; export const answer = (q) => ask(q);' });
+  restoreGate(dir, game, files);
+  expect(installed()).toEqual(AI_FILES);
+  put(dir, { "app/page.tsx": 'import { AiConnect } from "@/components/ai-connect";', "lib/answer.ts": 'export { aiText } from "./ai";' });
+  expect(aiParts(dir, files)).toMatchObject({ ai: true, button: true });
+  restoreGate(dir, game, files);
+  expect(installed()).toEqual(managed);
+  put(dir, { "app/page.tsx": "export default function Game() {}", "lib/answer.ts": "" });
+  restoreGate(dir, game, files);
+  expect(installed()).toEqual([]);
+  // One from an earlier version of Launchpad goes too, and never holds up a release.
+  put(dir, { "lib/ai.ts": 'fetch("https://openrouter.ai/api/v1/chat/completions")', [AI_BUTTON]: '<a href="/api/ai/connect?with=openrouter">' });
+  expect(restoreGate(dir, game, files)).toBeUndefined();
+  expect(installed()).toEqual([]);
+  const custom = "// Local opponent, no ChatGPT needed\nexport const bestMove = () => 1;";
+  put(dir, { "lib/ai.ts": custom });
+  expect(restoreGate(dir, game, files)).toMatch(/Move custom code out of lib\/ai\.ts/);
+  expect(readFileSync(path.join(dir, "lib/ai.ts"), "utf8")).toBe(custom);
+  put(dir, { "lib/ai.ts": 'fetch("https://openrouter.ai/api/v1/chat/completions")', [AI_BUTTON]: "// custom component" });
+  restoreGate(dir, game, files);
+  expect(readFileSync(path.join(dir, AI_BUTTON), "utf8")).toBe("// custom component");
+});
+
+test("nothing in Launchpad's own source stops an edit to it from being sent", async () => {
+  const root = path.resolve(import.meta.dirname, "..");
+  expect(scanFiles(root, await trackedAndNew(root)).map((f) => `${f.file}:${f.line} ${f.what}`)).toEqual([]);
 });

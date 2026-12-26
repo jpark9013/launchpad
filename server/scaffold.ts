@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { APP_DIR, DATA_DIR } from "./config.ts";
-import { AI_FILES } from "./guardrail.ts";
+import { AI_BUTTON, AI_FILES, aiParts } from "./guardrail.ts";
 import { nearestRegion } from "./deploy/recipe.ts";
 import { cloneDir } from "./platform.ts";
 import { runSandboxed } from "./sandbox.ts";
@@ -16,7 +16,11 @@ const plain = (s: string, max: number) => s.replace(/["`\\{}<>\n\r]+/g, " ").rep
 export function writeTemplate(dir: string, plan: Pick<Plan, "name" | "slug" | "description" | "backend" | "kind">) {
   mkdirSync(path.dirname(dir), { recursive: true });
   mkdirSync(dir, { recursive: false });
-  cpSync(path.join(TEMPLATES, plan.kind === "service" ? "service" : "base"), dir, { recursive: true, filter: (p) => !/[\\/](node_modules|\.next|\.data)([\\/]|$)/.test(path.relative(TEMPLATES, p)) });
+  const from = path.join(TEMPLATES, plan.kind === "service" ? "service" : "base");
+  cpSync(from, dir, { recursive: true, filter: (p) => {
+    const f = path.relative(from, p).split(path.sep).join("/");
+    return !/(^|\/)(node_modules|\.next|\.data|app\/api\/ai)$/.test(f) && !AI_FILES.includes(f) && f !== AI_BUTTON;
+  } });
   renameSync(path.join(dir, "gitignore"), path.join(dir, ".gitignore"));
   if (plan.backend) {
     const over = path.join(TEMPLATES, "fullstack");
@@ -59,20 +63,35 @@ export async function installTemplate(repoId: string, dir: string, signal: Abort
 
 const replaceIn = (file: string, what: RegExp, value: string) => writeFileSync(file, readFileSync(file, "utf8").replace(what, value));
 
-/** The gate and the AI sign-in are not the model's to edit. Apps made before the sign-in existed get it here. */
-export function restoreGate(dir: string, repo: Pick<Repo, "template" | "name">) {
+function managed(dir: string, file: string) {
+  let dest = dir;
+  for (const part of file.split("/")) {
+    dest = path.join(dest, part);
+    if (lstatSync(dest, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`Remove the link in ${file} before checking the app.`);
+  }
+  return dest;
+}
+
+/** Install only what the app imports. The protected server files always come from Launchpad. */
+export function restoreGate(dir: string, repo: Pick<Repo, "template" | "name">, files: string[]) {
   const from = path.join(TEMPLATES, repo.template === "service" ? "service" : "base");
-  cpSync(path.join(from, "scripts/check.mjs"), path.join(dir, "scripts/check.mjs"));
+  cpSync(path.join(from, "scripts/check.mjs"), managed(dir, "scripts/check.mjs"));
   if (repo.template === "service") return;
-  for (const f of AI_FILES) {
-    mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
-    writeFileSync(path.join(dir, f), readFileSync(path.join(from, f), "utf8").replace("__APP_NAME__", plain(repo.name, 40) || "App"));
+  const { ai, button, loginOnly } = aiParts(dir, files);
+  if (loginOnly) return "Remove the AI sign-in and its imports. This app doesn't use ai() or aiText(). If lib/ai.ts holds code of its own, such as a computer opponent, move it to another file.";
+  for (const f of [...AI_FILES, AI_BUTTON]) {
+    const dest = managed(dir, f);
+    if (f === AI_BUTTON ? button : ai) {
+      if (f === AI_BUTTON && existsSync(dest)) continue; // may have been restyled
+      mkdirSync(path.dirname(dest), { recursive: true });
+      writeFileSync(dest, readFileSync(path.join(from, f), "utf8").replace("__APP_NAME__", plain(repo.name, 40) || "App"));
+    } else if (existsSync(dest)) {
+      // Recognize older helpers by their sign-in code. A provider name in a comment isn't enough.
+      const source = readFileSync(dest, "utf8");
+      if (/openrouter\.ai\/(?:api|auth)|chatgpt\.tokens\.use\.direct|process\.env\.AI_COOKIE_SECRET|\/api\/ai\/connect/.test(source)) rmSync(dest);
+      else if (f !== AI_BUTTON) return `Move custom code out of ${f}. Launchpad reserves that file for visitor AI sign-in.`;
+    }
   }
-  const button = path.join(dir, "components/ai-connect.tsx");
-  if (!existsSync(button)) {
-    mkdirSync(path.dirname(button), { recursive: true });
-    cpSync(path.join(from, "components/ai-connect.tsx"), button);
-  }
-  const config = path.join(dir, "next.config.ts");
+  const config = managed(dir, "next.config.ts");
   if (existsSync(config)) replaceIn(config, /"frame-ancestors 'none'"/, `"frame-ancestors 'self' http://127.0.0.1:*"`);
 }
