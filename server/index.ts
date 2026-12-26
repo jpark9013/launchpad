@@ -18,6 +18,7 @@ import * as fly from "./deploy/fly.ts";
 import * as vercel from "./deploy/vercel.ts";
 import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, trackedAndNew } from "./git.ts";
 import { commands, dataOf, findFile, MAX_FILE, saveFile, saveView, sweepFiles } from "./files.ts";
+import { forEveryApp } from "./instructions.ts";
 import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
 import { OFF, tend } from "./keeper.ts";
 import { cloud, turnOffCloud, turnOnCloud } from "./watcher.ts";
@@ -125,24 +126,28 @@ app.post("/api/signin/:service", async (c) => c.json(await signIn(BrowserService
 app.get("/api/signin/:service", (c) => c.json(signInState(BrowserService.parse(c.req.param("service")))));
 app.delete("/api/signin/:service", (c) => (cancelSignIn(BrowserService.parse(c.req.param("service"))), c.json({ ok: true })));
 
-app.post("/api/sandbox", async (c) => (await prepareSandbox(), c.json(await connections())));
+app.post("/api/sandbox", async (c) => (await prepareSandbox(), c.json(await connections(true))));
 
 /* ---------- Preferences and model choice ---------- */
 
 const PriorityChoice = z.enum(["auto", "balanced", "quality", "cheap", "fast"]);
 const readPrefs = () => ({ priority: settings.get<Choice>("priority", "auto"), cap: settings.get<number | null>("cap", 5), maxAgents: settings.get("maxAgents", 5), parent: parentDir(),
-  autoDebug: settings.get("autoDebug", true), instructions: settings.get("instructions", ""), review: settings.get<Review>("review", OFF), reviewPaused: settings.get("reviewPaused", false), autoUpdate: settings.get("autoUpdate", true) });
+  autoDebug: settings.get("autoDebug", true), instructions: forEveryApp(), review: settings.get<Review>("review", OFF), reviewPaused: settings.get("reviewPaused", false), autoUpdate: settings.get("autoUpdate", true) });
 const ReviewChoice = z.object({ every: z.literal([0, 4, 24, 168]), does: z.enum(["suggest", "change"]), paused: z.boolean().optional() });
+/** Every request carries these, so there's a limit to all of them together. */
+const Blocks = z.array(z.object({ id: z.string().min(1).max(40), title: z.string().trim().max(80), text: z.string().trim().min(1).max(10_000), on: z.boolean() })).max(20)
+  .refine((l) => l.reduce((n, i) => n + i.text.length, 0) <= 20_000, "That's more than 20,000 characters in all. Models follow short instructions better, so shorten some or remove a block.");
 app.get("/api/prefs", (c) => c.json(readPrefs()));
 app.put("/api/prefs", async (c) => {
   const p = await body(c, z.object({ priority: PriorityChoice, cap: z.number().min(0.1).max(500).nullable(), maxAgents: z.int().min(1).max(6), parent: z.string().trim().min(1).max(1000),
-    autoDebug: z.boolean(), instructions: z.string().trim().max(10_000), review: ReviewChoice, reviewPaused: z.boolean(), autoUpdate: z.boolean() }).partial());
+    autoDebug: z.boolean(), instructions: Blocks, review: ReviewChoice, reviewPaused: z.boolean(), autoUpdate: z.boolean() }).partial());
   if (p.parent !== undefined) {
     const dir = path.resolve(p.parent.replace(/^~(?=[\\/]|$)/, homedir()));
     if (!path.isAbsolute(p.parent.replace(/^~/, homedir())) || !existsSync(dir) || !statSync(dir).isDirectory()) throw new Error("There's no folder at that path.");
     settings.set("parent", dir);
   }
-  for (const k of ["maxAgents", "priority", "cap", "autoDebug", "instructions", "review", "reviewPaused", "autoUpdate"] as const) if (p[k] !== undefined) settings.set(k, p[k]);
+  for (const k of ["maxAgents", "priority", "cap", "autoDebug", "review", "reviewPaused", "autoUpdate"] as const) if (p[k] !== undefined) settings.set(k, p[k]);
+  if (p.instructions) settings.set("instructionBlocks", p.instructions);
   if (p.reviewPaused) stopReviews();
   return c.json(readPrefs());
 });
@@ -272,7 +277,7 @@ app.get("/api/repos/:id", async (c) => {
   return c.json({ repo: { ...repo, busy: busy(repo.id) }, runs: runs.forRepo(repo.id), secrets: vault.names(`repo:${repo.id}`) });
 });
 app.patch("/api/repos/:id", async (c) => {
-  const patch = await body(c, z.object({ name: z.string().trim().min(1).max(60), autoShip: z.boolean(), liveUrl: z.string().trim().max(500).nullable(), checkCommand: z.string().trim().max(500).nullable(), access: z.enum(["open", "invite"]), host: z.enum(["vercel", "fly"]).nullable(), review: ReviewChoice.nullable() }).partial().strict());
+  const patch = await body(c, z.object({ name: z.string().trim().min(1).max(60), autoShip: z.boolean(), liveUrl: z.string().trim().max(500).nullable(), checkCommand: z.string().trim().max(500).nullable(), access: z.enum(["open", "invite"]), host: z.enum(["vercel", "fly"]).nullable(), review: ReviewChoice.nullable(), instructions: Blocks }).partial().strict());
   if (patch.liveUrl && !web(patch.liveUrl)) throw new Error("The address must start with https:// or http://");
   if (patch.liveUrl === "") patch.liveUrl = null;
   if (patch.checkCommand === "") patch.checkCommand = null;

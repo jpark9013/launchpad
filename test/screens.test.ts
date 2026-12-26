@@ -64,6 +64,36 @@ test("a mistake on the page is noted, with a word about it in Settings", { timeo
   expect(wrong.splice(0)).toEqual([expect.stringMatching(/made up for the test/)]);
 });
 
+test("instructions come in blocks, for every app and for one, and are saved while typing", { timeout: patient(60_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const page = await open(1280);
+  page.on("dialog", (d) => void d.accept());
+  const saved = async () => (await app.call("GET", "/api/prefs")).json.instructions as { title: string; text: string; on: boolean }[];
+  await page.goto(`${app.base}/#/settings`);
+  await page.getByRole("button", { name: /no generic AI look/ }).click();
+  await page.getByRole("button", { name: "Add instructions" }).click();
+  await page.getByLabel("Name of block 2").fill("Spelling");
+  await page.getByLabel("Text of Spelling").fill("Use British spelling.");
+  // Nothing is cut off: a block is as tall as its text.
+  expect(await page.getByLabel("Text of No generic AI look").evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(1);
+  await page.getByLabel("Use No generic AI look").uncheck();
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "blocks.png") });
+  await page.goto(`${app.base}/#/repo/${id}`); // straight away: leaving saves it
+  await page.getByRole("tab", { name: "Instructions" }).click();
+  expect(await saved()).toMatchObject([{ title: "No generic AI look", on: false }, { title: "Spelling", text: "Use British spelling.", on: true }]);
+  await page.getByRole("button", { name: "Add instructions" }).click();
+  await page.getByLabel("Text of block 1").fill("Prices are in euros.");
+  await page.getByText("Saved", { exact: true }).waitFor();
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "blocks-app.png") });
+  expect((await app.call("GET", `/api/repos/${id}`)).json.repo.instructions).toMatchObject([{ title: "", text: "Prices are in euros.", on: true }]);
+  await page.goto(`${app.base}/#/settings`);
+  await page.getByRole("button", { name: "Remove Spelling" }).click();
+  await page.getByText("Saved", { exact: true }).waitFor();
+  expect(await saved()).toHaveLength(1);
+  await page.context().close();
+  expect(wrong).toEqual([]);
+});
+
 test("nothing shows above the progress of a run while it scrolls underneath", { timeout: patient(90_000) }, async ({ skip }) => {
   if (!browser) return skip("There's no browser here.");
   let finish = () => {};

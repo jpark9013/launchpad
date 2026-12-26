@@ -76,6 +76,8 @@ export interface Repo {
   paused?: HostedService[];
   checkCommand: string | null;
   neededSecrets: { name: string; why: string }[];
+  /** What the person wants of this app in particular, on top of what holds for every app. */
+  instructions?: Instruction[];
   /** Launchpad's own source, where it fixes itself. Never shown or shipped as an app. */
   self?: boolean;
   analysis: Analysis | null;
@@ -118,6 +120,9 @@ export interface OwnFault {
   /** The one time a model looked, and the pull request it made if it changed something. */
   work?: { at: number; run: string; url?: string; state?: "open" | "merged" | "closed"; checked?: number };
 }
+
+/** One block of standing instructions. Models only see it while it's on. */
+export interface Instruction { id: string; title: string; text: string; on: boolean }
 
 /** How often another model looks an app over, and whether it may change things. 0 hours is off. */
 export interface Review { every: number; does: "suggest" | "change"; paused?: boolean }
@@ -277,6 +282,8 @@ export type Service = "github" | "claude" | "chatgpt" | "openai" | "gemini" | "v
 export type Connections = Record<Service, Connection> & {
   /** Why model-written commands can't run on this computer, if they can't. */
   sandbox: string | null;
+  /** Whether the sandbox works isn't known yet. */
+  checking: boolean;
   /** True when one click, plus the system's own approval, sets it up. */
   sandboxFixable: boolean;
 };

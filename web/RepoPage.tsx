@@ -9,6 +9,7 @@ import { Dot, Err, gitLine, repoState, Section, type Tone } from "./bits.tsx";
 import { chatsWith } from "./Chats.tsx";
 import { Composer } from "./Composer.tsx";
 import { hasModel } from "./Home.tsx";
+import { Instructions } from "./Instructions.tsx";
 import { AppPreview } from "./Preview.tsx";
 import { Files } from "./PromptBox.tsx";
 import { DEBUG, RunView, Then } from "./RunView.tsx";
@@ -18,7 +19,7 @@ import { Steer } from "./Steer.tsx";
 import { Share } from "./Share.tsx";
 
 export interface Data { repo: LiveRepo; runs: Run[]; secrets: string[] }
-const TABS = ["Chat", "Preview", "Deploy", "Reviewer", "Secrets", "Services", "Options"] as const;
+const TABS = ["Chat", "Preview", "Deploy", "Instructions", "Reviewer", "Secrets", "Services", "Options"] as const;
 type Tab = (typeof TABS)[number];
 
 /** One app: the conversation about it on the left, the app itself and its settings on the right. */
@@ -89,6 +90,12 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
           <div className="min-h-0 flex-1 overflow-y-auto p-5">
             {side === "Preview" && <><AppPreview repo={repo} version={latest?.id ?? ""} />{repo.liveUrl && repo.tried && <p className="mt-3 text-soft">{repo.tried.blind ? "Launchpad tries out live apps in Google Chrome or Microsoft Edge, and found neither here." : `Launchpad last tried this app out ${ago(repo.tried.at)}${faults.length ? "" : " and everything it pressed worked"}.`}</p>}</>}
             {side === "Deploy" && <Deploy repo={repo} again={again} />}
+            {side === "Instructions" && (
+              <div className="max-w-2xl">
+                <p className="mb-4 max-w-prose text-soft">Every model that works on {repo.name} follows these, along with <a className="link" href="#/settings">the ones for every app</a>. Where they conflict, these win.</p>
+                <Instructions value={repo.instructions ?? []} save={async (instructions) => (await api("PATCH", `/api/repos/${id}`, { instructions }), await reload())} />
+              </div>
+            )}
             {side === "Reviewer" && <Reviewer repo={repo} again={again} />}
             {side === "Secrets" && <Secrets repo={repo} names={secrets} again={again} />}
             {side === "Services" && <Services repo={repo} again={again} />}

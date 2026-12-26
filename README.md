@@ -75,6 +75,8 @@ It also happens by itself while **Debug automatically** is on. If a deploy takes
 
 **Instructions for every app**, in Settings, go to every model in every app, such as how the design should and shouldn't look.
 
+**Instructions** are standing rules every model follows. Those for every app are in Settings, and each app has its own on its page, which win where they conflict. They come in separate blocks with a name and a switch, so one can be turned off without deleting it.
+
 **Tools for every AI**, in Settings, adds MCP servers for Claude, OpenAI, Gemini and ChatGPT alike. Paste an address, a command or the `mcpServers` block from a server's instructions. Servers that need a browser sign-in aren't supported, only keys. They run outside the sandbox, so add only ones you trust. One that `npx` downloads is fixed to the exact version it had when you added it, so new code doesn't arrive by itself; to update it, remove it and add it again.
 
 ## Writing a prompt

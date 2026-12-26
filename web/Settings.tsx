@@ -7,6 +7,7 @@ import { Dot, Err, Section } from "./bits.tsx";
 import { Mcp } from "./Mcp.tsx";
 import { Updates } from "./Update.tsx";
 import { Cloud } from "./Cloud.tsx";
+import { Instructions } from "./Instructions.tsx";
 import { Self } from "./Self.tsx";
 import { ReviewChoice, type Prefs as Habits } from "./Reviews.tsx";
 
@@ -47,31 +48,17 @@ export function SettingsPage({ connections: c, reload }: { connections: Connecti
   );
 }
 
-const STYLE = `Frontends must not look machine-made:
-- Take the palette, type and layout from the app's own subject. No purple or blue gradients, glass effects, glowing blobs or emoji as icons.
-- No centered hero over three cards, no pill badge above the headline, no grid of identical rounded boxes. Open on the working tool itself.
-- Plain, specific wording. No slogans, no "seamless", "powerful" or "unlock", no invented numbers or testimonials.
-- Few type sizes with real contrast between them, generous and uneven spacing, one accent color used sparingly.
-- Animation only where it explains a change.`;
-
 /** What holds for every app: standing instructions, auto-debug and the reviewer. */
 function Always() {
   const [p, setP] = useState<Habits | null>(null);
-  const [text, setText] = useState("");
   const { busy, error, act } = useAction();
-  useEffect(() => void api<Habits>("GET", "/api/prefs").then((r) => (setP(r), setText(r.instructions)), () => {}), []);
+  useEffect(() => void api<Habits>("GET", "/api/prefs").then(setP, () => {}), []);
   if (!p) return null;
   const save = (patch: Partial<Habits>) => void act(async () => setP(await api<Habits>("PUT", "/api/prefs", patch)));
   return (
     <>
-      <Section title="Instructions for every app" note="Every model follows these, in apps you have now and ones you make later. A request wins where the two conflict.">
-        <form onSubmit={(e) => (e.preventDefault(), save({ instructions: text }))}>
-          <textarea className="field resize-y" rows={Math.min(14, Math.max(4, text.split("\n").length + 1))} aria-label="Instructions for every app" value={text} onChange={(e) => setText(e.target.value)} placeholder="Use British spelling. Prefer plain CSS. Support dark mode." />
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <button className="btn" disabled={busy || text.trim() === p.instructions}>{text.trim() === p.instructions && text.trim() ? "Saved" : "Save"}</button>
-            {!text.includes(STYLE) && <button type="button" className="btn" onClick={() => setText([text.trim(), STYLE].filter(Boolean).join("\n\n"))}>Add "no generic AI look"</button>}
-          </div>
-        </form>
+      <Section title="Instructions for every app" note="Every model follows these, in apps you have now and ones you make later. Give each subject a block of its own, and switch off what you don't need for now. A request wins where the two conflict. Each app can have more of its own, under Instructions on its page.">
+        <Instructions style value={p.instructions} save={(instructions) => api("PUT", "/api/prefs", { instructions })} />
       </Section>
       <Section title="Working by itself">
         <label className="flex items-start gap-3">

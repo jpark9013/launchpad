@@ -1,9 +1,9 @@
 import { Pause, Play } from "lucide-react";
-import type { Review } from "../server/types.ts";
+import type { Instruction, Review } from "../server/types.ts";
 import { ago, api, useAction, usePoll, type LiveRepo } from "./api.ts";
 import { Err } from "./bits.tsx";
 
-export interface Prefs { autoDebug: boolean; instructions: string; review: Review; reviewPaused: boolean }
+export interface Prefs { autoDebug: boolean; instructions: Instruction[]; review: Review; reviewPaused: boolean }
 const EVERY: [number, string][] = [[0, "Off"], [4, "Every 4 hours"], [24, "Every day"], [168, "Every week"]];
 
 export function ReviewChoice({ value, onChange, disabled }: { value: Review; onChange: (r: Review) => void; disabled?: boolean }) {

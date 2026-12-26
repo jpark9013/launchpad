@@ -30,6 +30,11 @@ export function App() {
   }, []);
   const state = usePoll<State>("/api/state", 5000);
   const links = usePoll<Connections>("/api/connections", 60_000);
+  useEffect(() => {
+    if (!links.data?.checking) return;
+    const t = setTimeout(() => void links.reload(), 3000);
+    return () => clearTimeout(t);
+  }, [links.data]);
   const { about } = useAbout();
   const [, page, id] = route.split("/");
 

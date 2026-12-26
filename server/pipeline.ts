@@ -15,6 +15,7 @@ import { createDatabase } from "./deploy/neon.ts";
 import { recipe, tooBig, type Recipe } from "./deploy/recipe.ts";
 import * as vercel from "./deploy/vercel.ts";
 import { noteFault } from "./faults.ts";
+import { forEveryApp, inWords } from "./instructions.ts";
 import { addCopy, changedSince, commitAll, createPrivateRemote, gh, git, githubAccount, goTo, initRepo, isIgnored, isRepo, mergeCopies, push, removeCopy, remoteOf, restore, snapshot, trackedAndNew, assertNoLeaks } from "./git.ts";
 import { isAiKey, ownerAi, refusal, repair, WHY } from "./guardrail.ts";
 import { cloneDir } from "./platform.ts";
@@ -324,7 +325,7 @@ class Job {
   private async create() {
     const providers = await this.providers();
     this.stage("plan", "Working out what to build");
-    const { plan, cost } = await planApp([this.request, settings.get("instructions", "").trim() && `The person wants this of every app:\n${settings.get("instructions", "")}`, describe(this.files(), undefined, false)].filter(Boolean).join("\n\n"), providers, this.signal, this.req.kind, mediaOf(this.files()));
+    const { plan, cost } = await planApp([this.request, inWords(forEveryApp()) && `The person wants this of every app:\n${inWords(forEveryApp())}`, describe(this.files(), undefined, false)].filter(Boolean).join("\n\n"), providers, this.signal, this.req.kind, mediaOf(this.files()));
     this.spend({ cost, input: 0, output: 0 });
     const owner = await githubAccount();
     let slug = plan.slug;
