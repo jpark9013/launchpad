@@ -123,7 +123,8 @@ async function unpack(dmg: string, version: string) {
   } finally {
     await run("/usr/bin/hdiutil", ["detach", mount, "-force"]).catch(() => {});
   }
-  await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]).catch(() => {
+  await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]).catch((e: { stderr?: string; message: string }) => {
+    console.error("The update's signature check failed:", e.stderr || e.message);
     throw new Error("The update is damaged, so I didn't use it.");
   });
   const { stdout } = await run("/usr/bin/plutil", ["-extract", "CFBundleShortVersionString", "raw", path.join(app, "Contents/Info.plist")]);

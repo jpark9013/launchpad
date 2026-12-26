@@ -1,6 +1,6 @@
 // @ts-check
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -12,6 +12,8 @@ const root = path.resolve(import.meta.dirname, "..");
 const MAC = process.platform === "darwin", WINDOWS = process.platform === "win32";
 const release = path.join(root, "release");
 const run = (/** @type {string} */ f, /** @type {string[]} */ ...a) => execFileSync(f, a, { stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+/** What macOS makes of an app's signature. */
+const signed = (/** @type {string} */ app) => `${app}: ${spawnSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", "--verbose=4", app], { encoding: "utf8" }).stderr.split("\n").filter((l) => !/^--(prepared|validated)/.test(l)).join("\n")}`;
 
 for (const [kind, ext] of MAC ? [["mac", ".dmg"]] : WINDOWS ? [["windows", ".exe"]] : [["appimage", ".AppImage"], ["deb", ".deb"]]) {
   const installer = path.join(release, /** @type {string} */ (readdirSync(release).find((f) => f.startsWith("Launchpad-") && f.endsWith(ext))));
@@ -76,7 +78,7 @@ else process.exit(1);`);
   console.log(`${kind}: the old version loaded after ${Math.round((Date.now() - began) / 1000)} s. ${await took}`);
   const button = page.getByRole("button", { name: "Restart to update" });
   await button.waitFor({ timeout: 120_000 }).catch(async (e) => {
-    throw new Error(`${kind}: no update was offered. Launchpad says: ${await page.evaluate(() => fetch("/api/version").then((r) => r.text())).catch(String)}`, { cause: e });
+    throw new Error(`${kind}: no update was offered. Launchpad says: ${await page.evaluate(() => fetch("/api/version").then((r) => r.text())).catch(String)}${MAC ? `\n${signed(path.join(dir, "data/updates", version, "Launchpad.app"))}\n${signed(path.join(release, "mac-arm64/Launchpad.app"))}` : ""}`, { cause: e });
   });
   const closed = new Promise((r) => app.process().once("exit", r));
   const pid = app.process().pid;
