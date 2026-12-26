@@ -60,6 +60,7 @@ else if (what === "pr view" && a.at(-1).includes("headRefOid")) {
 }
 else if (what === "pr merge") { appendFileSync(root + "/changed", a.join(" ") + "\\n"); writeFileSync(root + "/merged", ""); }
 else if (what === "pr view") console.log(existsSync(root + "/merged") ? "MERGED" : "OPEN");
+else if (what.startsWith("api repos/") && what.endsWith("/commits/main")) console.log(execFileSync("git", ["-C", root + "/" + a[1].slice(6, -13) + ".git", "rev-parse", "main"], { encoding: "utf8" }).trim());
 else if (what.startsWith("api repos/")) process.exit(existsSync(root + "/" + a[1].slice(6) + ".git") ? 0 : 1);
 else if (what === "repo create") { writeFileSync(root + "/" + a[2] + ".about", a[a.indexOf("--description") + 1] ?? ""); appendFileSync(root + "/created", a.join(" ") + "\\n"); execFileSync("git", ["init", "-q", "--bare", root + "/" + a[2] + ".git"]); }
 else if (["repo archive", "repo unarchive", "repo edit"].includes(what)) appendFileSync(root + "/changed", a.join(" ") + "\\n");

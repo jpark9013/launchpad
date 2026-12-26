@@ -22,7 +22,7 @@ export function OwnPage({ id, runId, connections, onChange }: { id: string; runI
     : c.problem && c.state === "merged" ? "Merged, but publishing failed. Check Releases on GitHub before retrying."
     : c.problem && c.tested ? "The release didn't work. Try again, or ask for a fix below."
     : c.problem ? "It didn't pass, so it can't be released. Ask for a fix below, or test it again."
-    : c.tested ? `${name} is tested and built. Releasing it only updates GitHub.` : "Not tested yet. It can be released once it's tested and built.";
+    : c.tested ? `${name} is tested and built. Releasing it only updates GitHub.` : "Not tested yet with what's on GitHub now. It can be released once it's tested and built.";
   return (
     <div className="flex flex-col md:min-h-dvh lg:h-dvh">
       <header className="flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-line px-5 py-4">

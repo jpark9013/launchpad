@@ -47,7 +47,7 @@ Add or adjust a test. Use test/router.test.ts, test/release.test.ts or test/repo
 
 For a direct checkout, .githooks checks commits and runs the build and full suite before push. Launchpad itself skips repo hooks for safety. server/pipeline.ts runs checks in the sandbox for every app (npm run check for templates, the configured command for imports). server/keeper.ts and server/tracker.ts watch live apps while Launchpad runs. Settings > Local checks can disable GitHub Actions for owned repos (server/actions.ts).
 
-When a change is in its pull request, Launchpad starts scripts/publish.mjs on the person's Mac by itself, outside the sandbox. It tests a clean copy, then builds and smoke-tests the app and updater. Only then can the person press Release it in Edit Launchpad, which just merges and publishes that build on GitHub. scripts/release.mjs derives the version from commits (feat for minor, fix or perf for patch). A merge alone doesn't publish. No GitHub Actions minutes are needed. Leave merging and publishing to that button.`;
+When a change is in its pull request, Launchpad starts scripts/publish.mjs on the person's Mac by itself, outside the sandbox. It tests a clean copy merged with GitHub's main, then builds and smoke-tests the app and updater. Only then can the person press Release it in Edit Launchpad, which just merges and publishes that build on GitHub. scripts/release.mjs derives the version from commits (feat for minor, fix or perf for patch). A merge alone doesn't publish. No GitHub Actions minutes are needed. Leave merging and publishing to that button.`;
 
 export async function installPackages(repo: Repo, signal?: AbortSignal) {
   const r = await runSandboxed({ repoId: repo.id, repoPath: repo.path, command: "npm ci --ignore-scripts --prefer-offline --no-audit --no-fund", signal, timeoutMs: 600_000 });
@@ -92,8 +92,8 @@ export const testing = () => {
   const m = making();
   return Boolean(m?.only === "test" && alive(m));
 };
-/** The commit that's tested and built, and its version if it needs one. */
-function built(): { head: string; version: string | null } | null {
+/** The commit that's tested and built, the main it was tested with, and its version if it needs one. */
+function built(): { head: string; main: string; version: string | null } | null {
   try {
     return JSON.parse(readFileSync(path.join(BUILT, "build.json"), "utf8"));
   } catch {
@@ -151,9 +151,10 @@ export async function change(repo: Repo): Promise<OwnChange | null> {
   const m = making();
   const now = m?.head === p.headRefOid ? progress(m) : { step: null, problem: null, version: null, done: false };
   const b = built();
-  const tested = !now.step && b?.head === p.headRefOid;
+  // Something else merged since then makes it untested again.
+  const tested = p.state === "OPEN" && !now.step && b?.head === p.headRefOid && b.main === (await gh(["api", `repos/${SOURCE}/commits/main`, "-q", ".sha"])).trim();
   if (now.done && now.version && newer(now.version, VERSION)) expectRelease();
-  return { state: p.state.toLowerCase() as OwnChange["state"], url: p.url, title: p.title, head: p.headRefOid, ...now, tested, version: now.version ?? (tested ? b!.version : null) };
+  return { state: p.state.toLowerCase() as OwnChange["state"], url: p.url, title: p.title, head: p.headRefOid, ...now, tested, version: now.version ?? (tested ? b.version : null) };
 }
 
 let seen = { at: 0, ready: 0 };

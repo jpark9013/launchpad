@@ -30,7 +30,8 @@ export const slash = (p: string) => p.replaceAll("\\", "/");
 export const patient = (ms: number) => (process.platform === "win32" ? ms * 4 : ms);
 
 /** Stands in for scripts/publish.mjs in a pretend copy of Launchpad's source. */
-export const publish = (remotes: string) => `import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+export const publish = (remotes: string) => `import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 const root = ${JSON.stringify(remotes)};
 const [, , , head, only, folder] = process.argv;
 if (only === "test") {
@@ -39,7 +40,7 @@ if (only === "test") {
   await new Promise((r) => setTimeout(r, 6000));
   if (existsSync(root + "/broken")) { console.error("one test failed"); process.exit(1); }
   mkdirSync(folder);
-  writeFileSync(folder + "/build.json", JSON.stringify({ head, version: "1.6.0" }));
+  writeFileSync(folder + "/build.json", JSON.stringify({ head, main: execFileSync("git", ["-C", root + "/jpark9013/launchpad.git", "rev-parse", "main"], { encoding: "utf8" }).trim(), version: "1.6.0" }));
   console.log("== Tested 1.6.0");
   process.exit();
 }

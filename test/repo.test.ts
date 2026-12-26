@@ -185,7 +185,7 @@ test("work done while its pull request was merged goes on from the new main", as
   commit("later.txt");
   await bringIn(r, "two");
   expect(sh(r, "branch", "--show-current").trim()).toBe("two");
-  // The publisher refuses a pull request that's behind main, and this one holds only what's new.
+  // It has all of main, and holds only what's new.
   expect(sh(r, "rev-list", "--count", "HEAD..origin/main").trim()).toBe("0");
   expect(sh(r, "diff", "--name-only", "origin/main", "HEAD").trim()).toBe("later.txt");
 });

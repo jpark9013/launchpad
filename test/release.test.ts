@@ -9,7 +9,7 @@ import { ABOUT, progressOf, releasing, stopTesting, testing, testPushed } from "
 import { newer } from "../server/platform.ts";
 import type { Run, Stage } from "../server/types.ts";
 import { lineOf, outcomeOf, passedOf, servicesOf, stageName, stepsOf, triesToShip } from "../web/steps.ts";
-import { gitRepo, put, repo, tmp } from "./helpers.ts";
+import { gitRepo, put, repo, sh, tmp } from "./helpers.ts";
 
 /** Every run waits here first, and then ends without asking a model or the network for anything. */
 const door = vi.hoisted(() => ({ open: () => {}, shut: Promise.resolve() }));
@@ -186,7 +186,7 @@ test.skipIf(process.platform !== "darwin")("releasing only merges and publishes 
 echo "$*" >> "${log}"
 case "$*" in
   *headRefOid*) echo '{"state":"OPEN","url":"https://github.com/x/pull/1","headRefOid":"abc","baseRefName":"main"}' ;;
-  *behind_by*) echo 0 ;;
+  *commits/main*) echo m1 ;;
   *mergeCommit*) echo def ;;
 esac
 `,
@@ -196,8 +196,48 @@ esac
   const go = () => execFileSync(process.execPath, ["scripts/publish.mjs", "1", "abc", "release", path.join(dir, "built")], { encoding: "utf8", stdio: "pipe", env: { ...process.env, PATH: `${path.join(dir, "bin")}:${process.env.PATH}` } });
   expect(go).toThrow(/hasn't been tested and built/);
   expect(readFileSync(log, "utf8")).not.toContain("pr merge");
-  put(dir, { "built/build.json": JSON.stringify({ head: "abc", version: "1.7.0" }) });
+  put(dir, { "built/build.json": JSON.stringify({ head: "abc", main: "m0", version: "1.7.0" }) });
+  expect(go).toThrow(/main changed on GitHub/);
+  expect(readFileSync(log, "utf8")).not.toContain("pr merge");
+  put(dir, { "built/build.json": JSON.stringify({ head: "abc", main: "m1", version: "1.7.0" }) });
   expect([...go().matchAll(/^== (.+)$/gm)].map((m) => m[1])).toEqual(["Merging", "Publishing 1.7.0", "Published 1.7.0"]);
   expect(readFileSync(log, "utf8")).toMatch(/pr merge \S+ --merge --match-head-commit abc\n[\s\S]*release create v1\.7\.0 \S+Launchpad-1\.7\.0\.dmg .*--target def/);
   expect(existsSync(path.join(dir, "built"))).toBe(false);
+});
+
+test.skipIf(process.platform !== "darwin")("a change is tested together with what main gained meanwhile, and a clash is left where it can be fixed", { timeout: 60_000 }, () => {
+  const file = (f: string) => readFileSync(path.resolve(import.meta.dirname, "..", f), "utf8");
+  const remote = gitRepo({ "package.json": file("package.json"), "scripts/publish.mjs": file("scripts/publish.mjs"), "scripts/release.mjs": file("scripts/release.mjs"), "a.txt": "1\n" });
+  const own = tmp();
+  const dir = tmp();
+  const commit = (at: string, files: Record<string, string>) => (put(at, files), sh(at, "add", "-A"), sh(at, "commit", "-qm", "docs: x"), sh(at, "rev-parse", "HEAD").trim());
+  sh(own, "clone", "-q", "--depth", "1", `file://${remote}`, "."); // as Launchpad makes it
+  sh(own, "checkout", "-q", "-b", "change");
+  const head = commit(own, { "mine.txt": "x" });
+  const main = commit(remote, { "theirs.txt": "x" });
+  // npm notes what's in the copy it's asked to test.
+  const go = (sha: string) => {
+    put(dir, {
+      "bin/gh": `#!/bin/sh\ncase "$*" in\n  *headRefOid*) echo '{"state":"OPEN","url":"u","headRefOid":"${sha}","baseRefName":"main"}' ;;\n  "release view"*) echo v1.0.0 ;;\n  *compare*) echo '[["1","docs: x"]]' ;;\nesac\n`,
+      "bin/npm": `#!/bin/sh\nls > "${dir}/seen"\n`, "bin/npx": "#!/bin/sh\n",
+    });
+    execFileSync("chmod", ["+x", ...["gh", "npm", "npx"].map((f) => path.join(dir, "bin", f))]);
+    return execFileSync(process.execPath, ["scripts/publish.mjs", "1", sha, "test", path.join(dir, "built")], {
+      cwd: own, encoding: "utf8", stdio: "pipe", env: { ...process.env, PATH: `${path.join(dir, "bin")}:${process.env.PATH}`, GIT_ALLOW_PROTOCOL: "file", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.file://${remote}.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/jpark9013/launchpad.git" },
+    });
+  };
+  expect(go(head)).toMatch(/== Tested\n$/);
+  expect(readFileSync(path.join(dir, "seen"), "utf8")).toMatch(/mine\.txt[\s\S]*theirs\.txt/);
+  expect(JSON.parse(readFileSync(path.join(dir, "built/build.json"), "utf8"))).toEqual({ head, main, version: null });
+  expect([sh(own, "rev-parse", "HEAD").trim(), sh(own, "status", "--porcelain")]).toEqual([head, ""]);
+
+  const clash = commit(own, { "a.txt": "mine\n" });
+  const theirs = commit(remote, { "a.txt": "theirs\n" });
+  expect(() => go(clash)).toThrow(/both changed the same lines in a\.txt\. Both versions are now in those files/);
+  expect(existsSync(path.join(dir, "built/build.json"))).toBe(false);
+  expect(readFileSync(path.join(own, "a.txt"), "utf8")).toMatch(/<{7}[\s\S]*mine[\s\S]*theirs[\s\S]*>{7}/);
+  // The commit the next request makes has main in it, so then it passes.
+  const fixed = commit(own, { "a.txt": "both\n" });
+  expect(sh(own, "merge-base", fixed, theirs).trim()).toBe(theirs);
+  expect(go(fixed)).toMatch(/== Tested\n$/);
 });
