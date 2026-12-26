@@ -34,6 +34,18 @@ In **Settings**. Each sign-in opens the service's own page in your browser; if t
 
 **Appearance**, at the top of Settings, has light and dark themes, text size and the button color.
 
+## Starting from a template
+
+**New app** has over a hundred templates: games, everyday life, money, learning, work, community, creative tools, data and maps, AI, websites, developer tools and always-on programs. Pick one and answer a few questions. For a game those are 2D or 3D, camera, players (alone, against the computer, or friends on one device or online), world (rounds, levels, an open map, endless, or new every time), look, pace and how progress is kept. Launchpad writes the request in the box, where you can change every word before building.
+
+Computer opponents are ordinary code in the game, never an AI model, so nobody has to sign in to play. The templates are in [web/templates.ts](web/templates.ts).
+
+## Your list of apps
+
+- **Ready to ship.** A yellow number beside an app counts its changes that aren't online yet: commits since it was last shipped, plus one for uncommitted files. The total is on the Dock icon, and Launchpad notifies you when an app becomes ready while you're elsewhere. An app that was never online has no number.
+- **Folders.** Press the folder button next to **Apps**, then drag apps onto it, or choose the folder in the app's **Options**. A closed folder shows its apps' total. Removing a folder keeps its apps.
+- **Icons.** An app shows its own icon if it has one, otherwise one that suits its name. Choose another in **Options**.
+
 ## What happens on "Build and launch"
 
 1. **Plan.** A small model names the app and decides whether it needs a backend and who may sign up.
@@ -50,6 +62,11 @@ Imported repos behave differently: changes wait in the folder for you to review 
 **New app** at the top left starts one. **Import a repo** at the bottom left adds code you already have.
 
 An app's page has the conversation on the left: each request, what came of it, and **Go back to here** to return the whole folder to that point. On the right is the live app, at phone or full width, with tabs for its deploys, reviewer, secrets, services and options.
+
+A request that was stopped or failed has a **Continue** button. The model gets the request again, what was added to it, the files it had changed and where it had got to. Undo then covers both halves.
+
+## Editing Launchpad itself
+**Edit Launchpad** appears in the menu when you're signed in to GitHub with an account that may change this repo. Ask for changes there like in any app. They're made in a separate copy of the source (`~/.launchpad-source`), checked, and sent as a pull request; further requests join it while it's open. **Release it** then runs every test, builds the app and tries it, all on your Mac, and only if that works merges the pull request and publishes the version. Launchpad then offers to update itself. This step runs outside the sandbox, so look at the pull request first. A change to `.github` is refused, since that decides what GitHub runs.
 
 ## Working by itself
 
@@ -148,6 +165,25 @@ score = (API dollars + minutes x value of a minute) / p  +  value of a follow-up
 
 Ability scores in `server/models.ts` start from published index results where they exist and my interpolation where they don't. Prices were read from the providers' pages on 25 December 2026. Update that file when either changes.
 
+## On the internet
+
+Launchpad can also run on a machine of your own at Fly.io, so you can use it from a phone or any computer. It's the same program behind a stricter door, and separate from the one on your computer: it has its own sign-ins and settings, and works on the apps you clone from GitHub or make there.
+
+```sh
+fly auth login
+node scripts/web.mjs create          # prints a link that works once, to make your passkey
+node scripts/web.mjs update <name>   # puts a newer version there
+node scripts/web.mjs recover <name>  # a new link, if you lose every passkey
+```
+
+- **Only you get in,** with a passkey: Touch ID, Face ID, Windows Hello or a security key. There's no password. A stranger sees the sign-in page and nothing else. Settings lists your passkeys and signed-in devices. A sign-in ends after a week unused, or 30 days.
+- **Nothing runs without your own AI.** It comes with none. ChatGPT, GitHub, Vercel and Fly.io sign in on their own pages. Claude, OpenAI, Gemini and Neon take a key there, because their sign-in tools only work on your own computer.
+- **Your passkey is asked for again** before adding a tool that runs outside the sandbox, or pausing or removing a project.
+- **Your keys are stored on that machine,** encrypted, with the encryption key kept apart as a Fly.io secret. Some sign-in tools (GitHub, Vercel, ChatGPT) keep their own files on its disk, which Fly.io encrypts. Anyone who controls your Fly.io account controls this Launchpad, so protect that account with two-factor sign-in.
+- **It stops after 20 minutes** with nobody there and nothing running, and starts at the next visit. While stopped it doesn't watch your apps or debug them.
+
+What isn't there: importing a folder, opening files in an editor, updating itself, and the preview beside an app.
+
 ## Security
 
 - **Secrets** are AES-256-GCM encrypted in `~/.launchpad`, with the key in the Mac Keychain, or encrypted by Windows or your Linux keyring. Each is bound to one repo, so it can't be decrypted under another. The page can set secrets but never read them back, except the invite link.
@@ -170,8 +206,8 @@ npm run package     # installers for this system, in release/
 
 `npm install` turns on the git hooks: a commit is checked for keys, types and quick tests; a push runs everything. Commit messages start with a type (`feat: `, `fix: `, `docs: `…).
 
-GitHub Actions tests every pull request on Linux. When a `feat` or `fix` reaches `main`, it tests, builds and starts the Mac app and publishes a release, numbered from the commit messages. Linux and Windows then do the same separately and add their files to that release, so the slower ones (Windows takes the longest) never hold up the Mac. If one of them fails, that release simply lacks its file.
+Nothing runs on GitHub by itself, because private repos pay for it. To release a pull request, run `node scripts/publish.mjs <number>` on a Mac. It tests, builds, starts and updates the app from a clean copy, then merges and publishes, numbered from the commit messages. That takes a few minutes and about 4 GB of free disk space.
 
-To try things out without releasing, label a pull request `package` for the Mac app, or run `gh workflow run system.yml --ref my-branch -f system=windows`.
+Linux and Windows files are made on GitHub, when you want them: `gh workflow run system.yml -f system=windows -f tag=v1.2.3` adds one to a release, and without a tag it's a trial. A Windows run uses the most minutes by far. `gh workflow run ci.yml --ref my-branch` tests a branch on Linux.
 
 `LAUNCHPAD_DATA`, `LAUNCHPAD_PORT` and `LAUNCHPAD_NO_OPEN=1` let a second copy run beside the first.

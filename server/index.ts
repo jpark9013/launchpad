@@ -10,7 +10,7 @@ import { streamSSE } from "hono/streaming";
 import QRCode from "qrcode";
 import { z } from "zod";
 import { analyze } from "./analyze.ts";
-import { DATA_DIR, DESKTOP, DIST, HOST, PORT } from "./config.ts";
+import { DATA_DIR, DESKTOP, DIST, HOST, PORT, WEB } from "./config.ts";
 import { availableProviders, connect, connections, disconnect, finishSignIn, KEYS } from "./connections.ts";
 import { events, parentDir, repos, runs, settings } from "./db.ts";
 import { faults, noteFault } from "./faults.ts";
@@ -19,6 +19,8 @@ import * as vercel from "./deploy/vercel.ts";
 import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, trackedAndNew } from "./git.ts";
 import { commands, dataOf, findFile, MAX_FILE, saveFile, saveView, sweepFiles } from "./files.ts";
 import { FREE_DAILY, FREE_KEY, freeAi, setDaily, startFreeAi, stopFreeAi } from "./freeai.ts";
+import { gate, justProved, sessionOf } from "./gate.ts";
+import { iconOf } from "./icon.ts";
 import { forEveryApp } from "./instructions.ts";
 import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
 import { OFF, tend } from "./keeper.ts";
@@ -27,11 +29,12 @@ import { addMcp, mcpServers, pinAll, removeMcp, switchMcp } from "./mcp.ts";
 import { LIBRARY, pieces } from "./library.ts";
 import { MODELS } from "./models.ts";
 import { readPlan, setBudget, usage } from "./limits.ts";
-import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, goBackLive, isWeb, recoverInterrupted, staff, start, stopAll, rollback, stopReviews, undo } from "./pipeline.ts";
+import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, goBackLive, isWeb, recoverInterrupted, resume, staff, start, stopAll, rollback, stopReviews, undo } from "./pipeline.ts";
 import { isInside, OS, openEditor, openWith, pickFolder, real } from "./platform.ts";
 import { isEnv, prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
-import { change } from "./services.ts";
+import { change as changeServices } from "./services.ts";
+import { change, release, source, readyToRelease } from "./source.ts";
 import { preview, refresh, refreshAll, refreshNow, web } from "./tracker.ts";
 import { cancelSignIn, signIn, signInState } from "./signin.ts";
 import { sizeByRules } from "./triage.ts";
@@ -47,8 +50,10 @@ if (!existsSync(tokenFile)) writeFileSync(tokenFile, randomBytes(32).toString("h
 const token = readFileSync(tokenFile, "utf8").trim();
 const valid = (t: string | undefined) => t !== undefined && t.length === token.length && timingSafeEqual(Buffer.from(t), Buffer.from(token));
 
-const origin = `http://${HOST}:${PORT}`;
+const origin = WEB ?? `http://${HOST}:${PORT}`;
 const app = new Hono();
+// Fly.io asks this under another name, and only wants to know that there's an answer.
+if (WEB) app.get("/health", (c) => c.text("ok"));
 
 app.onError((e, c) => {
   if (!(e instanceof z.ZodError)) noteFault(`${c.req.method} ${c.req.path.replace(/\/[0-9a-f-]{8,}/g, "/:id")}`, e);
@@ -58,14 +63,17 @@ app.onError((e, c) => {
 
 app.use(async (c, next) => {
   // Exact host stops DNS rebinding; origin and custom header stop other sites and other local apps.
-  if (c.req.header("host") !== `${HOST}:${PORT}`) return c.text("Wrong host.", 421);
+  if (c.req.header("host") !== new URL(origin).host) return c.text("Wrong host.", 421);
   const from = c.req.header("origin");
-  if (from && from !== origin) return c.text("Wrong origin.", 403);
+  if ((from || (WEB && c.req.method !== "GET" && c.req.method !== "HEAD")) && from !== origin) return c.text("Wrong origin.", 403);
   if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.header("x-launchpad") !== "1") return c.text("Missing header.", 403);
   c.header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src https: http:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   c.header("X-Content-Type-Options", "nosniff");
   c.header("Referrer-Policy", "no-referrer");
+  // Otherwise a window can go on showing an older version's screens after an update. Files in assets are named after their contents.
+  if (!c.req.path.startsWith("/assets/")) c.header("Cache-Control", "no-store");
 
+  if (WEB) return online(c, next);
   const key = c.req.query("k");
   if (key !== undefined) {
     if (valid(key)) setCookie(c, "launchpad", token, { httpOnly: true, sameSite: "Strict", path: "/", maxAge: 60 * 60 * 24 * 90 });
@@ -78,6 +86,31 @@ app.use(async (c, next) => {
   await next();
 });
 
+/** On the internet: the owner's passkey, then their own AI, before anything can be done. See gate.ts. */
+let lastUse = Date.now();
+async function online(c: Context, next: () => Promise<void>) {
+  const { path: to, method } = c.req;
+  if (WEB!.startsWith("https:")) c.header("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
+  c.header("Cross-Origin-Opener-Policy", "same-origin");
+  c.header("X-Robots-Tag", "noindex");
+  const session = sessionOf(c);
+  if (to === "/api/gate" || to.startsWith("/api/gate/") || STRANGERS.has(to)) return next();
+  if (!session) return to.startsWith("/api/") ? c.json({ error: "You've been signed out.", signIn: true }, 401) : c.html(page("gate.html"));
+  lastUse = Date.now();
+  const does = `${method} ${to}`;
+  if (AT_HOME.test(does)) throw new Error("This only works when Launchpad runs on your own computer.");
+  if (method !== "GET" && !BEFORE_AI.test(to) && !(await availableProviders()).length) return c.json({ error: "Connect your own AI in Settings first. Nothing here runs without it." }, 403);
+  if (PROVE.test(does) && !justProved(session)) return c.json({ error: "Confirm it's you first.", prove: true }, 428);
+  return next();
+}
+const page = (name: string) => readFileSync(path.join(DIST, name), "utf8");
+const STRANGERS = new Set(["/gate.js", "/gate.css", "/icon.svg"]);
+/** What needs the person at the computer, or names folders on it. */
+const AT_HOME = /^\w+ \/api\/(quit|update|update\/check|sandbox|pick-folder|scan|library\/open|repos\/[^/]+\/open)$|^POST \/api\/repos$/;
+const BEFORE_AI = /^\/api\/(connections|signin)\//;
+/** Can delete a project everywhere, or start a program outside the sandbox. */
+const PROVE = /^POST \/api\/(mcp|repos\/[^/]+\/services)$|^PATCH \/api\/mcp\//;
+
 const body = async <T>(c: { req: { json: () => Promise<unknown> } }, schema: z.ZodType<T>) => schema.parse(await c.req.json());
 const theRepo = (id: string) => {
   const r = repos.get(id);
@@ -85,11 +118,21 @@ const theRepo = (id: string) => {
   return r;
 };
 
+if (WEB) app.route("/api/gate", gate);
+
 /* ---------- Overview ---------- */
 
+const live = (r: Repo | null) => r && { ...r, busy: busy(r.id), status: r.status && { ...r.status, waiting: readyToRelease(r) } };
+/** How much is ready to go online, on the app's icon in the Dock. */
+let badge = 0;
+if (process.env.LAUNCHPAD_DESKTOP) setInterval(() => {
+  const own = source();
+  const n = repos.all().filter((r) => !r.self && !busy(r.id)).reduce((sum, r) => sum + (r.status?.waiting ?? 0), 0) + (own && !busy(own.id) ? readyToRelease(own) : 0);
+  if (n !== badge) process.send?.({ badge: (badge = n) });
+}, 5000).unref();
 app.get("/api/state", (c) => {
   void refreshAll(5 * 60_000);
-  return c.json({ parent: parentDir().replace(homedir(), "~"), repos: repos.all().filter((r) => !r.self).map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30), fix: faults().find((f) => f.work?.state === "open")?.work!.url ?? null });
+  return c.json({ parent: parentDir().replace(homedir(), "~"), repos: repos.all().filter((r) => !r.self).map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30), own: live(source()), folders: folders(), fix: faults().find((f) => f.work?.state === "open")?.work!.url ?? null });
 });
 app.get("/api/connections", async (c) => c.json(await connections()));
 
@@ -144,6 +187,7 @@ app.put("/api/prefs", async (c) => {
   const p = await body(c, z.object({ priority: PriorityChoice, cap: z.number().min(0.1).max(500).nullable(), maxAgents: z.int().min(1).max(6), parent: z.string().trim().min(1).max(1000),
     autoDebug: z.boolean(), instructions: Blocks, review: ReviewChoice, reviewPaused: z.boolean(), autoUpdate: z.boolean() }).partial());
   if (p.parent !== undefined) {
+    if (WEB) throw new Error("This only works when Launchpad runs on your own computer.");
     const dir = path.resolve(p.parent.replace(/^~(?=[\\/]|$)/, homedir()));
     if (!path.isAbsolute(p.parent.replace(/^~/, homedir())) || !existsSync(dir) || !statSync(dir).isDirectory()) throw new Error("There's no folder at that path.");
     settings.set("parent", dir);
@@ -155,9 +199,22 @@ app.put("/api/prefs", async (c) => {
 });
 
 /** What went wrong in Launchpad itself, and what's being done about it. */
-app.get("/api/self", (c) => c.json({ on: settings.get("selfDebug", true), installed: Boolean(process.env.LAUNCHPAD_INSTALLED), faults: faults().map(({ trace: _, ...f }) => f) }));
+app.get("/api/self", (c) => c.json({ on: settings.get("selfDebug", true), installed: Boolean(process.env.LAUNCHPAD_INSTALLED), own: source()?.id ?? null, faults: faults().map(({ trace: _, ...f }) => f) }));
 app.put("/api/self", async (c) => {
   settings.set("selfDebug", (await body(c, z.object({ on: z.boolean() }))).on);
+  return c.json({ ok: true });
+});
+/** The person's own change to Launchpad. */
+const own = () => {
+  const repo = source();
+  if (!repo) throw new Error("Sign in to GitHub in Settings with the account that owns Launchpad.");
+  return repo;
+};
+app.get("/api/self/change", async (c) => c.json({ change: await change(own()) }));
+app.post("/api/self/release", async (c) => {
+  const repo = own();
+  if (busy(repo.id)) throw new Error("Wait for the current run to finish first.");
+  await release(repo);
   return c.json({ ok: true });
 });
 app.post("/api/self/faults", async (c) => {
@@ -279,13 +336,44 @@ app.get("/api/repos/:id", async (c) => {
   return c.json({ repo: { ...repo, busy: busy(repo.id) }, runs: runs.forRepo(repo.id), secrets: vault.names(`repo:${repo.id}`) });
 });
 app.patch("/api/repos/:id", async (c) => {
-  const patch = await body(c, z.object({ name: z.string().trim().min(1).max(60), autoShip: z.boolean(), liveUrl: z.string().trim().max(500).nullable(), checkCommand: z.string().trim().max(500).nullable(), access: z.enum(["open", "invite"]), host: z.enum(["vercel", "fly"]).nullable(), review: ReviewChoice.nullable(), instructions: Blocks }).partial().strict());
+  const patch = await body(c, z.object({ name: z.string().trim().min(1).max(60), autoShip: z.boolean(), liveUrl: z.string().trim().max(500).nullable(), checkCommand: z.string().trim().max(500).nullable(), access: z.enum(["open", "invite"]), host: z.enum(["vercel", "fly"]).nullable(), review: ReviewChoice.nullable(), instructions: Blocks, folder: z.string().nullable(), icon: z.string().regex(/^[a-z]{1,20}$/).nullable() }).partial().strict());
+  if (patch.folder && !folders().includes(patch.folder)) throw new Error("That folder no longer exists.");
   if (patch.liveUrl && !web(patch.liveUrl)) throw new Error("The address must start with https:// or http://");
   if (patch.liveUrl === "") patch.liveUrl = null;
   if (patch.checkCommand === "") patch.checkCommand = null;
   const repo = repos.update(theRepo(c.req.param("id")).id, patch);
   if (patch.review && (patch.review.paused || !patch.review.every)) stopReviews(repo.id);
   return c.json({ repo });
+});
+const folders = () => settings.get<string[]>("folders", []);
+const FolderName = z.string().trim().min(1, "Give the folder a name.").max(40);
+const unused = (name: string, was?: string) => {
+  if (folders().some((f) => f !== was && f.toLowerCase() === name.toLowerCase())) throw new Error("There's already a folder with that name.");
+};
+const move = (from: string, to: string | null) => repos.all().forEach((r) => r.folder === from && repos.update(r.id, { folder: to }));
+app.post("/api/folders", async (c) => {
+  const { name } = await body(c, z.object({ name: FolderName }));
+  unused(name);
+  settings.set("folders", [...folders(), name]);
+  return c.json({ folders: folders() });
+});
+app.patch("/api/folders", async (c) => {
+  const { name, to } = await body(c, z.object({ name: z.string(), to: FolderName }));
+  unused(to, name);
+  settings.set("folders", folders().map((f) => (f === name ? to : f)));
+  move(name, to);
+  return c.json({ folders: folders() });
+});
+app.delete("/api/folders", async (c) => {
+  const { name } = await body(c, z.object({ name: z.string() }));
+  settings.set("folders", folders().filter((f) => f !== name));
+  move(name, null);
+  return c.json({ folders: folders() });
+});
+app.get("/api/repos/:id/icon", (c) => {
+  const icon = iconOf(theRepo(c.req.param("id")).path);
+  // Nothing in a picture may run, even opened by itself.
+  return icon ? c.body(new Uint8Array(icon.data), 200, { "content-type": icon.type, "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" }) : c.body(null, 204);
 });
 /** Stops tracking only. The folder, GitHub repo and hosting are left alone. */
 app.delete("/api/repos/:id", (c) => {
@@ -377,7 +465,7 @@ app.post("/api/repos/:id/services", async (c) => {
   const repo = theRepo(c.req.param("id"));
   if (busy(repo.id)) throw new Error("Wait for the current run to finish first.");
   if (action === "remove" && confirm !== repo.name) throw new Error("Removing needs the repo's name as confirmation.");
-  const failed = await change(repo.id, action, services);
+  const failed = await changeServices(repo.id, action, services);
   return c.json({ repo: await refreshNow(repo.id), failed: failed.map((f) => ({ ...f, error: redact(f.error) })) });
 });
 /** Address and QR code for a phone. Invite-only apps get a link that fills in the code. */
@@ -431,6 +519,7 @@ app.post("/api/runs", async (c) => {
   return c.json({ run: start(req) });
 });
 app.get("/api/runs/:id", (c) => c.json({ run: runs.get(c.req.param("id")) ?? null }));
+app.post("/api/runs/:id/continue", (c) => c.json({ run: resume(c.req.param("id")) }));
 app.post("/api/runs/:id/stop", (c) => (cancel(c.req.param("id")), c.json({ ok: true })));
 /** Adding to a run, or changing it, while it works. */
 const Text = z.object({ text: z.string().trim().min(1).max(50_000) });
@@ -498,15 +587,18 @@ app.all("/api/*", (c) => c.json({ error: "No such endpoint." }, 404));
 
 /* ---------- Web app ---------- */
 
+const home = (c: Context) => c.html(WEB ? page("index.html").replace("<html ", "<html data-web ") : page("index.html"));
+app.get("/", home);
 app.use("*", serveStatic({ root: path.relative(process.cwd(), DIST) || "." }));
-app.get("*", (c) => c.html(readFileSync(path.join(DIST, "index.html"), "utf8")));
+app.get("*", home);
 
 recoverInterrupted();
 void pinAll();
 sweepFiles();
 // Remember where a source checkout keeps its apps, so the desktop app uses the same folder.
 if (!DESKTOP && !process.env.LAUNCHPAD_PARENT && !settings.get("parent", null)) settings.set("parent", parentDir());
-const server = serve({ fetch: app.fetch, hostname: HOST, port: PORT }, () => {
+const server = serve({ fetch: app.fetch, hostname: WEB?.startsWith("https:") ? "0.0.0.0" : HOST, port: PORT }, () => {
+  if (WEB) return console.log(`Launchpad is running at ${WEB}`);
   const url = `${origin}/?k=${token}`;
   console.log(`\nLaunchpad is running at ${origin}`);
   console.log("If the page says it isn't signed in, open this link once (it works like a password, so don't share it):");
@@ -530,6 +622,11 @@ const leave = () => {
   leaving = true;
   void stopAll().finally(() => process.exit(0));
 };
+// Online, an unused machine costs money for nothing: ending well stops it, and Fly.io starts it at the next visit.
+const quiet = Number(process.env.LAUNCHPAD_IDLE_MINUTES ?? 0) * 60_000;
+if (WEB && quiet) setInterval(() => {
+  if (Date.now() - lastUse > quiet && !tending && !runs.recent(30).some((r) => r.state === "running")) leave();
+}, 30_000).unref();
 for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, leave);
 // The desktop app says "quit" when it closes; if it crashes, the channel just ends.
 process.on("message", (m: unknown) => (m === "quit" ? leave() : typeof m === "object" && m && "updateProblem" in m && updateProblem(String(m.updateProblem))));

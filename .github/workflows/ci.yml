@@ -1,13 +1,15 @@
 name: CI
 
-# Private repos pay for minutes, and Mac minutes cost the most. A pull request is tested on Linux,
-# the quickest. On main, a feat or fix is tested, built and released for the Mac by itself, then
-# system.yml adds the Linux and Windows files to that release. Neither holds up the Mac.
+# Private repos pay for minutes, so nothing here starts by itself. Tests run in the git hooks and releases are
+# made on a Mac with scripts/publish.mjs. This does the same on GitHub when started by hand: on main it
+# releases, elsewhere it tests on Linux and, if asked, tries the Mac build.
 on:
-  push:
-    branches: [main]
-  pull_request:
-    types: [opened, synchronize, reopened, labeled]
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: Also build the Mac app as a trial
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,7 +17,7 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   # Never cut off a release half way.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   version:
@@ -54,8 +56,7 @@ jobs:
 
   mac:
     needs: version
-    # A pull request labelled "package" builds the Mac app as a trial.
-    if: needs.version.outputs.next != '' || contains(github.event.pull_request.labels.*.name, 'package')
+    if: needs.version.outputs.next != '' || inputs.mac
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -92,7 +93,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
-      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,4 +108,3 @@ jobs:
         run: |
           node scripts/release.mjs notes > notes.md
           gh release create "v$NEXT" out/release/*.dmg --target "$GITHUB_SHA" --title "Launchpad $NEXT" --notes-file notes.md
-          for system in linux windows; do gh workflow run system.yml --ref main -f system=$system -f tag="v$NEXT"; done

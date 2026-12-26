@@ -1,8 +1,9 @@
 import { ArrowUp, ChevronDown } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Choice, Effort, Mode, Provider } from "../server/types.ts";
 import { api, minutes, money, useAction, type ModelInfo, type Priority, type Route, type Run } from "./api.ts";
 import { Err } from "./bits.tsx";
+import { Templates, type Start } from "./Templates.tsx";
 import { PromptBox, useDraft, type BuiltIn } from "./PromptBox.tsx";
 
 const PRIORITIES: [Choice, string][] = [["auto", "Auto"], ["balanced", "Balanced"], ["quality", "Best result"], ["cheap", "Lowest cost"], ["fast", "Fastest"]];
@@ -24,7 +25,7 @@ const COMMANDS: BuiltIn[] = [
 const REVIEW = "Review the changes in this repo that aren't committed yet, or the latest ones if everything is. Look for bugs, security problems and anything left unfinished. List what you find, worst first, with file and line. If it's sound, say so.";
 
 /** `follows` is the plan this continues; `first` is what it starts out set to. */
-export function Composer({ mode, repoId, disabled, onRun, first = "change", follows, placeholder, ideas, autoFocus }: { mode: "create" | "edit"; repoId?: string; disabled?: string; onRun: (r: Run) => void; first?: Doing; follows?: string; placeholder?: string; ideas?: string[]; autoFocus?: boolean }) {
+export function Composer({ mode, repoId, disabled, onRun, first = "change", follows, placeholder, ideas, templates, autoFocus }: { mode: "create" | "edit"; repoId?: string; disabled?: string; onRun: (r: Run) => void; first?: Doing; follows?: string; placeholder?: string; ideas?: string[]; templates?: ReactNode; autoFocus?: boolean }) {
   const draft = useDraft();
   const prompt = draft.text;
   const [doing, setDoing] = useState<Doing>(first);
@@ -34,6 +35,17 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
   const [agents, setAgents] = useState("");
   const [access, setAccess] = useState("");
   const [kind, setKind] = useState("");
+  const top = useRef<HTMLDivElement>(null);
+  const written = useRef(""); // by a template: replacing it unchanged loses nothing
+  const begin = (s: Start) => {
+    if (!draft.empty && prompt !== written.current && !confirm("Replace what you've written so far?")) return false;
+    draft.setText((written.current = s.text));
+    setKind(s.kind);
+    setAccess(s.access);
+    top.current?.scrollIntoView({ block: "center" });
+    top.current?.querySelector("textarea")?.focus({ preventScroll: true });
+    return true;
+  };
   const [pick, setPick] = useState<{ route: Route | null; models: ModelInfo[]; problem?: string }>({ route: null, models: [] });
   const [open, setOpen] = useState(false);
   const { busy, error, act } = useAction();
@@ -80,13 +92,13 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
   const goes = mode === "create" ? "Build and launch" : DOING[doing].go;
   const ready = !draft.empty && !draft.uploading && !busy && !disabled;
   return (
-    <div>
+    <div ref={top}>
       <PromptBox
         draft={draft}
         repoId={repoId}
         autoFocus={autoFocus}
         onSend={() => void send()}
-        rows={mode === "create" ? 4 : 3}
+        rows={mode === "create" ? (written.current && prompt ? 10 : 4) : 3}
         builtIn={mode === "edit" ? COMMANDS : []}
         label={mode === "create" ? "Describe the app" : "Describe the change or question"}
         placeholder={placeholder ?? (mode === "create" ? "A shared grocery list for my apartment. Anyone with the invite can add items and check them off, and it remembers what we buy most." : DOING[doing].hint)}
@@ -166,6 +178,7 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
           </div>
         </div>
       )}
+      {templates && <>{templates}<div className="mt-8"><Templates onUse={begin} /></div></>}
     </div>
   );
 }

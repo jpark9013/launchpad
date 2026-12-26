@@ -1,5 +1,5 @@
 import type { Piece } from "../server/types.ts";
-import { api, useAction, usePoll } from "./api.ts";
+import { api, useAction, usePoll, WEB } from "./api.ts";
 import { Err, Section } from "./bits.tsx";
 
 /** What the apps share, and who uses it. */
@@ -19,7 +19,7 @@ export function Library() {
           ))}
         </ul>
       ) : <p className="text-soft">{loadError || (data ? "Nothing here yet." : "Loading…")}</p>}
-      <button className="link mt-3" onClick={() => void act(() => api("POST", "/api/library/open"))}>Show the folder</button>
+      {!WEB && <button className="link mt-3" onClick={() => void act(() => api("POST", "/api/library/open"))}>Show the folder</button>}
       <Err>{error}</Err>
     </Section>
   );

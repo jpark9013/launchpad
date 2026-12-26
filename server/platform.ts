@@ -1,7 +1,7 @@
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { cpSync, existsSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { APP_DIR, DATA_DIR } from "./config.ts";
+import { APP_DIR, DATA_DIR, WEB } from "./config.ts";
 
 /** Everything that differs between macOS, Windows and Linux, apart from the sandbox. */
 export const OS = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "mac" : "linux";
@@ -34,6 +34,7 @@ const quiet = (file: string, args: string[]) => {
 
 /** Opens a web address or folder with whatever the person normally uses. */
 export function openWith(target: string) {
+  if (WEB) return; // nobody sits at that computer; the page shows the address instead
   if (OS === "mac") quiet("/usr/bin/open", [target]);
   else if (OS === "windows") quiet("explorer.exe", [target]);
   else quiet("xdg-open", [target]);

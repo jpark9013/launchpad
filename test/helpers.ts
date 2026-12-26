@@ -28,3 +28,13 @@ export const repo = (p: string, over: Partial<Repo> = {}): Repo => ({
 export const slash = (p: string) => p.replaceAll("\\", "/");
 /** Windows runs sandboxed commands several times slower than the others. */
 export const patient = (ms: number) => (process.platform === "win32" ? ms * 4 : ms);
+
+/** Stands in for scripts/publish.mjs in a pretend copy of Launchpad's source. */
+export const publish = (remotes: string) => `import { existsSync, writeFileSync } from "node:fs";
+const root = ${JSON.stringify(remotes)};
+console.log("== Testing");
+await new Promise((r) => setTimeout(r, 6000));
+if (existsSync(root + "/broken")) { console.error("one test failed"); process.exit(1); }
+writeFileSync(root + "/published", JSON.stringify({ args: process.argv.slice(2), own: Object.keys(process.env).filter((k) => k.startsWith("LAUNCHPAD_")) }));
+writeFileSync(root + "/merged", "");
+`;

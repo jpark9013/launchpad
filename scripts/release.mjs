@@ -26,7 +26,7 @@ export function nextVersion(/** @type {string | null} */ last, /** @type {string
 export function notes(/** @type {string[]} */ messages) {
   const list = (/** @type {RegExp} */ type) => messages.map((m) => m.split("\n")[0]).filter((m) => type.test(m)).map((m) => `- ${m.replace(/^[^:]+: /, "").replace(/^./, (x) => x.toUpperCase())}`);
   const [added, fixed] = [list(/^feat/), list(/^(fix|perf)/)];
-  return `${added.length ? `### New\n${added.join("\n")}\n\n` : ""}${fixed.length ? `### Fixed\n${fixed.join("\n")}\n\n` : ""}### Which file\n- **Mac (Apple silicon):** the .dmg. The first time, macOS blocks it because it isn't signed with a paid Apple certificate: open it once, then go to System Settings, Privacy & Security, and choose Open Anyway.\n- **Windows:** the .exe. If SmartScreen appears, choose More info, then Run anyway.\n- **Linux:** the .deb for Ubuntu and Debian, otherwise the .AppImage.\n\nThe Mac file comes first. Linux and Windows are tested and built separately and added here when they pass, usually within a quarter of an hour.\n`;
+  return `${added.length ? `### New\n${added.join("\n")}\n\n` : ""}${fixed.length ? `### Fixed\n${fixed.join("\n")}\n\n` : ""}### Which file\n- **Mac (Apple silicon):** the .dmg. The first time, macOS blocks it because it isn't signed with a paid Apple certificate: open it once, then go to System Settings, Privacy & Security, and choose Open Anyway.\n- **Windows:** the .exe. If SmartScreen appears, choose More info, then Run anyway.\n- **Linux:** the .deb for Ubuntu and Debian, otherwise the .AppImage.\n\nOnly the Mac file comes with every version. Linux and Windows are added when they're needed.\n`;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {

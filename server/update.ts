@@ -5,7 +5,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import type { Installation, Ready } from "../desktop/update.mjs";
-import { APP_DIR, DATA_DIR } from "./config.ts";
+import { APP_DIR, DATA_DIR, WEB } from "./config.ts";
 import { settings } from "./db.ts";
 import { gh, git, githubAccount, isRepo, parseGithub, remoteOf } from "./git.ts";
 import { newer } from "./platform.ts";
@@ -31,6 +31,9 @@ interface Release { tag_name: string; html_url: string; draft: boolean; prerelea
 
 let state: UpdateState = { stage: "none" };
 let checkedAt = 0;
+let soon = 0;
+/** One was just set going, so it's looked for every minute for a while. */
+export const expectRelease = () => void (soon = Date.now() + 45 * 60_000);
 let working: Promise<void> | null = null;
 let found: { version: string; asset: Asset; tag: string } | null = null;
 let ready: Ready | null = null;
@@ -49,7 +52,7 @@ if (here && failedOn && !newer(failedOn, pkg.version)) {
 
 /** The state right now. Also starts a look for something newer when the last one is a while ago. */
 export function updates(now = false) {
-  if (!working && (now || Date.now() - checkedAt > EVERY)) {
+  if (!WEB && !working && (now || Date.now() - checkedAt > (Date.now() < soon ? 60_000 : EVERY))) {
     checkedAt = Date.now();
     working = (here ? look(now) : lookInGit()).catch((e: Error) => void (state = { stage: "problem", problem: e.message })).finally(() => (working = null));
   }
@@ -120,7 +123,8 @@ async function unpack(dmg: string, version: string) {
   } finally {
     await run("/usr/bin/hdiutil", ["detach", mount, "-force"]).catch(() => {});
   }
-  await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]).catch(() => {
+  await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]).catch((e: { stderr?: string; message: string }) => {
+    console.error("The update's signature check failed:", e.stderr || e.message);
     throw new Error("The update is damaged, so I didn't use it.");
   });
   const { stdout } = await run("/usr/bin/plutil", ["-extract", "CFBundleShortVersionString", "raw", path.join(app, "Contents/Info.plist")]);

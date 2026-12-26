@@ -46,9 +46,12 @@ const spanName = (minutes: number | null) => (!minutes ? "allowance" : minutes =
 
 let login: ReturnType<typeof spawn> | undefined;
 /** Opens OpenAI's own sign-in page in the browser. Launchpad never sees the password or tokens. */
-export function codexLogin() {
+/** On the internet nobody can come back to a page on this computer, so there it's done with a code. */
+export function codexLogin(said?: (out: string) => void) {
   login?.kill();
-  login = spawn(codex, [...codexArgs, "login"], { stdio: "ignore" });
+  login = spawn(codex, [...codexArgs, "login", ...(said ? ["--device-auth"] : [])], { stdio: ["ignore", said ? "pipe" : "ignore", said ? "pipe" : "ignore"] });
+  let out = "";
+  for (const s of [login.stdout, login.stderr]) s?.on("data", (d) => said?.((out = (out + d).slice(-20_000))));
   const child = login;
   child.on("error", () => {});
   setTimeout(() => child.kill(), 10 * 60_000).unref();

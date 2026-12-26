@@ -94,7 +94,7 @@ const SYSTEM = OS === "windows" ? ["SystemRoot", "ProgramData", "ProgramFiles", 
 /** Places outside the home folder that hold other people's files or a way out of the sandbox. */
 const OUTSIDE = {
   mac: ["/Volumes", "/private/tmp", "/usr/bin/security", "/usr/bin/osascript"],
-  linux: ["/root", "/media", "/mnt", "/srv", "/tmp", "/var/tmp", "/run/user", "/run/dbus", "/run/docker.sock", "/run/podman", "/run/containerd", "/run/snapd.socket", "/run/snapd-snap.socket"],
+  linux: ["/.fly", "/root", "/media", "/mnt", "/srv", "/tmp", "/var/tmp", "/run/user", "/run/dbus", "/run/docker.sock", "/run/podman", "/run/containerd", "/run/snapd.socket", "/run/snapd-snap.socket"],
   windows: [],
 }[OS];
 

@@ -1,4 +1,4 @@
-import { ArrowLeft, Bug, Check, ChevronRight, Rocket, Square, ThumbsDown, ThumbsUp, Undo2, X } from "lucide-react";
+import { ArrowLeft, Bug, Check, ChevronRight, Rocket, Square, ThumbsDown, ThumbsUp, Undo2, X, Play } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import type { Stage, TeamMember } from "../server/types.ts";
@@ -165,7 +165,15 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
 /** What a finished run leaves to do: open the app, debug it, ship it, connect something, or carry out its plan. */
 export function Then({ run, repo, onChange }: { run: Run; repo?: LiveRepo; onChange: () => void }) {
   const { busy, error, act } = useAction();
-  if (run.state === "running" || !repo) return null;
+  if (run.state === "running") return null;
+  const unfinished = (run.state === "cancelled" || run.state === "failed") && run.mode !== "ship" && !run.auto && !repo?.busy && (
+    <Next text={run.changed.length > 0 && !run.undone ? "Continue finishes this request, starting from the files as they are now." : "Continue picks this request up again."} button={<><Play className="size-4" /> Continue</>} busy={busy} onClick={() => void act(async () => {
+      const next = (await api<{ run: Run }>("POST", `/api/runs/${run.id}/continue`)).run;
+      onChange();
+      go(repo ? `/repo/${repo.id}` : `/run/${next.id}`);
+    })} />
+  );
+  if (!repo) return <>{unfinished}<Err>{error}</Err></>;
   const send = (body: object) => void act(async () => {
     await api("POST", "/api/runs", { repoId: repo.id, prompt: "", ...body });
     onChange();
@@ -177,6 +185,7 @@ export function Then({ run, repo, onChange }: { run: Run; repo?: LiveRepo; onCha
     <>
       {run.url && <div className="mt-5"><Share repoId={repo.id} url={run.url} /></div>}
       {connect.length > 0 && <p className="mt-5 rounded-md border border-line bg-panel px-4 py-3">The app is built but not online yet. Connect {connect.join(" and ")} in <a href="#/settings" className="link font-medium">Settings</a>, then press Ship.</p>}
+      {unfinished}
       {!repo.busy && run.state === "failed" && run.mode === "ship" && (
         <Next text="Debug tries the deploy again, reads the log if it still fails, and fixes the cause." button={<><Bug className="size-4" /> Debug</>} busy={busy} onClick={() => send({ mode: "ship", prompt: DEBUG, debug: true })} />
       )}

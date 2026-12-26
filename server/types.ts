@@ -42,6 +42,8 @@ export type HostedService = "github" | "vercel" | "neon" | "fly";
 export interface Preview { url: string | null; page: boolean; allowed: boolean }
 
 export interface RepoStatus {
+  /** Changes that aren't online yet: commits since what Launchpad last put there, and one for uncommitted files. */
+  waiting?: number;
   checkedAt: number;
   exists: boolean;
   isGit: boolean;
@@ -78,6 +80,9 @@ export interface Repo {
   neededSecrets: { name: string; why: string }[];
   /** What the person wants of this app in particular, on top of what holds for every app. */
   instructions?: Instruction[];
+  /** The folder it's in, by name, and an icon chosen for it. */
+  folder?: string | null;
+  icon?: string | null;
   /** Launchpad's own source, where it fixes itself. Never shown or shipped as an app. */
   self?: boolean;
   analysis: Analysis | null;
@@ -120,6 +125,9 @@ export interface OwnFault {
   /** The one time a model looked, and the pull request it made if it changed something. */
   work?: { at: number; run: string; url?: string; state?: "open" | "merged" | "closed"; checked?: number };
 }
+
+/** A change to Launchpad made from inside it, waiting to be released. */
+export interface OwnChange { state: "open" | "merged" | "closed"; url: string; title: string; head: string; /** What its release is doing now. */ step: string | null; problem: string | null }
 
 /** One block of standing instructions. Models only see it while it's on. */
 export interface Instruction { id: string; title: string; text: string; on: boolean }
@@ -230,6 +238,9 @@ export interface Run {
   plan?: boolean;
   /** The run whose plan this one carries out. */
   follows?: string;
+  /** The run that stopped part-way and is carried on here, and what else was chosen when sending this one. */
+  resumes?: string;
+  asked?: { priority?: Choice; agents?: number; manual?: { model: string; provider: Provider; effort?: Effort }; cap?: number | null; access?: Access; kind?: Kind };
   state: RunState;
   stage: Stage | null;
   stages: Stage[];

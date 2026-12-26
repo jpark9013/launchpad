@@ -5,14 +5,27 @@ export type LiveRepo = Repo & { busy: boolean };
 export type ModelInfo = { id: string; provider: Provider; label: string; efforts: string[] };
 export type { Candidate, Choice, Connections, FreeAi, HostedService, Preview, Priority, Repo, Route, Run, RunEvent };
 
-export async function api<T>(method: string, url: string, body?: unknown): Promise<T> {
+/** Whether this is the one on the internet, not on the person's own computer. */
+export const WEB = "web" in document.documentElement.dataset;
+
+/** Asks for the passkey again. The browser shows its own window for it. */
+export async function prove() {
+  const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(await api("POST", "/api/gate/options", {}));
+  const answer = (await navigator.credentials.get({ publicKey }).catch(() => null)) as PublicKeyCredential | null;
+  if (!answer) throw new Error("That needs your passkey, and it wasn't given.");
+  await api("POST", "/api/gate/enter", answer.toJSON());
+}
+
+export async function api<T>(method: string, url: string, body?: unknown, again = true): Promise<T> {
   let r: Response;
   try {
     r = await fetch(url, { method, headers: { "x-launchpad": "1", ...(body !== undefined ? { "content-type": "application/json" } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
   } catch {
-    throw new Error("Launchpad isn't running. Open it again to continue.");
+    throw new Error(WEB ? "Launchpad can't be reached. Check your connection." : "Launchpad isn't running. Open it again to continue.");
   }
   const json = await r.json().catch(() => ({ error: `Request failed (${r.status}).` }));
+  if (json.signIn) location.reload(); // to the sign-in page
+  if (json.prove && again) return prove().then(() => api<T>(method, url, body, false));
   if (!r.ok) throw new Error(json.error ?? `Request failed (${r.status}).`);
   return json;
 }

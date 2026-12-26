@@ -72,6 +72,13 @@ export function framable(h: Headers, viewer: string) {
   return !/deny|sameorigin/i.test(h.get("x-frame-options") ?? "");
 }
 
+/** Only for what's online somewhere: anything else has nothing to be behind. */
+async function unshipped(repo: Repo, { dirty, ahead }: { dirty: number; ahead: number }) {
+  if (repo.self || (!repo.shipped && !repo.liveUrl)) return 0;
+  const commits = repo.shipped ? Number(await git(repo.path, ["rev-list", "--count", "--first-parent", `${repo.shipped}..HEAD`]).catch(() => ahead)) : ahead;
+  return commits + (dirty ? 1 : 0);
+}
+
 const inFlight = new Map<string, Promise<Repo>>();
 
 export function refresh(id: string): Promise<Repo> {
@@ -132,7 +139,8 @@ async function work(id: string): Promise<Repo> {
   const health = liveUrl && !paused ? await checkHealth(liveUrl) : null;
   // Only what this look found out: a service removed meanwhile must not come back.
   const found = Object.fromEntries(Object.entries({ github, vercelProjectId, flyApp, liveUrl }).filter(([k, v]) => v !== (repo[k as "github"] ?? null)));
-  return repos.update(id, { ...found, status: { ...blank, isGit: true, ...local, health, deployments, problem: problems[0] ?? null } });
+  const waiting = await unshipped(repo, local);
+  return repos.update(id, { ...found, status: { ...blank, isGit: true, ...local, waiting, health, deployments, problem: problems[0] ?? null } });
 }
 
 export async function refreshAll(maxAgeMs: number) {

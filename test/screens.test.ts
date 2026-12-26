@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
@@ -5,7 +7,7 @@ import { build } from "vite";
 import { repos } from "../server/db.ts";
 import { openBrowser } from "../server/tryout.ts";
 import { launch } from "./harness.ts";
-import { gitRepo, patient } from "./helpers.ts";
+import { gitRepo, patient, publish } from "./helpers.ts";
 
 /** Launchpad's own screens in a real browser: nothing throws, nothing runs off the side, and what sticks to the top lets nothing show above it. */
 const DIST = path.resolve("node_modules/.screens");
@@ -21,7 +23,7 @@ beforeAll(async () => {
   const paths = [gitRepo({ "index.html": "<h1>One</h1>" }), gitRepo({ "index.html": "<h1>Two</h1>" })];
   id = (await app.call("POST", "/api/repos", { paths })).json.repos[0].id;
 }, 240_000);
-afterAll(() => browser?.close());
+afterAll(() => browser?.close(), patient(60_000));
 
 async function open(width: number, height = 800): Promise<Page> {
   const context = await browser!.newContext({ viewport: { width, height } });
@@ -41,7 +43,7 @@ test("every screen opens at every width", { timeout: patient(120_000) }, async (
       await page.goto(`${app.base}/#${to}`);
       await settle(page);
       if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) wrong.push(`${to} is wider than ${width}`);
-      if (!(await page.locator("main").innerText()).trim()) wrong.push(`${to} is blank at ${width}`);
+      if (!(await page.locator("main").filter({ hasText: /\S/ }).waitFor({ timeout: patient(8000) }).then(() => true, () => false))) wrong.push(`${to} is blank at ${width}`);
     }
     await page.goto(`${app.base}/#/repo/${id}`);
     for (const tab of await page.getByRole("tab").all()) if (await tab.isVisible()) (await tab.click(), await settle(page));
@@ -148,5 +150,99 @@ test("the owner switches free uses on by approving a key, and sees what the apps
   if (process.env.SHOTS) (await library.scrollIntoViewIfNeeded(), await page.screenshot({ path: path.join(process.env.SHOTS, "library.png") }));
   await page.context().close();
   repos.update(id, { template: null });
+  expect(wrong).toEqual([]);
+});
+
+test("Launchpad can be edited from inside it, and a stopped request has a Continue button", { timeout: patient(90_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const source = gitRepo({ "package.json": JSON.stringify({ name: "launchpad", version: "0.1.0", scripts: { quick: "node -v" } }), "package-lock.json": JSON.stringify({ name: "launchpad", version: "0.1.0", lockfileVersion: 3, requires: true, packages: { "": { name: "launchpad", version: "0.1.0" } } }), "scripts/publish.mjs": publish(app.remotes), ".gitignore": "node_modules\n" });
+  mkdirSync(path.join(app.remotes, "jpark9013"));
+  execFileSync("git", ["clone", "-q", "--bare", source, path.join(app.remotes, "jpark9013/launchpad.git")]);
+  const page = await open(1280);
+  await page.goto(app.base);
+  await page.getByRole("link", { name: "Edit Launchpad" }).click({ timeout: 30_000 });
+
+  let n = 0;
+  app.script = async () => (n++ ? (await new Promise((r) => setTimeout(r, 2000)), { text: "late" }) : { text: "Looking at the header.", calls: [{ name: "write_file", input: { path: "a.js", content: "1\n" } }] });
+  await page.getByLabel("Describe the change or question").fill("Make the header taller");
+  await page.getByRole("button", { name: "Make the change" }).click();
+  await page.getByText("Looking at the header.").waitFor();
+  await page.getByRole("button", { name: "Stop" }).click();
+  const more = page.getByRole("button", { name: "Continue" });
+  await more.waitFor();
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "continue.png") });
+  app.script = () => ({ text: "The header is taller now." });
+  await more.click();
+  await page.getByText("The header is taller now.").first().waitFor();
+  await page.getByText("Ready. Releasing it runs every test first.").waitFor({ timeout: 30_000 });
+  page.on("dialog", (d) => void d.accept());
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "own.png") });
+  if (process.platform === "darwin") {
+    await page.getByRole("button", { name: "Release it" }).click();
+    await page.getByText("Testing…").waitFor();
+    await page.getByText("Released.").waitFor();
+  }
+  const phone = await open(390);
+  await phone.goto(page.url());
+  await phone.getByText("The header is taller now.").first().waitFor();
+  expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  if (process.env.SHOTS) await phone.screenshot({ path: path.join(process.env.SHOTS, "own-phone.png") });
+  await Promise.all([page.context().close(), phone.context().close()]);
+  expect(wrong).toEqual([]);
+});
+
+test("apps have an icon, a folder and a count of what's ready to ship, and a template writes the request", { timeout: patient(90_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const shot = async (page: Page, name: string) => process.env.SHOTS && (await settle(page), await page.screenshot({ path: path.join(process.env.SHOTS, `${name}.png`) }));
+  const before = repos.get(id)!;
+  repos.update(id, { name: "Tower Control", shipped: "HEAD~0", status: { ...before.status!, waiting: 3 } });
+  const page = await open(1280);
+  page.setDefaultTimeout(patient(8000));
+  page.on("dialog", (d) => void d.accept());
+  await page.goto(app.base);
+  const nav = page.getByRole("navigation", { name: "Repos" });
+  await nav.getByRole("button", { name: "New folder" }).click();
+  await page.getByLabel("Folder name").fill("Games");
+  await page.keyboard.press("Enter");
+  const folder = nav.getByRole("region", { name: "Games" });
+  await folder.getByText("Drag an app here").waitFor();
+  await nav.getByRole("link", { name: /Tower Control/ }).dragTo(folder);
+  await folder.getByRole("link", { name: /Tower Control/ }).waitFor();
+  expect(repos.get(id)!.folder).toBe("Games");
+  await folder.getByLabel("3 changes ready to ship").waitFor();
+  await shot(page, "folders");
+  await folder.getByRole("button", { name: /^Games/ }).click();
+  expect(await folder.getByRole("link").count()).toBe(0);
+  await folder.getByRole("button", { name: /^Games/ }).getByLabel("3 changes ready to ship").waitFor(); // the sum, while closed
+  await page.goto(`${app.base}/#/repo/${id}`);
+  await page.getByRole("tab", { name: "Options" }).click();
+  await page.getByRole("radio", { name: "map", exact: true }).click();
+  await expect.poll(() => repos.get(id)!.icon).toBe("map");
+  await page.getByRole("combobox", { name: /^Folder/ }).selectOption("");
+  await expect.poll(() => repos.get(id)!.folder).toBeNull();
+  await shot(page, "options");
+
+  await page.goto(`${app.base}/#/new`);
+  await shot(page, "templates");
+  await page.getByLabel("Search templates").fill("infinite 3d");
+  await page.getByRole("button", { name: /Block sandbox/ }).click();
+  await page.getByLabel("Players").selectOption("computer");
+  await shot(page, "choices");
+  await page.getByRole("button", { name: "Use this template" }).click();
+  const box = page.getByLabel("Describe the app");
+  expect(await box.inputValue()).toMatch(/sandbox survival game[\s\S]*three\.js[\s\S]*never an AI model[\s\S]*seed in chunks/);
+  expect(await page.getByLabel("What to build").inputValue()).toBe("web");
+  await shot(page, "written");
+  for (const width of [1024, 390]) {
+    const small = await open(width);
+    await small.goto(`${app.base}/#/new`);
+    await shot(small, `templates-${width}`);
+    await small.getByRole("button", { name: /Block sandbox/ }).click();
+    await settle(small);
+    expect(await small.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await shot(small, `choices-${width}`);
+    await small.context().close();
+  }
+  await page.context().close();
   expect(wrong).toEqual([]);
 });

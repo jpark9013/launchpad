@@ -1,0 +1,16 @@
+*
+!package.json
+!package-lock.json
+!vite.config.ts
+!tsconfig.json
+!server
+!desktop
+!web
+!templates
+!library
+!hosting/start.sh
+**/node_modules
+**/.next
+**/.data
+**/.env*
+!**/.env.example
