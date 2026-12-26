@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, expect } from "vitest";
 import type { Run, RunEvent } from "../server/types.ts";
@@ -82,6 +82,13 @@ else if (a[0] === "deploy") {
 } else process.exit(1);
 `);
     mkdirSync(path.join(remotes, "tester"));
+    // Every build is an image of its own; going back names an old one.
+    app.services.seen.fly.image = () => {
+      const file = path.join(remotes, "fly-deploys");
+      const all = existsSync(file) ? readFileSync(file, "utf8").trim().split("\n").map((l) => (JSON.parse(l) as { args: string[] }).args) : [];
+      const last = all.at(-1);
+      return last && (last.includes("--image") ? last[last.indexOf("--image") + 1] : `registry.fly.io/app:${all.length}`);
+    };
     const fake = (s: string) => `http://127.0.0.1:${app.services.port}/${s}`;
     server = spawn(process.execPath, ["server/index.ts"], {
       env: {

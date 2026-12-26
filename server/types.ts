@@ -91,6 +91,8 @@ export interface Repo {
   /** The commit that's online, as far as Launchpad put it there, and a fingerprint of the setup it wrote for it. */
   shipped?: string;
   setup?: string;
+  /** Versions that can be put back online, the one that's there now first. */
+  lives?: Live[];
   /** The last time a browser went through the live app, what broke, and which of that was already worked on. */
   tried?: { at: number; faults: Fault[]; known: string[]; /** No browser here to do it with. */ blind?: boolean };
 }
@@ -101,6 +103,9 @@ export type UpdateState =
   | { stage: "available" | "ready"; version: string; url: string; problem?: string }
   | { stage: "downloading"; version: string; url: string; percent: number }
   | { stage: "problem"; problem: string };
+
+/** A version that was online and answered. The ref is what its host needs to bring it back without building it again. */
+export interface Live { ref: string; host: "vercel" | "fly"; commit: string | null; at: number; /** Things in it that didn't work, if it was tried. */ faults?: number; toml?: string }
 
 /** Something that broke when a visitor's steps were followed. The key stays the same from one visit to the next. */
 export interface Fault { key: string; did: string; saw: string }

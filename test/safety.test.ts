@@ -13,6 +13,7 @@ import { bash, CODEX, codexPermissions, prepareSandbox, runSandboxed, sandboxHom
 import { redact, scanFiles } from "../server/scan.ts";
 import { vault } from "../server/vault.ts";
 import { gitRepo, put, repo, sh, slash, patient } from "./helpers.ts";
+import { pin } from "../server/mcp.ts";
 
 const WINDOWS = process.platform === "win32";
 const home = slash(os.homedir());
@@ -181,4 +182,13 @@ test("a repo's own hooks don't run on Launchpad's commits", async () => {
   put(w, { "b.txt": "2" });
   await commitAll(repo(w, { id: "r4" }), "x");
   expect(existsSync(path.join(w, "hook-ran"))).toBe(false);
+});
+
+test("a tool that npx downloads is fixed to one version", async () => {
+  const find = async (_: string, tag: string) => (tag === "next" ? "3.0.0" : "2.1.0");
+  expect(await pin("npx", ["-y", "@playwright/mcp@latest", "--headless"], find)).toEqual(["-y", "@playwright/mcp@0.0.88", "--headless"]);
+  expect(await pin("npx", ["-y", "some-server"], find)).toEqual(["-y", "some-server@2.1.0"]);
+  expect(await pin("/opt/homebrew/bin/npx", ["--package", "@a/b@next", "b"], find)).toEqual(["--package", "@a/b@3.0.0", "b"]);
+  expect(await pin("npx", ["x@1.2.3"], find)).toEqual(["x@1.2.3"]);
+  expect(await pin("node", ["server.js"], find)).toEqual(["server.js"]);
 });

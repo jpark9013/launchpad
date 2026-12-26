@@ -10,7 +10,7 @@ export interface Turn {
 export type Script = (turn: { provider: string; model: string; body: any; n: number }) => Turn | Promise<Turn>;
 
 export async function fakes(script: Script, plan: () => object) {
-  const seen = { requests: [] as { path: string; method: string; body: any }[], uploads: new Map<string, string>(), env: {} as Record<string, string>, fly: { apps: ["taken"], secrets: {} as Record<string, string | null>, state: "started", events: [] as object[], auth: new Set<string>() }, gone: [] as string[], power: [] as string[], limits: {} as Record<string, string>, siteHeaders: { "content-type": "text/html" } as Record<string, string>, site: {} as Record<string, [number, string]>, envTargets: [] as any[], deploys: [] as any[], models: [] as string[] };
+  const seen = { requests: [] as { path: string; method: string; body: any }[], uploads: new Map<string, string>(), env: {} as Record<string, string>, fly: { apps: ["taken"], secrets: {} as Record<string, string | null>, state: "started", events: [] as object[], image: () => undefined as string | undefined, auth: new Set<string>() }, gone: [] as string[], power: [] as string[], limits: {} as Record<string, string>, siteHeaders: { "content-type": "text/html" } as Record<string, string>, site: {} as Record<string, [number, string]>, envTargets: [] as any[], deploys: [] as any[], online: "", promoted: [] as string[], models: [] as string[] };
   let n = 0;
   let failBuilds = 0;
   const read = async (q: IncomingMessage) => {
@@ -90,14 +90,17 @@ export async function fakes(script: Script, plan: () => object) {
       if (what === "secrets") return Object.assign(seen.fly.secrets, body.values), json({ secrets: [] });
       if (action?.endsWith("cordon")) return seen.power.push(`fly ${action}`), json({ ok: true });
       if (action) return (seen.fly.state = action === "stop" ? "stopped" : "started"), json({ ok: true });
-      if (what === "machines") return json([{ id: "m1", state: seen.fly.state, events: seen.fly.events, region: "iad", created_at: "2026-12-25T00:00:00Z", updated_at: "2026-12-25T00:00:00Z", config: { guest: { cpu_kind: "shared", cpus: 1, memory_mb: 256 } } }]);
+      if (what === "machines") return json([{ id: "m1", state: seen.fly.state, events: seen.fly.events, region: "iad", created_at: "2026-12-25T00:00:00Z", updated_at: "2026-12-25T00:00:00Z", config: { image: seen.fly.image(), guest: { cpu_kind: "shared", cpus: 1, memory_mb: 256 } } }]);
       return json({ id: "a", name: app });
     }
     if (p === "/vercel/v2/user") return json({ user: { username: "tester", defaultTeamId: "team_1" } });
+    if (p === "/vercel/v9/projects") return json({ projects: [] });
     if (p === "/vercel/v11/projects") return body.name === "taken" ? json({ error: { code: "conflict", message: "exists" } }, 409) : json({ id: "prj_1", name: body.name });
     if (/^\/vercel\/v1\/projects\/prj_1\/(un)?pause$/.test(p)) return seen.power.push(`vercel ${p.split("/").at(-1)}`), json({});
     if (p === "/vercel/v9/projects/prj_1" && q.method === "DELETE") return seen.gone.push("vercel"), s.writeHead(204).end();
-    if (p === "/vercel/v9/projects/prj_1") return json({ id: "prj_1", name: "app" });
+    if (p === "/vercel/v9/projects/prj_1") return json({ id: "prj_1", name: "app", lastAliasRequest: seen.promoted.length ? { jobStatus: "succeeded", toDeploymentId: seen.promoted.at(-1) } : null });
+    if (/^\/vercel\/v10\/projects\/prj_1\/promote\//.test(p)) return seen.promoted.push((seen.online = p.split("/").at(-1)!)), json({}, 201);
+    if (p.startsWith("/vercel/v13/deployments/127.0.0.1")) return seen.online ? json({ id: seen.online, readyState: "READY", createdAt: 1, meta: seen.deploys[Number(seen.online.slice(4)) - 1]?.meta }) : json({ error: { message: "not found" } }, 404);
     if (p === "/vercel/v9/projects/prj_1/domains") return json({ domains: [{ name: `127.0.0.1:${(server.address() as any).port}`, verified: true }] });
     if (p === "/vercel/v10/projects/prj_1/env") {
       if (q.method === "GET") return json({ envs: Object.keys(seen.env).map((key) => ({ id: key, key, target: ["production"] })) });
@@ -111,7 +114,7 @@ export async function fakes(script: Script, plan: () => object) {
       return json({ urls: [] });
     }
     if (p === "/vercel/v13/deployments") return seen.deploys.push(body), json({ id: `dpl_${seen.deploys.length}`, url: "x.vercel.app", readyState: "QUEUED" });
-    if (/^\/vercel\/v13\/deployments\/dpl_/.test(p)) return failBuilds > 0 ? (failBuilds--, json({ readyState: "ERROR", errorMessage: "Build failed: module not found" })) : json({ readyState: "READY", alias: [] });
+    if (/^\/vercel\/v13\/deployments\/dpl_/.test(p)) return failBuilds > 0 ? (failBuilds--, json({ readyState: "ERROR", errorMessage: "Build failed: module not found" })) : ((seen.online = p.split("/").at(-1)!), json({ readyState: "READY", alias: [] }));
     if (/events$/.test(p)) return json([{ created: 1, type: "stdout", text: "Installing…" }]);
     if (p === "/vercel/v6/deployments") return json({ deployments: seen.deploys.map((_, i) => ({ uid: `dpl_${i + 1}`, url: "x.vercel.app", readyState: "READY", target: "production", created: Date.now() })) });
     // The "live site"

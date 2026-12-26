@@ -45,6 +45,8 @@ In **Settings**. Each sign-in opens the service's own page in your browser; if t
 
 Imported repos behave differently: changes wait in the folder for you to review unless you turn on "Ship changes automatically".
 
+**Chats side by side** shows up to four apps' conversations next to each other, each working on its own. Add an app from its page or from the menu there.
+
 **New app** at the top left starts one. **Import a repo** at the bottom left adds code you already have.
 
 An app's page has the conversation on the left: each request, what came of it, and **Go back to here** to return the whole folder to that point. On the right is the live app, at phone or full width, with tabs for its deploys, reviewer, secrets, services and options.
@@ -61,11 +63,15 @@ This all happens while Launchpad is open, and shows up in the app's conversation
 
 Only when something is found does it act, cheapest first. A crashed program is restarted. An app that Launchpad would now set up differently is deployed again as it is. Then a low-cost model gets the few lines of the log that matter, and if its fix doesn't hold, a stronger one that hears what the first tried. It stops after two tries, doesn't work on the same fault twice, and doesn't touch your code while the folder has changes that aren't online yet. A missing secret is reported without asking a model at all. With the switch off you still see what was found, with a **Debug** button.
 
+**Going back** is one click. Launchpad remembers the last ten versions that were online and worked. **Go back** at the top of an app's page puts the previous one online again, and **Deploy** lists them all. Nothing is built, so it takes seconds on Vercel and about a minute on Fly.io, and you can go forward the same way. The folder follows, as a new commit, unless it has changes you haven't committed. The database isn't touched: if a newer version changed its tables, an older one may not get along with them.
+
+It also happens by itself while **Debug automatically** is on. If a deploy takes down an app that was working, the last good version goes back online while your new code stays in the folder. If a fix nobody asked for breaks something that worked, both the app and the folder go back, and that fault isn't tried again. Such a fix can spend at most $1.
+
 **Reviewer**, per app or for all of them in Settings, has a model other than the one that built the app look it over for bugs, security, ease of use and simplicity. After the first look it only reads what changed since, at most every few hours, day or week, and skips small changes. It uses your ChatGPT plan if you're signed in; otherwise a look stops at 50¢, and so does making the changes. It either suggests or makes them, and holds off when your AI limits are low. Pause it on the app's page, or all of them under **Running and limits**.
 
 **Instructions for every app**, in Settings, go to every model in every app, such as how the design should and shouldn't look.
 
-**Tools for every AI**, in Settings, adds MCP servers for Claude, OpenAI, Gemini and ChatGPT alike. Paste an address, a command or the `mcpServers` block from a server's instructions. Servers that need a browser sign-in aren't supported, only keys. They run outside the sandbox, so add only ones you trust.
+**Tools for every AI**, in Settings, adds MCP servers for Claude, OpenAI, Gemini and ChatGPT alike. Paste an address, a command or the `mcpServers` block from a server's instructions. Servers that need a browser sign-in aren't supported, only keys. They run outside the sandbox, so add only ones you trust. One that `npx` downloads is fixed to the exact version it had when you added it, so new code doesn't arrive by itself; to update it, remove it and add it again.
 
 ## Writing a prompt
 

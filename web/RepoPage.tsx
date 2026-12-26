@@ -1,4 +1,4 @@
-import { Bug, Code2, ExternalLink, FolderOpen, RefreshCw, Rocket } from "lucide-react";
+import { Bug, Code2, Columns2, ExternalLink, FolderOpen, RefreshCw, Rocket, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import type { AiUse } from "../server/guardrail.ts";
@@ -6,6 +6,7 @@ import type { Finding } from "../server/scan.ts";
 import { ago, api, host, minutes, money, useAction, usePoll, type Connections, type LiveRepo, type Repo, type Run } from "./api.ts";
 import { go } from "./App.tsx";
 import { Dot, Err, gitLine, repoState, Section, type Tone } from "./bits.tsx";
+import { chatsWith } from "./Chats.tsx";
 import { Composer } from "./Composer.tsx";
 import { hasModel } from "./Home.tsx";
 import { AppPreview } from "./Preview.tsx";
@@ -16,7 +17,7 @@ import { PowerButtons, Services } from "./Services.tsx";
 import { Steer } from "./Steer.tsx";
 import { Share } from "./Share.tsx";
 
-interface Data { repo: LiveRepo; runs: Run[]; secrets: string[] }
+export interface Data { repo: LiveRepo; runs: Run[]; secrets: string[] }
 const TABS = ["Chat", "Preview", "Deploy", "Reviewer", "Secrets", "Services", "Options"] as const;
 type Tab = (typeof TABS)[number];
 
@@ -39,6 +40,7 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
       await again();
       go(`/repo/${id}`);
     });
+  const back = () => act(async () => (await api("POST", `/api/repos/${id}/back`, {}), await again(), go(`/repo/${id}`)));
   const latest = s?.deployments.find((d) => d.state === "ready" && d.environment !== "preview");
   const faults = (repo.liveUrl && repo.tried?.faults) || [];
   const down = (state.tone === "bad" || faults.length > 0) && s?.exists && !repo.busy;
@@ -57,10 +59,12 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="flex">
+            <button className="tool" aria-label="Open beside other chats" title="Open beside other chats" onClick={() => go(chatsWith(id))}><Columns2 className="size-4" /></button>
             <button className="tool" aria-label="Show the folder" title="Show the folder" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "finder" }))}><FolderOpen className="size-4" /></button>
             <button className="tool" aria-label="Open in VS Code" title="Open in VS Code" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "editor" }))}><Code2 className="size-4" /></button>
             <button className="tool" aria-label="Refresh status" title="Refresh status" disabled={busy} onClick={() => void act(async () => (await api("POST", `/api/repos/${id}/refresh`), await again()))}><RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} /></button>
           </span>
+          {(repo.lives?.length ?? 0) > 1 && !repo.paused?.length && <button className="btn" disabled={busy || repo.busy} title={`Puts the version from ${ago(repo.lives![1].at)} back online, with its code. You can switch forward again under Deploy.`} onClick={() => void back()}><Undo2 className="size-4" /> Go back</button>}
           <PowerButtons repo={repo} again={again} />
           {down && <button className="btn" disabled={busy} title="Deploys the folder as it is now, reads the log if it fails, and fixes the cause" onClick={() => void ship(true)}><Bug className="size-4" /> Debug</button>}
           <button className="btn-go min-h-9" disabled={busy || repo.busy || !s?.isGit} title="Commit, push to GitHub and put it online" onClick={() => void ship()}><Rocket className="size-4" /> Ship</button>
@@ -103,7 +107,7 @@ const Tabs = ({ tab, set, wide }: { tab: Tab; set: (t: Tab) => void; wide?: bool
 );
 
 /** Everything asked of an app, oldest first, with the prompt box always in reach below. */
-function Chat({ repo, runs, connections, again }: { repo: LiveRepo; runs: Run[]; connections: Connections; again: () => Promise<void> }) {
+export function Chat({ repo, runs, connections, again }: { repo: LiveRepo; runs: Run[]; connections: Connections; again: () => Promise<void> }) {
   const [all, setAll] = useState(false);
   const { error, act } = useAction();
   const box = useRef<HTMLDivElement>(null);
@@ -243,6 +247,19 @@ function Deploy({ repo, again }: { repo: LiveRepo; again: () => Promise<void> })
         <button className="btn mt-4" disabled={busy} onClick={() => void act(async () => (await api("POST", `/api/repos/${repo.id}/analyze`), await again()))}>Analyze again</button>
         <div className="mt-2"><Err>{error}</Err></div>
       </Section>
+      {repo.lives && repo.lives.length > 0 && (
+        <Section title="Versions" note="Any of these can be online again in about a minute, without building. The code goes back with it; saved data doesn't.">
+          <ul className="divide-y divide-line rounded-lg border border-line bg-panel">
+            {repo.lives.map((l, i) => (
+              <li key={l.ref} className="flex min-h-12 flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2">
+                <Dot state={i ? "idle" : "ok"} />
+                <span className="min-w-0 flex-1">{new Date(l.at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })} <span className="text-soft">{[l.commit?.slice(0, 7), l.faults === 0 ? "everything pressed worked" : l.faults && `${l.faults} ${l.faults === 1 ? "thing" : "things"} didn't work`].filter(Boolean).join(", ")}</span></span>
+                {i === 0 ? <span className="font-medium">Online now</span> : <button className="btn" disabled={busy || repo.busy} onClick={() => void act(async () => (await api("POST", `/api/repos/${repo.id}/back`, { ref: l.ref }), await again()))}>Put back online</button>}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
       {repo.flyApp && <FlyControls repo={repo} />}
       <Section title={repo.flyApp ? "Machines" : "Deployments"}>
         {list.length === 0 ? <p className="text-soft">None found on {repo.flyApp ? "Fly.io" : repo.vercelProjectId ? "Vercel" : "GitHub"}. If this is hosted somewhere else, add its address under Options and Launchpad will watch it.</p> : (

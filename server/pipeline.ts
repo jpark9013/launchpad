@@ -27,7 +27,7 @@ import { redact } from "./scan.ts";
 import { refresh } from "./tracker.ts";
 import { inFull, inShort, tryOut } from "./tryout.ts";
 import { planApp, settle, sizeEdit, toTask, type Size } from "./triage.ts";
-import type { Access, Analysis, Attached, Candidate, Choice, Fault, Kind, Mode, Note, Priority, Provider, Repo, Route, Run, RunEvent, Stage, TeamMember } from "./types.ts";
+import type { Access, Analysis, Attached, Candidate, Choice, Fault, Kind, Live, Mode, Note, Priority, Provider, Repo, Route, Run, RunEvent, Stage, TeamMember } from "./types.ts";
 import { vault } from "./vault.ts";
 import { z } from "zod";
 
@@ -58,6 +58,8 @@ export interface RunRequest {
   debug?: boolean;
   /** A live app that stopped working: what was seen, and whether a restart was tried already today. */
   outage?: { seen: string; again: boolean; faults?: Fault[] };
+  /** Put this earlier version back online. */
+  back?: Live;
   /** For the model only, such as the code that changed since the last review. */
   about?: string;
 }
@@ -179,7 +181,7 @@ export function start(req: RunRequest): Run {
   if (active.size >= 4) throw new Error("Four runs are already going. Wait for one to finish.");
   const run = runs.insert({
     ...blank(), repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, auto: req.auto, plan: req.plan, follows: req.follows,
-    stages: req.outage ? RECOVER : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : PLAN[req.mode],
+    stages: req.back ? ["deploy", "live"] : req.outage ? RECOVER : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : PLAN[req.mode],
   });
   const abort = new AbortController();
   active.set(run.id, { abort, repoId: run.repoId });
@@ -274,6 +276,7 @@ class Job {
       const problem = this.req.mode === "ship" ? null : await sandboxProblem();
       if (problem) throw new Error(problem);
       if (this.req.mode === "create") await this.create();
+      else if (this.req.back) await this.goBack(repos.get(this.run.repoId!)!, this.req.back, true);
       else if (this.req.outage) await this.recover(repos.get(this.run.repoId!)!);
       else if (this.req.mode === "ship") await this.ship(this.run.repoId!, this.req.debug ? "Update" : undefined);
       else await this.edit();
@@ -683,7 +686,7 @@ class Job {
         const problem = await this.confirmLive(repo, `${endpoints.liveScheme}://${domain}`, github);
         if (problem) return { ok: false, log: result.log, problem };
       }
-      return result;
+      return { ...result, live: { host: "vercel" as const, ref: (d.id ?? d.uid)! } };
     });
   }
 
@@ -735,7 +738,8 @@ class Job {
       const cost = await fly.monthlyCost(app).catch(() => null);
       if (cost) this.notice(`It runs all the time and costs about $${cost.toFixed(2)} a month on Fly.io, plus 15 cents per GB of storage. You can pause it on its page.`);
       repos.update(repo.id, { setup: fingerprint(how) });
-      return { ok: true, log: "" };
+      const ref = await fly.imageOf(app).catch(() => null);
+      return { ok: true, log: "", live: ref ? { host: "fly" as const, ref, toml: how.files["fly.toml"] ?? readFileSync(path.join(repo.path, "fly.toml"), "utf8") } : undefined };
     }, web);
   }
 
@@ -760,18 +764,136 @@ class Job {
     this.notice(`The app is missing ${missing.map((s) => s.name).join(", ")}. Add ${missing.length > 1 ? "them" : "it"} under Secrets, then press Ship.`, "warn");
   }
 
-  /** Scans, uploads and, with auto-debug on, has a failure looked into and tries again. */
+  /** Puts it online. If that takes down something that worked, or a fix breaks something else, the last good version goes back. */
   private async publish(repo: Repo, host: string, github: string | null, send: (files: string[]) => Promise<Sent>, page = true) {
+    this.good = await this.onlineNow(repo);
+    let error: unknown;
+    try {
+      await this.deliver(repo, host, github, send, page);
+      if (!this.worse) return;
+    } catch (e) {
+      this.signal.throwIfAborted();
+      error = e;
+    }
+    const now = repos.get(repo.id)!;
+    const down = async () => this.sent && settings.get("autoDebug", true) && (this.down || !(await answers(now)));
+    if (this.good && (this.worse || (await down()))) {
+      this.notice(this.worse ? "The fix broke something else, so I'm putting the version before it back online." : "Visitors can't use it now, so I'm putting the last version that worked back online.", "warn");
+      try {
+        // Work the person asked for stays in the folder. A fix nobody asked for doesn't.
+        await this.goBack(now, this.good, this.goodIsOurs || this.req.auto === "debug");
+        if (!error) return;
+      } catch (e) {
+        this.signal.throwIfAborted();
+        this.notice(`Putting it back didn't work: ${redact((e as Error).message)}`, "error");
+      }
+    }
+    if (error) throw error;
+  }
+
+  /** The last version seen working, and whether this run made it. */
+  private good: Live | null = null;
+  private goodIsOurs = false;
+  /** Whether this run got as far as sending anything, and whether visitors were let down by the last thing it sent. */
+  private sent = false;
+  private down = false;
+  /** A fix left the app with faults it didn't have. */
+  private worse = false;
+
+  /** What the host serves before this deploy, if a visitor can use it. It's asked, since a deploy may have come from elsewhere. */
+  private async onlineNow(repo: Repo): Promise<Live | null> {
+    if (!(await answers(repo))) return null;
+    try {
+      const { lives = [] } = repo;
+      let live: Live;
+      if (repo.flyApp) {
+        const ref = await fly.imageOf(repo.flyApp);
+        if (!ref) return null;
+        const toml = howToRun(repo, await tracked(repo))?.files["fly.toml"] ?? readFileSync(path.join(repo.path, "fly.toml"), "utf8");
+        live = { ref, host: "fly", toml, commit: lives.length ? null : (repo.shipped ?? null), at: Date.now() };
+      } else {
+        const d = await vercel.serving(new URL(repo.liveUrl!).host);
+        live = { ref: (d.id ?? d.uid)!, host: "vercel", commit: d.meta?.launchpadCommit ?? d.meta?.githubCommitSha ?? null, at: d.createdAt ?? Date.now() };
+      }
+      const known = lives.find((l) => l.ref === live.ref);
+      remember(repo.id, known ?? live);
+      return known ?? live;
+    } catch (e) {
+      console.warn(`Couldn't note what ${repo.name} runs now:`, (e as Error).message);
+      return null;
+    }
+  }
+
+  /** An earlier version goes online again as it was built then. With `code`, the folder follows, so that the next Ship doesn't undo it. */
+  private async goBack(repo: Repo, to: Live, code: boolean) {
+    this.stage("deploy", "Putting the earlier version back");
+    if (to.host === "vercel") {
+      if (!repo.vercelProjectId) throw new Error("This app isn't on Vercel any more.");
+      await vercel.promote(repo.vercelProjectId, to.ref, this.signal);
+    } else {
+      if (!repo.flyApp || !to.toml) throw new Error("This app isn't on Fly.io any more.");
+      const dir = fly.exportFiles(repo.path, [], { files: { "fly.toml": to.toml }, web: true });
+      try {
+        const r = await fly.deploy(repo.flyApp, dir, this.log, this.signal, to.ref);
+        if (!r.ok) throw new Error(`Fly.io couldn't start the earlier version:\n${redact(r.log).slice(-1000)}`);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+      await fly.power(repo.flyApp, true).catch(() => {});
+    }
+    // It's online from here on, whatever happens to the folder.
+    remember(repo.id, to);
+    repos.update(repo.id, { shipped: to.commit ?? undefined, setup: undefined });
+    const problem = repo.liveUrl ? await this.confirmLive(repo, repo.liveUrl, null) : await this.confirmRunning(repo.flyApp!);
+    if (problem) throw new Error(problem);
+    // What was already wrong in it isn't news: nothing should set out to fix it again by itself.
+    if (repo.liveUrl) await this.tryIt(repos.get(repo.id)!, true);
+    const folder = code ? await this.folderTo(repo, to) : "The folder still has the newer work, so fix that before you press Ship.";
+    runs.update(this.id, { summary: `The version from ${new Date(to.at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })} is back online. ${folder} Data the app saved isn't changed by this.` });
+  }
+
+  /** Makes the folder match, as a new commit, unless there's other work in it. Says which it was. */
+  private async folderTo(repo: Repo, to: Live): Promise<string> {
+    const keep = (why: string) => `I left the folder alone because ${why}, so the next Ship puts the newer code online again.`;
+    if (!to.commit || !(await git(repo.path, ["cat-file", "-e", `${to.commit}^{commit}`]).then(() => true, () => false))) return keep("I don't know which code that version was");
+    if ((await git(repo.path, ["status", "--porcelain"])).trim()) return keep("it has changes that aren't committed");
+    const before = (await git(repo.path, ["rev-parse", "HEAD"])).trim();
+    const changed = await goTo(repo.path, before, to.commit);
+    if (changed.length) {
+      await commitAll(repo, "Go back to an earlier version");
+      const after = (await git(repo.path, ["rev-parse", "HEAD"])).trim();
+      runs.update(this.id, { snapshot: this.run.snapshot ?? before, after, changed });
+      if (await remoteOf(repo.path)) await push(repo).catch((e) => this.notice(`GitHub doesn't have this yet: ${redact((e as Error).message)}`, "warn"));
+    }
+    repos.update(repo.id, { shipped: (await git(repo.path, ["rev-parse", "HEAD"])).trim() });
+    return "The folder matches it, and the newer code is still in its history.";
+  }
+
+  /** Scans, uploads and, with auto-debug on, has a failure looked into and tries again. */
+  private async deliver(repo: Repo, host: string, github: string | null, send: (files: string[]) => Promise<Sent>, page: boolean) {
+    // Only a fix can be worse than what it fixes: new faults in work the person asked for are theirs to judge.
+    const keys = () => (repos.get(repo.id)!.tried?.faults ?? []).map((f) => f.key);
+    let had = this.mended ? new Set([...(this.req.outage?.faults ?? []).map((f) => f.key), ...keys()]) : null;
     for (;;) {
       this.stage("deploy");
       const files = await tracked(repo);
       assertNoLeaks(repo, files);
       await this.visitorsPay(repo);
+      this.sent = true;
       const result = await send(files);
+      this.down = Boolean(result.problem);
       const mayMend = (this.req.debug ?? settings.get("autoDebug", true)) && this.mended < 2;
       if (result.ok) {
         repos.update(repo.id, { shipped: (await git(repo.path, ["rev-parse", "HEAD"])).trim() });
         const faults = page ? await this.tryIt(repos.get(repo.id)!) : [];
+        const seen = repos.get(repo.id)!;
+        this.worse = Boolean(had && this.good && keys().some((k) => !had!.has(k)));
+        had ??= new Set(keys());
+        if (result.live) {
+          const live = { ...result.live, commit: seen.shipped!, at: Date.now(), faults: !page || seen.tried?.blind ? undefined : keys().length };
+          remember(repo.id, live);
+          if (!this.worse) [this.good, this.goodIsOurs] = [live, true];
+        }
         if (!faults.length) return;
         this.notice(`It's online, but something in it doesn't work. ${inShort(faults)}`, "warn");
         if (!mayMend) return;
@@ -793,12 +915,13 @@ class Job {
   }
 
   /** Goes through the live app as a visitor would. Gives back what's broken that nobody has worked on yet. */
-  private async tryIt(repo: Repo): Promise<Fault[]> {
+  private async tryIt(repo: Repo, quiet = false): Promise<Fault[]> {
     if (!repo.liveUrl) return [];
     this.stage("live", "Trying it out in a browser");
     const faults = await tryOut(repo.liveUrl, this.signal).catch((e) => (this.signal.throwIfAborted(), console.warn(`Trying ${repo.name} failed:`, (e as Error).message), null));
     // After a fix, the same fault again means the fix didn't work, so it's looked at once more.
-    return noteFaults(repo, faults, this.mended > 0 || this.req.debug);
+    const news = noteFaults(repo, faults, this.mended > 0 || this.req.debug);
+    return quiet ? [] : news;
   }
 
   /** What whoever fixes it gets to see: what a visitor saw, how Launchpad runs it, and the telling part of the log. */
@@ -904,15 +1027,7 @@ ${log}
     for (const until = Date.now() + (endpoints.liveScheme === "http" ? 1500 : patience); Date.now() < until; ) {
       this.signal.throwIfAborted();
       try {
-        const get = (p: string, init?: RequestInit) => fetch(url + p, { redirect: "manual", signal: AbortSignal.timeout(15_000), ...init });
-        const home = await get("/");
-        // An imported server may have nothing at "/", which is fine as long as it answers.
-        if (home.status >= (repo.template || !repo.flyApp ? 400 : 500)) throw new Error(`the home page returned ${[home.status, home.headers.get("x-vercel-error")].filter(Boolean).join(" ")}`);
-        if (/vercel\.com\/(sso|login)/.test(home.headers.get("location") ?? "")) throw new Error("Vercel is asking visitors to log in");
-        if (repo.template === "fullstack") {
-          const r = await get("/api/auth/sign-in/email", { method: "POST", headers: { "content-type": "application/json", origin: url }, body: JSON.stringify({ email: "nobody@example.com", password: randomBytes(8).toString("hex") }) });
-          if (r.status !== 401) throw new Error(`the sign-in service returned ${r.status} (expected 401 for a wrong password)`);
-        }
+        await asVisitor(repo, url);
         repos.update(repo.id, { liveUrl: url });
         runs.update(this.id, { url });
         if (github && repo.origin === "created") await gh(["repo", "edit", github, "--homepage", url]).catch(() => {});
@@ -986,6 +1101,23 @@ ${log}
   }
 }
 
+/** Opens the app like a stranger's phone would, and throws what's wrong with it. */
+async function asVisitor(repo: Repo, url: string) {
+  const get = (p: string, init?: RequestInit) => fetch(url + p, { redirect: "manual", signal: AbortSignal.timeout(15_000), ...init });
+  const home = await get("/");
+  // An imported server may have nothing at "/", which is fine as long as it answers.
+  if (home.status >= (repo.template || !repo.flyApp ? 400 : 500)) throw new Error(`the home page returned ${[home.status, home.headers.get("x-vercel-error")].filter(Boolean).join(" ")}`);
+  if (/vercel\.com\/(sso|login)/.test(home.headers.get("location") ?? "")) throw new Error("Vercel is asking visitors to log in");
+  if (repo.template === "fullstack") {
+    const r = await get("/api/auth/sign-in/email", { method: "POST", headers: { "content-type": "application/json", origin: url }, body: JSON.stringify({ email: "nobody@example.com", password: randomBytes(8).toString("hex") }) });
+    if (r.status !== 401) throw new Error(`the sign-in service returned ${r.status} (expected 401 for a wrong password)`);
+  }
+}
+/** Whether visitors can use it right now. */
+const answers = (repo: Repo): Promise<boolean> =>
+  repo.liveUrl ? asVisitor(repo, repo.liveUrl).then(() => true, () => false) : repo.flyApp ? fly.listMachines(repo.flyApp).then((m) => m.some((x) => x.state === "ready"), () => false) : Promise.resolve(false);
+/** Puts a version first in the list of those that were online. */
+const remember = (id: string, live: Live) => repos.update(id, { lives: [live, ...(repos.get(id)!.lives ?? []).filter((l) => l.ref !== live.ref)].slice(0, 10) });
 const tracked = async (repo: Repo) => (await git(repo.path, ["ls-files", "-z"])).split("\0").filter(Boolean);
 const howToRun = (repo: Repo, files: string[]) => recipe(repo.path, files, { server: Boolean(repo.analysis?.framework || repo.analysis?.stack.some((s) => /^(Express|Fastify|Koa|Hono|NestJS|Apollo-server|FastAPI|Flask|Django|Starlette|Tornado|Aiohttp|Quart)$/.test(s))) });
 const fingerprint = (how: Recipe) => createHash("sha256").update(JSON.stringify(how.files)).digest("hex").slice(0, 16);
@@ -1011,7 +1143,7 @@ const hostOf = (repo: Repo, plan: Analysis): "fly" | "vercel" => (repo.template 
 class GitError extends Error {}
 
 /** How a deploy went. `problem` says it in a sentence; `setup` is what Launchpad added for it. */
-interface Sent { ok: boolean; log: string; problem?: string }
+interface Sent { ok: boolean; log: string; problem?: string; live?: Pick<Live, "ref" | "host" | "toml"> }
 
 const Part = z.object({ name: z.string().min(1).transform((s) => s.slice(0, 60)), task: z.string().min(1), files: z.array(z.string()).default([]), level: z.number().catch(3).transform((n) => Math.max(1, Math.min(5, n))), size: z.number().catch(3).transform((n) => Math.max(1, Math.min(5, n))) });
 type Part = z.infer<typeof Part>;
@@ -1070,6 +1202,14 @@ export async function rollback(runId: string) {
   const { now } = await changedSince(repo.path, before, `${run.id}-after`);
   runs.insert({ ...run, repoId: repo.id, prompt: `Go back to: ${subject(to.prompt) || "an earlier version"}`, state: "succeeded", finishedAt: Date.now(), snapshot: before, after: now, changed, summary: `${changed.length} ${changed.length === 1 ? "file is" : "files are"} back to how ${changed.length === 1 ? "it was" : "they were"} then. The database isn't changed by this.` });
   return { run: repo.autoShip && !repo.paused?.length ? start({ mode: "ship", repoId: repo.id, prompt: `Go back to: ${subject(to.prompt)}` }) : null };
+}
+
+/** Puts a version that was online before back there: the one before this, or the one asked for. */
+export function goBackLive(repoId: string, ref?: string) {
+  const { lives = [] } = repos.get(repoId)!;
+  const to = ref ? lives.find((l) => l.ref === ref) : lives[1];
+  if (!to) throw new Error("There's no earlier version to go back to yet. Launchpad keeps the last ten from here on.");
+  return start({ mode: "ship", repoId, prompt: "Go back to an earlier version", back: to });
 }
 
 export function rate(runId: string, feedback: "good" | "bad") {

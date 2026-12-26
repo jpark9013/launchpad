@@ -25,6 +25,7 @@ export async function vercelAccount(token?: string) {
 export interface Project {
   id: string;
   name: string;
+  lastAliasRequest?: { jobStatus: string; toDeploymentId: string } | null;
   link?: { type: string; org?: string; repo?: string; productionBranch?: string } | null;
 }
 
@@ -48,6 +49,25 @@ export async function createProject(slug: string, o: { framework: string | null;
 }
 
 export const getProject = (id: string) => call<Project>(`/v9/projects/${encodeURIComponent(id)}`);
+
+/** The deployment a domain leads to at this moment. */
+export const serving = (domain: string) => call<RawDeployment>(`/v13/deployments/${encodeURIComponent(domain)}`);
+
+/**
+ * Puts an earlier build online again, in seconds and without building. Vercel's own "rollback" isn't
+ * used, because after one of those new deploys no longer go live.
+ */
+export async function promote(id: string, deployment: string, signal: AbortSignal) {
+  const project = `/projects/${encodeURIComponent(id)}`;
+  await call(`/v10${project}/promote/${encodeURIComponent(deployment)}`, { method: "POST", body: {}, signal });
+  for (let i = 0; i < 60; i++) {
+    const { lastAliasRequest: job } = await call<Project>(`/v9${project}?rollbackInfo=true`, { signal });
+    if (!job || (job.toDeploymentId === deployment && ["succeeded", "skipped"].includes(job.jobStatus))) return;
+    if (job.toDeploymentId === deployment && job.jobStatus === "failed") throw new Error("Vercel couldn't switch to that version. Try it from the project's page on Vercel.");
+    await sleep(endpoints.liveScheme === "http" ? 50 : 3000, signal);
+  }
+  throw new Error("Vercel is taking unusually long to switch versions. Check the project's page there.");
+}
 
 /** While paused, visitors get Vercel's "paused" page. */
 export const power = (id: string, on: boolean) => call(`/v1/projects/${encodeURIComponent(id)}/${on ? "unpause" : "pause"}`, { method: "POST" });

@@ -7,7 +7,8 @@ import type { Repo } from "./types.ts";
 
 function exec(file: string, args: string[], o: { cwd?: string; env?: Record<string, string>; timeout?: number } = {}) {
   return new Promise<string>((resolve, reject) => {
-    execFile(file, args, { cwd: o.cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1", ...o.env }, maxBuffer: 64e6, timeout: o.timeout ?? 120_000 }, (e, out, err) =>
+    // Looking at a repo mustn't lock it, or a commit the person makes at that moment fails.
+    execFile(file, args, { cwd: o.cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GH_PROMPT_DISABLED: "1", ...o.env }, maxBuffer: 64e6, timeout: o.timeout ?? 120_000 }, (e, out, err) =>
       e ? reject(new Error((err || (e.killed ? `${file} took too long.` : `${file} stopped with exit code ${e.code}.`)).trim().slice(0, 1500))) : resolve(out),
     );
   });

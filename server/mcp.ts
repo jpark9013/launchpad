@@ -55,6 +55,36 @@ export function readMcp(text: string, key = ""): { name: string; entry: Entry }[
   return [{ name: nameOf(about.replace(/@[\d.]+$|@latest$/, "").replace(/^@([^/]+)\/(mcp)$/, "$1").replace(/^.*[\\/]/, "").replace(/\.\w+$/, "").replace(/\b(mcp|server)\b/g, "")), entry: { command, args, env } }];
 }
 
+/** The one Launchpad offers, at the version that was looked at. */
+const REVIEWED: Record<string, string> = { "@playwright/mcp": "0.0.88" };
+const published = async (name: string, tag: string) => {
+  const r = await fetch(`https://registry.npmjs.org/${name.replace("/", "%2f")}/${encodeURIComponent(tag)}`, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
+  const { version } = r?.ok ? ((await r.json()) as { version?: string }) : {};
+  if (!version) throw new Error(`Couldn't find which version of ${name} that is. Put an exact one after it, like ${name}@1.2.3.`);
+  return version;
+};
+/** Names one exact version of what npx downloads, so that new code never arrives unasked: these programs run outside the sandbox. */
+export async function pin(command: string | undefined, args: string[], find = published): Promise<string[]> {
+  if (!command || !/^(npx|bunx|pnpx)(\.cmd)?$/.test(path.basename(command))) return args;
+  const flag = args.findIndex((a) => /^(-p|--package)$/.test(a));
+  const at = flag >= 0 ? flag + 1 : args.findIndex((a) => !a.startsWith("-"));
+  const [, name, tag] = /^((?:@[\w.-]+\/)?[\w.-]+)(?:@(.+))?$/.exec(args[at] ?? "") ?? [];
+  if (!name || /^\d+\.\d+\.\d+/.test(tag ?? "")) return args;
+  return args.with(at, `${name}@${(!tag || tag === "latest") && REVIEWED[name] ? REVIEWED[name] : await find(name, tag ?? "latest")}`);
+}
+/** For ones added before versions were pinned. */
+export async function pinAll() {
+  for (const { name } of mcpServers()) {
+    const s = mcpServers().find((x) => x.name === name)!;
+    try {
+      const args = await pin(s.command, s.args ?? []);
+      if (args !== s.args && s.command) save(mcpServers().map((x) => (x.name === name ? { ...x, args } : x)));
+    } catch (e) {
+      console.warn(`${name} isn't pinned to a version yet:`, (e as Error).message);
+    }
+  }
+}
+
 /** Settings such as an address or a folder. Anything else is kept as a secret. */
 const isPlain = (v: string) => /^(https?:\/\/[^@?]+|[/~.]\S*|[\w.-]{0,11})$/.test(v);
 
@@ -75,7 +105,7 @@ export async function addMcp(text: string, key?: string) {
     // Codex passes these on by name, so two programs can't each have their own.
     const clash = url ? undefined : others.find((s) => !s.url && s.secrets.some((n) => secrets.includes(n) && vault.get("mcp", `${s.name} ${n}`) !== values[n]));
     if (clash) throw new Error(`${clash.name} already uses a different value for ${secrets.find((n) => clash.secrets.includes(n))}. Remove that one first.`);
-    const server: McpServer = { name, on: true, ...(url ? { url } : { command: e.command, args: e.args }), plain: Object.fromEntries(Object.entries(values).filter(([k]) => !secrets.includes(k))), secrets, tools: [] };
+    const server: McpServer = { name, on: true, ...(url ? { url } : { command: e.command, args: await pin(e.command, e.args) }), plain: Object.fromEntries(Object.entries(values).filter(([k]) => !secrets.includes(k))), secrets, tools: [] };
     const { client, tools } = await dial(server, values).catch((err: Error) => {
       throw new Error(`${name} didn't answer: ${(err as { code?: number }).code === 401 || /\b401\b|unauthorized/i.test(err.message) ? "it wants you to sign in. Launchpad can use it if it also takes a key." : err.message.slice(0, 300)}`);
     });
