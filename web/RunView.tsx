@@ -73,7 +73,9 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
 
   // Follow the output only while the reader is already at the bottom.
   useEffect(() => {
-    const box = end.current?.closest("[data-scroll]") ?? document.scrollingElement;
+    const inner = end.current?.closest("[data-scroll]");
+    // On a narrow screen the whole page scrolls instead.
+    const box = inner && getComputedStyle(inner).overflowY === "auto" ? inner : document.scrollingElement;
     if (running && box && box.scrollTop + box.clientHeight > box.scrollHeight - 260) box.scrollTop = box.scrollHeight;
   }, [lead, running]);
 
@@ -90,6 +92,7 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
         {run.files && run.files.length > 0 && <div className="mt-3"><Files files={run.files} /></div>}
       </header>}
 
+      {run.pull && <p className="mt-4"><a className="btn-go" href={run.pull} target="_blank" rel="noreferrer">Look over the fix on GitHub</a></p>}
       <div className="sticky top-0 z-10 -mx-2 mt-3 border-b border-line bg-bg px-2 py-3">
       <ol className="flex flex-wrap gap-x-1 gap-y-2" aria-label="Progress">
         {run.stages.map((s, i) => {

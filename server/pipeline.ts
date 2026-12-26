@@ -14,6 +14,7 @@ import { closeMcp } from "./mcp.ts";
 import { createDatabase } from "./deploy/neon.ts";
 import { recipe, tooBig, type Recipe } from "./deploy/recipe.ts";
 import * as vercel from "./deploy/vercel.ts";
+import { noteFault } from "./faults.ts";
 import { addCopy, changedSince, commitAll, createPrivateRemote, gh, git, githubAccount, goTo, initRepo, isIgnored, isRepo, mergeCopies, push, removeCopy, remoteOf, restore, snapshot, trackedAndNew, assertNoLeaks } from "./git.ts";
 import { isAiKey, ownerAi, refusal, repair, WHY } from "./guardrail.ts";
 import { cloneDir } from "./platform.ts";
@@ -64,6 +65,8 @@ export interface RunRequest {
   about?: string;
 }
 
+/** The most a fix nobody asked for may spend, in dollars. */
+export const UNWATCHED = 1;
 /** The most one review may spend, in dollars. */
 export const LOOK = 0.5;
 
@@ -171,6 +174,7 @@ export function start(req: RunRequest): Run {
   if (req.mode !== "create") {
     if (!repo) throw new Error("Pick a repo first.");
     if (busy(repo.id)) throw new Error(`${repo.name} already has a run in progress. Wait for it, or stop it.`);
+    if (repo.self && req.mode === "ship") throw new Error("Launchpad's own fixes go out through a pull request on GitHub.");
     if (!existsSync(repo.path)) throw new Error("The folder has moved or been deleted.");
     if (req.mode === "ship" && repo.paused?.length) throw new Error(`${repo.name} is paused. Press Resume on its page first.`);
     if (req.mode !== "ask" && !isRepo(repo.path)) throw new Error("This folder isn't a git repo yet. Set up git first, so changes can be undone.");
@@ -181,7 +185,7 @@ export function start(req: RunRequest): Run {
   if (active.size >= 4) throw new Error("Four runs are already going. Wait for one to finish.");
   const run = runs.insert({
     ...blank(), repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, auto: req.auto, plan: req.plan, follows: req.follows,
-    stages: req.back ? ["deploy", "live"] : req.outage ? RECOVER : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : PLAN[req.mode],
+    stages: req.back ? ["deploy", "live"] : req.outage ? RECOVER : repo?.self && req.mode === "edit" ? [...PLAN.edit, "commit"] : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : PLAN[req.mode],
   });
   const abort = new AbortController();
   active.set(run.id, { abort, repoId: run.repoId });
@@ -284,6 +288,7 @@ class Job {
       state = this.signal.aborted ? "cancelled" : "failed";
       const message = this.signal.aborted ? "Stopped. The files changed so far are still there." : redact((e as Error).message || String(e));
       runs.update(this.id, { error: message });
+      if (!this.signal.aborted) noteFault("A run", e);
       if (!this.signal.aborted) console.error(`Run ${this.id} failed:`, redact(String((e as Error).stack ?? e)));
       this.notice(message, this.signal.aborted ? "warn" : "error");
     } finally {
@@ -383,11 +388,28 @@ class Job {
     const wasDirty = (await git(repo.path, ["status", "--porcelain"])).trim() !== "";
     const passed = await this.build(repo, size, repoTokens, providers, prompt);
     if (!this.run.changed.length) return this.notice("No files changed.");
+    if (repo.self) return await this.propose(repo, passed);
     if (!repo.autoShip) return;
     if (repo.paused?.length) return this.notice("This app is paused, so the change stays on this computer. Press Resume on its page, then Ship.", "warn");
     if (!passed) return this.notice("The check is failing, so nothing was committed or shipped.", "warn");
     if (wasDirty && repo.origin === "imported") return this.notice("This repo had uncommitted changes before the run, so I didn't commit. Review the changes, then press Ship.", "warn");
     await this.ship(repo.id, subject(this.run.prompt));
+  }
+
+  /** A fix to Launchpad itself. It reaches every installed copy once merged, so that's left to the person. */
+  private async propose(repo: Repo, passed: boolean) {
+    if (!passed) throw new Error("The change doesn't pass Launchpad's check, so it wasn't sent anywhere.");
+    const off = this.run.changed.find((f) => f.startsWith(".github/"));
+    if (off) throw new Error(`The change touches ${off}, which decides what GitHub runs, so it wasn't sent anywhere.`);
+    this.stage("commit", "Opening a pull request");
+    const title = `fix: ${this.run.prompt.replace(/^Something in Launchpad itself went wrong: /, "").replace(/\s+/g, " ").slice(0, 90)}`;
+    if (!(await commitAll(repo, title))) return;
+    await push(repo);
+    const branch = (await git(repo.path, ["branch", "--show-current"])).trim();
+    const text = `${this.run.summary ?? ""}\n\n---\nLaunchpad noted this fault by itself and wrote the fix. The full tests run here. Merging it releases a new version.`;
+    const url = (await gh(["pr", "create", "--repo", repo.github!, "--base", "main", "--head", branch, "--title", title, "--body", text])).trim().split("\n").at(-1)!;
+    runs.update(this.id, { pull: url });
+    this.notice(`The fix is ready to look at: ${url}`);
   }
 
   /** Model works, gate runs, failures go back; stubborn ones move to a stronger model. */
@@ -569,7 +591,7 @@ class Job {
 
   private async check(repo: Repo): Promise<{ ok: boolean; skipped?: boolean; output: string }> {
     // In someone's own repo only what this run touched: the rest is dealt with when it ships.
-    const uses = ownerAi(repo.path, repo.template ? await trackedAndNew(repo.path) : this.run.changed, isWeb(repo));
+    const uses = repo.self ? [] : ownerAi(repo.path, repo.template ? await trackedAndNew(repo.path) : this.run.changed, isWeb(repo));
     if (uses.length) {
       this.emit("tool", { name: "check", detail: "AI runs on the visitor's account", ok: false, output: uses.map((u) => `${u.file}:${u.line} ${u.what}`).join("\n") });
       return { ok: false, output: repair(uses, repo.template !== "service") };

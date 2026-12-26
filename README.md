@@ -69,6 +69,8 @@ Only when something is found does it act, cheapest first. A crashed program is r
 
 It also happens by itself while **Debug automatically** is on. If a deploy takes down an app that was working, the last good version goes back online while your new code stays in the folder. If a fix nobody asked for breaks something that worked, both the app and the folder go back, and that fault isn't tried again. Such a fix can spend at most $1.
 
+**Launchpad debugs itself too.** It notes its own crashes and errors without a model and lists them in Settings under Launchpad itself. An installed copy asks a model about one that crashed it or came back: once per fault, at most one a day, for at most $1. The model works in a separate copy of the source, `~/.launchpad-self`, and a fix that passes becomes a pull request. You merge it, since a merge releases a new version. On every pull request, tests also open each of Launchpad's screens in a browser at three widths and fail on errors, sideways scrolling and gaps above what should stick to the top.
+
 **Reviewer**, per app or for all of them in Settings, has a model other than the one that built the app look it over for bugs, security, ease of use and simplicity. After the first look it only reads what changed since, at most every few hours, day or week, and skips small changes. It uses your ChatGPT plan if you're signed in; otherwise a look stops at 50¢, and so does making the changes. It either suggests or makes them, and holds off when your AI limits are low. Pause it on the app's page, or all of them under **Running and limits**.
 
 **Instructions for every app**, in Settings, go to every model in every app, such as how the design should and shouldn't look.

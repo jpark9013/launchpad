@@ -41,7 +41,7 @@ export function Section({ title, note, children }: { title: string; note?: React
   return (
     <section className="border-t border-line py-6 first:border-0 first:pt-0">
       <h2 className="text-lg font-semibold">{title}</h2>
-      {note && <p className="mt-0.5 max-w-prose text-soft">{note}</p>}
+      {note && <p className="mt-0.5 max-w-prose break-words text-soft">{note}</p>}
       <div className="mt-4">{children}</div>
     </section>
   );

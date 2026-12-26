@@ -17,7 +17,8 @@ const run = promisify(execFile);
 const HOME = path.join(DATA_DIR, "updates");
 const EVERY = 6 * 3600_000;
 const pkg = JSON.parse(readFileSync(path.join(APP_DIR, "package.json"), "utf8")) as { version: string; repository: { url: string } };
-const REPO = parseGithub(pkg.repository.url)!;
+/** Where Launchpad's own code lives. */
+export const SOURCE = parseGithub(pkg.repository.url)!;
 /** Set by the desktop app. Without it this is a source checkout, or the app's own code being worked on. */
 const here = process.env.LAUNCHPAD_INSTALLED ? (JSON.parse(process.env.LAUNCHPAD_INSTALLED) as Installation) : null;
 const SUFFIX = { mac: ".dmg", windows: ".exe", appimage: ".AppImage", deb: ".deb" };
@@ -61,7 +62,7 @@ const sizeOf = (f: string) => statSync(f, { throwIfNoEntry: false })?.size ?? 0;
 async function look(asked: boolean) {
   if (!(await githubAccount())) return void (state = { stage: "problem", problem: "Connect GitHub in Settings to get updates." });
   // Each system's file is added when it's ready, so only a release that has the one for this copy counts.
-  const releases = JSON.parse(await gh(["api", `repos/${REPO}/releases?per_page=20`])) as Release[];
+  const releases = JSON.parse(await gh(["api", `repos/${SOURCE}/releases?per_page=20`])) as Release[];
   const mine = (r: Release) => r.assets.find((a) => a.name.endsWith(SUFFIX[here!.kind]));
   const latest = releases.filter((r) => !r.draft && !r.prerelease && mine(r) && newer(r.tag_name.replace(/^v/, ""), pkg.version)).sort((a, b) => (newer(a.tag_name.slice(1), b.tag_name.slice(1)) ? -1 : 1))[0];
   if (!latest) return void ((found = ready = null), (state = { stage: "none" }));
@@ -89,7 +90,7 @@ async function download() {
   if (sizeOf(file) !== asset.size || (await digest(file)) !== sha) {
     state = { stage: "downloading", ...about, percent: 0 };
     rmSync(file, { force: true });
-    await gh(["release", "download", tag, "--repo", REPO, "--pattern", asset.name, "--dir", dir, "--clobber"], 60 * 60_000);
+    await gh(["release", "download", tag, "--repo", SOURCE, "--pattern", asset.name, "--dir", dir, "--clobber"], 60 * 60_000);
     if ((await digest(file)) !== sha) {
       rmSync(file, { force: true });
       throw new Error("The update didn't download properly. Check again to retry.");
@@ -151,7 +152,7 @@ export const updateProblem = (problem: string) => void (state = { ...(state as {
 
 /** Commits to bring in, or null when this isn't a plain copy of the main branch. */
 async function behind() {
-  if (process.env.LAUNCHPAD_DESKTOP || !isRepo(APP_DIR) || (await remoteOf(APP_DIR)) !== REPO) return null;
+  if (process.env.LAUNCHPAD_DESKTOP || !isRepo(APP_DIR) || (await remoteOf(APP_DIR)) !== SOURCE) return null;
   if ((await git(APP_DIR, ["branch", "--show-current"])).trim() !== "main") return null;
   await git(APP_DIR, ["fetch", "--quiet", "origin", "main"]);
   return Number(await git(APP_DIR, ["rev-list", "--count", "HEAD..origin/main"]));
@@ -160,7 +161,7 @@ async function lookInGit() {
   const n = await behind().catch(() => null);
   if (!n) return void (state = { stage: "none" });
   const tag = (await git(APP_DIR, ["ls-remote", "--tags", "--refs", "origin", "v*"]).catch(() => "")).match(/v\d+\.\d+\.\d+$/gm)?.map((t) => t.slice(1)).sort((a, b) => (newer(a, b) ? 1 : -1)).at(-1);
-  state = { stage: "available", version: tag ?? "", url: `https://github.com/${REPO}/releases` };
+  state = { stage: "available", version: tag ?? "", url: `https://github.com/${SOURCE}/releases` };
 }
 async function fromGit() {
   if (!(await behind())) throw new Error("There's nothing newer, or this folder isn't on the main branch.");

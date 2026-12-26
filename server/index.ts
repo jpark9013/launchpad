@@ -10,9 +10,10 @@ import { streamSSE } from "hono/streaming";
 import QRCode from "qrcode";
 import { z } from "zod";
 import { analyze } from "./analyze.ts";
-import { APP_DIR, DATA_DIR, DESKTOP, HOST, PORT } from "./config.ts";
+import { DATA_DIR, DESKTOP, DIST, HOST, PORT } from "./config.ts";
 import { availableProviders, connect, connections, disconnect, finishSignIn, KEYS } from "./connections.ts";
 import { events, parentDir, repos, runs, settings } from "./db.ts";
+import { faults, noteFault } from "./faults.ts";
 import * as fly from "./deploy/fly.ts";
 import * as vercel from "./deploy/vercel.ts";
 import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, trackedAndNew } from "./git.ts";
@@ -47,6 +48,7 @@ const origin = `http://${HOST}:${PORT}`;
 const app = new Hono();
 
 app.onError((e, c) => {
+  if (!(e instanceof z.ZodError)) noteFault(`${c.req.method} ${c.req.path.replace(/\/[0-9a-f-]{8,}/g, "/:id")}`, e);
   const message = e instanceof z.ZodError ? z.prettifyError(e) : e.message;
   return c.json({ error: redact(message) }, 400);
 });
@@ -84,7 +86,7 @@ const theRepo = (id: string) => {
 
 app.get("/api/state", (c) => {
   void refreshAll(5 * 60_000);
-  return c.json({ parent: parentDir().replace(homedir(), "~"), repos: repos.all().map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30) });
+  return c.json({ parent: parentDir().replace(homedir(), "~"), repos: repos.all().filter((r) => !r.self).map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30), fix: faults().find((f) => f.work?.state === "open")?.work!.url ?? null });
 });
 app.get("/api/connections", async (c) => c.json(await connections()));
 
@@ -143,6 +145,18 @@ app.put("/api/prefs", async (c) => {
   for (const k of ["maxAgents", "priority", "cap", "autoDebug", "instructions", "review", "reviewPaused", "autoUpdate"] as const) if (p[k] !== undefined) settings.set(k, p[k]);
   if (p.reviewPaused) stopReviews();
   return c.json(readPrefs());
+});
+
+/** What went wrong in Launchpad itself, and what's being done about it. */
+app.get("/api/self", (c) => c.json({ on: settings.get("selfDebug", true), installed: Boolean(process.env.LAUNCHPAD_INSTALLED), faults: faults().map(({ trace: _, ...f }) => f) }));
+app.put("/api/self", async (c) => {
+  settings.set("selfDebug", (await body(c, z.object({ on: z.boolean() }))).on);
+  return c.json({ ok: true });
+});
+app.post("/api/self/faults", async (c) => {
+  const f = await body(c, z.object({ where: z.string().max(200), message: z.string().max(2000), stack: z.string().max(20_000) }));
+  noteFault(f.where, { message: f.message, stack: f.stack }, true);
+  return c.json({ ok: true });
 });
 
 app.get("/api/cloud", (c) => c.json(cloud()));
@@ -451,9 +465,8 @@ app.all("/api/*", (c) => c.json({ error: "No such endpoint." }, 404));
 
 /* ---------- Web app ---------- */
 
-const dist = path.join(APP_DIR, "dist");
-app.use("*", serveStatic({ root: path.relative(process.cwd(), dist) || "." }));
-app.get("*", (c) => c.html(readFileSync(path.join(dist, "index.html"), "utf8")));
+app.use("*", serveStatic({ root: path.relative(process.cwd(), DIST) || "." }));
+app.get("*", (c) => c.html(readFileSync(path.join(DIST, "index.html"), "utf8")));
 
 recoverInterrupted();
 void pinAll();
@@ -488,5 +501,6 @@ for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, leave);
 // The desktop app says "quit" when it closes; if it crashes, the channel just ends.
 process.on("message", (m: unknown) => (m === "quit" ? leave() : typeof m === "object" && m && "updateProblem" in m && updateProblem(String(m.updateProblem))));
 process.on("disconnect", leave);
-process.on("unhandledRejection", (e) => console.error("Unhandled:", redact(String((e as Error)?.stack ?? e))));
+process.on("uncaughtExceptionMonitor", (e) => noteFault("The server", e, true));
+process.on("unhandledRejection", (e) => (noteFault("The server", e, true), console.error("Unhandled:", redact(String((e as Error)?.stack ?? e)))));
 

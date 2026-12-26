@@ -80,8 +80,8 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
 
       <div className="flex min-h-0 flex-1 max-lg:flex-col">
         <nav className="flex shrink-0 gap-4 overflow-x-auto border-b border-line px-5 pt-2 lg:hidden"><Tabs tab={tab} set={setTab} /></nav>
-        <section aria-label="Chat" className={`flex min-h-0 flex-col border-line lg:w-[clamp(22rem,42%,38rem)] lg:shrink-0 lg:border-r ${tab === "Chat" ? "" : "max-lg:hidden"}`}>
-          {runId ? <div data-scroll className="min-h-0 flex-1 overflow-y-auto p-5"><RunView key={runId} id={runId} repo={repo} onChange={() => void again()} /></div>
+        <section aria-label="Chat" className={`flex min-h-0 flex-col border-line max-lg:[&>[data-scroll]]:overflow-visible lg:w-[clamp(22rem,42%,38rem)] lg:shrink-0 lg:border-r ${tab === "Chat" ? "" : "max-lg:hidden"}`}>
+          {runId ? <div data-scroll className="scroller"><RunView key={runId} id={runId} repo={repo} onChange={() => void again()} /></div>
             : <Chat repo={repo} runs={runs} connections={connections} again={again} />}
         </section>
         <section aria-label="App" className={`flex min-w-0 flex-1 flex-col lg:min-h-0 ${tab === "Chat" ? "max-lg:hidden" : ""}`}>
@@ -118,7 +118,7 @@ export function Chat({ repo, runs, connections, again }: { repo: LiveRepo; runs:
   const planned = last?.plan && last.summary && last.state === "succeeded";
   return (
     <>
-      <div ref={box} data-scroll className="min-h-0 flex-1 space-y-8 overflow-y-auto p-5">
+      <div ref={box} data-scroll className="scroller space-y-8">
         {repo.status?.exists && !repo.status.isGit && (
           <p className="rounded-md border border-line bg-panel px-4 py-3">
             This folder isn't a git repo. Setting up git lets Launchpad show and undo every change. <button className="link font-medium" onClick={() => void act(async () => (await api("POST", `/api/repos/${repo.id}/git-init`), await again()))}>Set up git</button>

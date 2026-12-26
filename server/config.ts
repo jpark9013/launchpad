@@ -1,8 +1,10 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
 export const APP_DIR = path.resolve(import.meta.dirname, "..");
+export const DIST = path.resolve(process.env.LAUNCHPAD_DIST ?? path.join(APP_DIR, "dist"));
+export const VERSION = (JSON.parse(readFileSync(path.join(APP_DIR, "package.json"), "utf8")) as { version: string }).version;
 export const DESKTOP = process.env.LAUNCHPAD_DESKTOP === "1";
 export const DEFAULT_PARENT = DESKTOP ? path.join(homedir(), "Launchpad Apps") : path.dirname(APP_DIR);
 export const DATA_DIR = path.resolve(process.env.LAUNCHPAD_DATA ?? path.join(homedir(), ".launchpad"));

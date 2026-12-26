@@ -53,6 +53,7 @@ const pkg = (deps: object, scripts = {}) => JSON.stringify({ dependencies: deps,
 test.each([
   ["static page", { "index.html": "" }, "vercel", true],
   ["Vite", { "package.json": pkg({ vite: "1", react: "1" }, { build: "vite build" }) }, "vercel", true],
+  ["Next with MongoDB", { "package.json": pkg({ next: "1", mongoose: "1" }) }, "vercel", true],
   ["Next with Prisma", { "package.json": pkg({ next: "1", "@prisma/client": "1" }) }, "vercel-neon", true],
   ["Next with Supabase", { "package.json": pkg({ next: "1", "@supabase/supabase-js": "1" }) }, "vercel-supabase", true],
   ["site in a subfolder", { "web/package.json": pkg({ vite: "1" }), "README.md": "" }, "vercel", true],

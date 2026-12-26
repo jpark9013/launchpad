@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { scanFiles, scanText, type Finding } from "./scan.ts";
@@ -204,6 +204,18 @@ export async function push(repo: Repo) {
   const branch = (await git(repo.path, ["branch", "--show-current"])).trim();
   if (!branch) throw new Error("This repo isn't on a branch (detached HEAD). Check out a branch first.");
   await git(repo.path, [...credentials, "push", "-u", "origin", branch]);
+}
+
+/** A folder only Launchpad works in: main as GitHub has it now, on a new branch. What git ignores stays, such as packages. */
+export async function freshCopy(dir: string, github: string, branch: string) {
+  if (!isRepo(dir)) {
+    mkdirSync(dir, { recursive: true });
+    await git(dir, ["init", "-q", "-b", "main"]);
+    await git(dir, ["remote", "add", "origin", `https://github.com/${github}.git`]);
+  }
+  await git(dir, [...credentials, "fetch", "-q", "--depth", "1", "origin", "main"]);
+  await git(dir, ["checkout", "-q", "-f", "-B", branch, "FETCH_HEAD"]);
+  await git(dir, ["clean", "-fdq"]);
 }
 
 /** For a repo that only Launchpad writes to: what's here replaces what's there. */

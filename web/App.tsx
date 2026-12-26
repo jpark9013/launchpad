@@ -17,6 +17,8 @@ export interface State {
   parent: string;
   repos: LiveRepo[];
   runs: Run[];
+  /** A fix Launchpad wrote for itself that waits to be looked at. */
+  fix: string | null;
 }
 
 export function App() {
@@ -50,7 +52,7 @@ export function App() {
   const s = state.data;
   // A run belongs to an app, so it opens inside that app's page.
   const run = page === "run" ? s.runs.find((r) => r.id === id) : undefined;
-  const at = page === "repo" ? id : (run?.repoId ?? "");
+  const at = page === "repo" ? id : s.repos.some((r) => r.id === run?.repoId) ? run!.repoId! : "";
   const c = links.data;
   const going = s.runs.filter((r) => r.state === "running").length;
 
@@ -90,6 +92,7 @@ export function App() {
         </ul>
         <div className="space-y-2 p-3 max-md:hidden">
           {about && <UpdateButton update={about.update} />}
+          {s.fix && <a href={s.fix} target="_blank" rel="noreferrer" className="btn w-full text-center whitespace-normal">Launchpad wrote a fix for itself. Look it over</a>}
           <a href="#/import" className="btn w-full"><FolderInput className="size-4" /> Import a repo</a>
           {about && <p className="text-center text-sm text-soft">Version {about.version}</p>}
         </div>

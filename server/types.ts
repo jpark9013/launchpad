@@ -76,6 +76,8 @@ export interface Repo {
   paused?: HostedService[];
   checkCommand: string | null;
   neededSecrets: { name: string; why: string }[];
+  /** Launchpad's own source, where it fixes itself. Never shown or shipped as an app. */
+  self?: boolean;
   analysis: Analysis | null;
   status: RepoStatus | null;
   acceptedFindings: string[];
@@ -109,6 +111,13 @@ export interface Live { ref: string; host: "vercel" | "fly"; commit: string | nu
 
 /** Something that broke when a visitor's steps were followed. The key stays the same from one visit to the next. */
 export interface Fault { key: string; did: string; saw: string }
+
+/** Something that went wrong in Launchpad itself. Certain when nothing caught it. */
+export interface OwnFault {
+  key: string; where: string; what: string; trace: string; times: number; since: number; at: number; version: string; certain: boolean;
+  /** The one time a model looked, and the pull request it made if it changed something. */
+  work?: { at: number; run: string; url?: string; state?: "open" | "merged" | "closed"; checked?: number };
+}
 
 /** How often another model looks an app over, and whether it may change things. 0 hours is off. */
 export interface Review { every: number; does: "suggest" | "change"; paused?: boolean }
@@ -240,6 +249,8 @@ export interface Run {
   needs: string[];
   feedback: "good" | "bad" | null;
   url: string | null;
+  /** The pull request with a fix to Launchpad itself. */
+  pull?: string;
 }
 
 export type RunEvent = { seq: number; at: number } & (

@@ -41,7 +41,7 @@ function controls(): Control[] {
 /** Runs in the page: messages that announce a problem. */
 const alerts = () => [...document.querySelectorAll<HTMLElement>("[role=alert], [aria-live=assertive], [data-sonner-toast][data-type=error]")].filter((e) => e.offsetParent).map((e) => e.innerText.trim().replace(/\s+/g, " ").slice(0, 300)).filter(Boolean);
 
-async function open(): Promise<Browser | null> {
+export async function openBrowser(): Promise<Browser | null> {
   const { chromium } = await import("playwright-core");
   const system = ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"].filter((f) => existsSync(f));
   // The browser people already have, in a window nobody sees and with none of their own data.
@@ -54,7 +54,7 @@ async function open(): Promise<Browser | null> {
 
 /** Null when this computer has no browser to do it with. */
 export async function tryOut(url: string, signal?: AbortSignal): Promise<Fault[] | null> {
-  const browser = await open();
+  const browser = await openBrowser();
   if (!browser) return null;
   const stop = () => void browser.close().catch(() => {});
   signal?.addEventListener("abort", stop, { once: true });
