@@ -29,7 +29,7 @@ for (const [kind, ext] of MAC ? [["mac", ".dmg"]] : WINDOWS ? [["windows", ".exe
     target = path.join(programs, /** @type {string} */ (readdirSync(programs).find((f) => /^launchpad$/i.test(f))));
     [exe, files] = [path.join(target, "Launchpad.exe"), path.join(target, "resources/app")];
   } else if (kind === "deb") {
-    run("sudo", "dpkg", "-i", installer);
+    run("sudo", "apt-get", "install", "-y", installer);
     [exe, files] = ["/opt/Launchpad/launchpad", "/opt/Launchpad/resources/app"];
     run("sudo", "chmod", "a+w", path.join(files, "package.json"));
   } else {
