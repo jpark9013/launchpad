@@ -37,4 +37,5 @@ await new Promise((r) => setTimeout(r, 6000));
 if (existsSync(root + "/broken")) { console.error("one test failed"); process.exit(1); }
 writeFileSync(root + "/published", JSON.stringify({ args: process.argv.slice(2), own: Object.keys(process.env).filter((k) => k.startsWith("LAUNCHPAD_")) }));
 writeFileSync(root + "/merged", "");
+console.log("== Published 1.6.0");
 `;

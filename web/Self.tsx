@@ -57,7 +57,7 @@ export function Self() {
       <p className="mb-4 max-w-prose">{s.own ? <>You can change Launchpad from inside it. <a className="link font-medium" href={`#/repo/${s.own}`}>Edit Launchpad</a></> : <span className="text-soft">To change Launchpad from inside it, sign in to GitHub under Getting online above, with the account that owns it.</span>}</p>
       <label className="flex items-start gap-3">
         <input type="checkbox" className="mt-1 size-4 accent-ink" checked={s.on} disabled={busy} onChange={(e) => void act(async () => (await api("PUT", "/api/self", { on: e.target.checked }), await load()))} />
-        <span><span className="font-medium">Fix its own faults</span><span className="block max-w-prose text-soft">Launchpad notes every crash and error in itself, which costs nothing. For one that crashed it or came back, a model looks for the cause: once per fault, at most one a day, for $1 at most. The fix is tested on GitHub and waits there as a pull request for you to merge.{!s.installed && " This copy runs from source, so it only takes notes."}</span></span>
+        <span><span className="font-medium">Fix its own faults</span><span className="block max-w-prose text-soft">Launchpad notes every crash and error in itself, which costs nothing. For one that crashed it or came back, a model looks for the cause: once per fault, at most one a day, for $1 at most. The fix passes local checks before it becomes a pull request. Review it before releasing it on a Mac.{!s.installed && " This copy runs from source, so it only takes notes."}</span></span>
       </label>
       {s.faults.length > 0 && (
         <ul className="mt-4 divide-y divide-line rounded-lg border border-line bg-panel" aria-label="Faults">

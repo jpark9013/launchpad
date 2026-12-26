@@ -39,9 +39,14 @@ test("folders are made, renamed and removed, and the apps in them stay", async (
   expect((await app.call("PATCH", `/api/repos/${id}`, { folder: "Nowhere" })).json.error).toMatch(/no longer exists/);
   await app.call("PATCH", `/api/repos/${id}`, { folder: "Games" });
   expect(await at()).toBe("Games");
+  const icons = async () => (await app.call("GET", "/api/state")).json.folderIcons;
+  await app.call("PATCH", "/api/folders", { name: "Games", icon: "game" });
+  expect(await icons()).toEqual({ Games: "game" });
   await app.call("PATCH", "/api/folders", { name: "Games", to: "Play" });
+  expect(await icons()).toEqual({ Play: "game" });
   expect(await at()).toBe("Play");
   await app.call("DELETE", "/api/folders", { name: "Play" });
+  expect(await icons()).toEqual({});
   expect(await at()).toBeNull();
 });
 
@@ -83,4 +88,14 @@ test("every template and every choice writes a sound request", () => {
   // Playing the computer must never cost anybody their AI account.
   const chess = TEMPLATES.find((t) => t.id === "chess")!;
   expect(requestFor(chess, { ...firstPicks(chess), players: "computer" })).toMatch(/never an AI model/);
+});
+
+test("Ship stops before committing when the configured local check fails", async () => {
+  const dir = gitRepo({ "hello.txt": "one", "package.json": JSON.stringify({ scripts: { check: 'node -e "process.exit(1)"' } }) });
+  const { id } = (await app.call("POST", "/api/repos", { paths: [dir] })).json.repos[0];
+  await app.call("PATCH", `/api/repos/${id}`, { checkCommand: "npm run check" });
+  writeFileSync(path.join(dir, "hello.txt"), "two");
+  const { run } = await app.runTo({ mode: "ship", repoId: id, prompt: "" });
+  expect(run.error).toMatch(/local check failed/);
+  expect(execFileSync("git", ["show", "HEAD:hello.txt"], { cwd: dir, encoding: "utf8" })).toBe("one");
 });

@@ -17,19 +17,20 @@ import { AppPreview } from "./Preview.tsx";
 import { Files } from "./PromptBox.tsx";
 import { DEBUG, RunView, Then } from "./RunView.tsx";
 import { Reviewer } from "./Reviews.tsx";
-import { PowerButtons, Services } from "./Services.tsx";
+import { hasServices, PowerButtons, Services } from "./Services.tsx";
 import { Steer } from "./Steer.tsx";
 import { Share } from "./Share.tsx";
 
 export interface Data { repo: LiveRepo; runs: Run[]; secrets: string[] }
 const TABS = ["Chat", "Preview", "Deploy", "Instructions", "Reviewer", "Secrets", "AI", "Services", "Options"] as const;
 type Tab = (typeof TABS)[number];
+const available = (repo: LiveRepo, tab: Tab) => (tab !== "AI" || repo.status?.usesAi) && (tab !== "Services" || hasServices(repo));
 
 /** One app: the conversation about it on the left, the app itself and its settings on the right. */
 export function RepoPage({ id, runId, connections, onChange }: { id: string; runId?: string; connections: Connections; onChange: () => void }) {
   const { data, error: loadError, reload } = usePoll<Data>(`/api/repos/${id}`, 4000);
   // On a narrow window there's one pane, so Chat is a tab of its own.
-  const [tab, setTab] = useState<Tab>("Chat");
+  const [selected, setTab] = useState<Tab>("Chat");
   useEffect(() => void (runId && setTab("Chat")), [runId]);
   const { busy, error, act } = useAction();
   if (!data) return <p className="p-8 text-soft">{loadError || "Loading…"}</p>;
@@ -48,6 +49,7 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
   const latest = s?.deployments.find((d) => d.state === "ready" && d.environment !== "preview");
   const faults = (repo.liveUrl && repo.tried?.faults) || [];
   const down = (state.tone === "bad" || faults.length > 0) && s?.exists && !repo.busy;
+  const tab = available(repo, selected) ? selected : "Preview";
   const side = tab === "Chat" ? "Preview" : tab;
   return (
     <div className="flex flex-col lg:h-dvh">
@@ -83,13 +85,13 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
       </header>
 
       <div className="flex min-h-0 flex-1 max-lg:flex-col">
-        <nav className="flex shrink-0 gap-4 overflow-x-auto border-b border-line px-5 pt-2 lg:hidden"><Tabs repo={repo} tab={tab} set={setTab} /></nav>
+        <nav className="flex shrink-0 gap-4 overflow-x-auto overflow-y-hidden border-b border-line px-5 pt-2 lg:hidden"><Tabs repo={repo} tab={tab} set={setTab} /></nav>
         <section aria-label="Chat" className={`flex min-h-0 flex-col border-line max-lg:[&>[data-scroll]]:overflow-visible lg:w-[clamp(22rem,42%,38rem)] lg:shrink-0 lg:border-r ${tab === "Chat" ? "" : "max-lg:hidden"}`}>
           {runId ? <div data-scroll className="scroller"><RunView key={runId} id={runId} repo={repo} onChange={() => void again()} /></div>
             : <Chat repo={repo} runs={runs} connections={connections} again={again} />}
         </section>
         <section aria-label="App" className={`flex min-w-0 flex-1 flex-col lg:min-h-0 ${tab === "Chat" ? "max-lg:hidden" : ""}`}>
-          <nav className="flex shrink-0 gap-5 overflow-x-auto border-b border-line px-5 pt-3 max-lg:hidden"><Tabs repo={repo} tab={side} set={setTab} wide /></nav>
+          <nav className="flex shrink-0 gap-5 overflow-x-auto overflow-y-hidden border-b border-line px-5 pt-3 max-lg:hidden"><Tabs repo={repo} tab={side} set={setTab} wide /></nav>
           <div className="min-h-0 flex-1 overflow-y-auto p-5">
             {side === "Preview" && <><AppPreview repo={repo} version={latest?.id ?? ""} />{repo.liveUrl && repo.tried && <p className="mt-3 text-soft">{repo.tried.blind ? "Launchpad tries out live apps in Google Chrome or Microsoft Edge, and found neither here." : `Launchpad last tried this app out ${ago(repo.tried.at)}${faults.length ? "" : " and everything it pressed worked"}.`}</p>}</>}
             {side === "Deploy" && <Deploy repo={repo} again={again} />}
@@ -113,7 +115,7 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
 
 const Tabs = ({ repo, tab, set, wide }: { repo: LiveRepo; tab: Tab; set: (t: Tab) => void; wide?: boolean }) => (
   <div className="flex gap-5" role="tablist">
-    {TABS.filter((t) => (!wide || t !== "Chat") && (t !== "AI" || (repo.template && repo.template !== "service"))).map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => set(t)} className="-mb-px border-b-2 border-transparent pb-2 font-medium text-soft aria-selected:border-ink aria-selected:text-ink">{t}</button>)}
+    {TABS.filter((t) => (!wide || t !== "Chat") && available(repo, t)).map((t) => <button key={t} role="tab" aria-selected={tab === t} onClick={() => set(t)} className="border-b-2 border-transparent pb-2 font-medium text-soft aria-selected:border-ink aria-selected:text-ink">{t}</button>)}
   </div>
 );
 
@@ -208,15 +210,14 @@ interface Safe { checked: number; findings: Finding[]; ai: AiUse[] }
 function Safeguards({ repo, safe, accept }: { repo: LiveRepo; safe: Safe; accept: (fingerprint: string) => void }) {
   if (!safe.checked) return null;
   const { findings, ai } = safe;
-  const made = repo.template && repo.template !== "service";
   return (
     <Section title="Safeguards" note="Checked every time this goes online. Launchpad won't push or deploy while one of these fails.">
       <ul className="divide-y divide-line rounded-lg border border-line bg-panel">
-        <li className="px-4 py-3">
+        {(ai.length > 0 || repo.status?.usesAi) && <li className="px-4 py-3">
           <span className="flex items-center gap-2.5 font-medium"><Dot state={ai.length ? "bad" : "ok"} />{ai.length ? "Uses AI in a way that isn't allowed" : "Nothing here runs AI on your account"}</span>
-          <p className="ml-5 max-w-prose text-soft">{ai.length ? "Visitors have to sign in with their own AI account. Ask for that in the box above." : `If it offers AI, visitors sign in with their own account${made ? ", and the app can use that only to answer what they ask" : ""}.`}</p>
+          <p className="ml-5 max-w-prose text-soft">{ai.length ? "Visitors have to sign in with their own AI account. Ask for that in the box above." : "Visitors sign in with their own account to ask for an AI response."}</p>
           {ai.length > 0 && <ul className="mt-2 ml-5">{ai.slice(0, 10).map((u) => <li key={u.file + u.line + u.what}><span className="font-mono text-xs">{u.file}:{u.line}</span> <span className="text-soft">{u.what}</span></li>)}</ul>}
-        </li>
+        </li>}
         <li className="px-4 py-3">
           <span className="flex items-center gap-2.5 font-medium"><Dot state={findings.length ? "bad" : "ok"} />{findings.length ? "Secrets in your files" : "No secrets in its files"}</span>
           <p className="ml-5 max-w-prose text-soft">{findings.length ? "Take these out. If a key was ever committed, replace it with a new one too." : "No passwords or keys were found, including any that belong to your other repos."}</p>
@@ -377,7 +378,7 @@ function Options({ repo, again, onChange }: { repo: LiveRepo; again: () => Promi
       <form className="space-y-4" onSubmit={(e) => (e.preventDefault(), void save({ name, liveUrl: url || null, checkCommand: check || null }).then(onChange))}>
         <label className="block font-medium">Name<input className="field mt-1 font-normal" value={name} onChange={(e) => setName(e.target.value)} /></label>
         <label className="block font-medium">Live address<input className="field mt-1 font-normal" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com" /></label>
-        {!repo.template && <label className="block font-medium">Check command<input className="field mt-1 font-mono text-sm font-normal" value={check} onChange={(e) => setCheck(e.target.value)} placeholder="npm test" /><span className="mt-1 block font-normal text-soft">Runs after every change, with writes limited to this folder. A failure goes back to the model to fix.</span></label>}
+        {!repo.template && <label className="block font-medium">Check command<input className="field mt-1 font-mono text-sm font-normal" value={check} onChange={(e) => setCheck(e.target.value)} placeholder="npm test" /><span className="mt-1 block font-normal text-soft">Runs after edits and before Ship, with writes limited to this folder. A failure blocks shipping.</span></label>}
         <button className="btn" disabled={busy}>Save</button>
       </form>
       <IconChoice repo={repo} busy={busy} save={(icon) => void save({ icon }).then(onChange)} />

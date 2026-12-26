@@ -10,6 +10,7 @@ const ABOUT: Record<HostedService, { label: string; name: (r: LiveRepo) => strin
   github: { label: "GitHub", name: (r) => r.github, paused: "It's archived: readable, but nothing can be pushed.", loses: (r) => `${r.github} is deleted: its history, issues, releases, and any branch that isn't also in your folder.` },
 };
 const ALL = Object.keys(ABOUT) as HostedService[];
+export const hasServices = (repo: LiveRepo) => ALL.some((s) => ABOUT[s].name(repo));
 type Action = "pause" | "resume" | "remove";
 
 /** What a repo is connected to, and changing that. */

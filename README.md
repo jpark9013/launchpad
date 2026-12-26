@@ -6,7 +6,7 @@ Runs on macOS (Apple silicon), Windows and Linux, as a desktop app or from this 
 
 ## Install
 
-Download the file for your system from [Releases](https://github.com/jpark9013/launchpad/releases/latest). If the newest one doesn't have your file yet, it's still being built. It needs [Git](https://git-scm.com) 2.40 or newer; Node comes with it. The app isn't signed with paid certificates, so the first time:
+Download the file for your system from [Releases](https://github.com/jpark9013/launchpad/releases/latest). For Linux or Windows, choose the newest release with your installer. It needs [Git](https://git-scm.com) 2.40 or newer; Node comes with it. The app isn't signed with paid certificates, so the first time:
 
 - **Mac:** open it once, then choose Open Anyway in System Settings, Privacy & Security.
 - **Windows:** choose More info, then Run anyway.
@@ -23,12 +23,15 @@ In **Settings**. Each sign-in opens the service's own page in your browser; if t
 | Service | Needed for | How |
 |---|---|---|
 | ChatGPT plan | Building (any one model is enough) | Sign in |
-| Claude | Building | Sign in to Claude Console, or a key |
-| OpenAI API, Gemini | Building | A key; neither offers a sign-in for this |
+| Claude plan (Pro or Max) | Building | Sign in |
+| Google AI plan | Building with Gemini | Sign in |
+| Claude, OpenAI or Gemini API | Building, paid per use | Under **Pay per use instead**: a key, or for Claude a Console sign-in |
 | GitHub | Private repos | Sign in |
 | Vercel | Going online | Sign in, or a token |
 | Neon | Apps with accounts or saved data | Sign in, or a key |
 | Fly.io | Programs that keep running, such as a bot or scraper | Sign in, or a token |
+
+**Claude and Google plans** work through those companies' own programs, Claude Code and Antigravity. Launchpad downloads a fixed version of each when you first sign in, and you sign in to that program on its maker's page. Launchpad never sees the sign-in. Each program runs in an empty folder with its own tools for files and commands switched off or refused, and works on your app only through Launchpad's, which are sandboxed and can't open `.env` files. If you already use Claude Code here, that sign-in is found and shared. Which Gemini models you get depends on your Google plan.
 
 **Google Chrome or Microsoft Edge**, if installed, is what Launchpad tries your live apps out with. Without either, it can still tell when an app goes down, but not when a button in it stops working.
 
@@ -43,7 +46,7 @@ Computer opponents are ordinary code in the game, never an AI model, so nobody h
 ## Your list of apps
 
 - **Ready to ship.** A yellow number beside an app counts its changes that aren't online yet: commits since it was last shipped, plus one for uncommitted files. The total is on the Dock icon, and Launchpad notifies you when an app becomes ready while you're elsewhere. An app that was never online has no number.
-- **Folders.** Press the folder button next to **Apps**, then drag apps onto it, or choose the folder in the app's **Options**. A closed folder shows its apps' total. Removing a folder keeps its apps.
+- **Folders.** Press the folder button next to **Apps**, then drag apps onto it, or choose the folder in the app's **Options**. A closed folder shows its apps' total. Click the icon next to a folder name to change it or go back to Automatic. Removing a folder keeps its apps.
 - **Icons.** An app shows its own icon if it has one, otherwise one that suits its name. Choose another in **Options**.
 
 ## What happens on "Build and launch"
@@ -70,9 +73,7 @@ A request that was stopped or failed has a **Continue** button. The model gets t
 
 ## Working by itself
 
-Except for the watch below, this all happens while Launchpad is open, and shows up in the app's conversation like any other work.
-
-**Watch while my computer is off**, in Settings and off until you turn it on, makes a private repo called `launchpad-watch` in your GitHub account. GitHub then checks every half hour that your live apps answer, and tries them out in a browser four times a day, without a model. Schedules on GitHub can run late when it's busy. A problem becomes an issue in that repo, which GitHub tells you about and which closes by itself once the app works. The repo holds the names and addresses of your live apps, and no keys. That's also why it can't fix anything: Launchpad does that, first thing when it's open again. By my estimate it uses about $4.50 a month of the $12 of Actions that come with a free GitHub account, whatever the number of apps up to about ten. Turning it off stops the schedule and keeps the repo.
+Launchpad watches live apps on this computer while it's running. If you used the old GitHub schedule, Launchpad asks GitHub to stop it when you open this version. The private `launchpad-watch` repo and its issues stay in place. Check **Settings → Local checks** for any problem stopping the schedule.
 
 **Debug automatically** is one switch in Settings, on by default. Launchpad looks for trouble without using a model:
 
@@ -86,7 +87,7 @@ Only when something is found does it act, cheapest first. A crashed program is r
 
 It also happens by itself while **Debug automatically** is on. If a deploy takes down an app that was working, the last good version goes back online while your new code stays in the folder. If a fix nobody asked for breaks something that worked, both the app and the folder go back, and that fault isn't tried again. Such a fix can spend at most $1.
 
-**Launchpad debugs itself too.** It notes its own crashes and errors without a model and lists them in Settings under Launchpad itself. An installed copy asks a model about one that crashed it or came back: once per fault, at most one a day, for at most $1. The model works in a separate copy of the source, `~/.launchpad-self`, and a fix that passes becomes a pull request. You merge it, since a merge releases a new version. On every pull request, tests also open each of Launchpad's screens in a browser at three widths and fail on errors, sideways scrolling and gaps above what should stick to the top.
+**Launchpad debugs itself too.** It notes its own crashes and errors without a model and lists them in Settings under Launchpad itself. An installed copy asks a model about one that crashed it or came back: once per fault, at most one a day, for at most $1. The model works in a separate copy of the source, `~/.launchpad-self`, and a fix that passes becomes a pull request. Review it and use the local publisher described below. The release tests also open each of Launchpad's screens in a browser at three widths and fail on errors, sideways scrolling and gaps above what should stick to the top.
 
 **Reviewer**, per app or for all of them in Settings, has a model other than the one that built the app look it over for bugs, security, ease of use and simplicity. After the first look it only reads what changed since, at most every few hours, day or week, and skips small changes. It uses your ChatGPT plan if you're signed in; otherwise a look stops at 50¢, and so does making the changes. It either suggests or makes them, and holds off when your AI limits are low. Pause it on the app's page, or all of them under **Running and limits**.
 
@@ -94,7 +95,7 @@ It also happens by itself while **Debug automatically** is on. If a deploy takes
 
 **Instructions** are standing rules every model follows. Those for every app are in Settings, and each app has its own on its page, which win where they conflict. They come in separate blocks with a name and a switch, so one can be turned off without deleting it.
 
-**Tools for every AI**, in Settings, adds MCP servers for Claude, OpenAI, Gemini and ChatGPT alike. Paste an address, a command or the `mcpServers` block from a server's instructions. Servers that need a browser sign-in aren't supported, only keys. They run outside the sandbox, so add only ones you trust. One that `npx` downloads is fixed to the exact version it had when you added it, so new code doesn't arrive by itself; to update it, remove it and add it again.
+**Tools for every AI**, in Settings, adds MCP servers for every model alike. Paste an address, a command or the `mcpServers` block from a server's instructions. Servers that need a browser sign-in aren't supported, only keys. They run outside the sandbox, so add only ones you trust. One that `npx` downloads is fixed to the exact version it had when you added it, so new code doesn't arrive by itself; to update it, remove it and add it again.
 
 ## Writing a prompt
 
@@ -114,9 +115,10 @@ One page shows everything running at once, with the limit of the account each is
 
 | Account | What it shows |
 |---|---|
-| ChatGPT plan | Its 5-hour and weekly allowances |
-| Claude, OpenAI API | Requests and tokens per minute, what Launchpad spent this month, and a monthly budget you can set |
-| Gemini | The month's spending and budget; Google doesn't report the rest |
+| ChatGPT plan, Claude plan | The 5-hour and weekly allowances; Claude reports its own after a request |
+| Google AI plan | Nothing here: Google shows it only in Antigravity |
+| Claude and OpenAI API | Requests and tokens per minute, what Launchpad spent this month, and a monthly budget you can set |
+| Gemini API | The month's spending and budget; Google doesn't report the rest |
 | Vercel | Every allowance on your plan |
 | Neon | Compute, storage and data sent for the fullest databases |
 | GitHub | This month's Actions credit, once you allow one extra permission |
@@ -136,12 +138,14 @@ The library is a git repo on your computer, at `~/.launchpad/library`.
 
 ## AI inside your apps
 
-An app doesn't use AI on your account, because then strangers could spend your money. Generated web apps have a ready-made sign-in (`lib/ai.ts`) with two choices and nothing to paste:
+An app doesn't use AI on your account, because then strangers could spend your money. Only generated web apps that use the AI helper get the **AI** tab and visitor sign-in (`lib/ai.ts`) with two choices and nothing to paste:
 
 - **ChatGPT** uses the plan a visitor already has, and is used first when they're signed in with both. OpenAI has to [approve each public website](https://openai.com/form/sign-in-with-chatgpt-interest/) before it may offer this, so the button stays hidden until you save the client ID OpenAI gives you as `CHATGPT_CLIENT_ID` under Secrets.
 - **OpenRouter** works right away. It covers Claude, OpenAI and Gemini models, and the visitor pays there for what they use. It also takes over when a visitor's ChatGPT plan is at its limit, if they signed in with both.
 
 In other repos, models are told to offer the same two choices rather than ask people for keys, unless you ask for something else.
+
+When you check or ship an older web app, Launchpad removes AI sign-in files that nothing in the app uses.
 
 The one exception is **free uses**, off until you turn them on in the app's **AI** tab: a few a day for visitors who haven't signed in, on your OpenRouter credit. You approve a key for that app on OpenRouter's page, and Launchpad keeps it only if OpenRouter itself will stop it at the amount you chose. That amount is a total, unless you set the key to renew monthly in OpenRouter's settings. The daily count per visitor is a courtesy that someone determined can get around; the amount isn't.
 
@@ -177,7 +181,7 @@ node scripts/web.mjs recover <name>  # a new link, if you lose every passkey
 ```
 
 - **Only you get in,** with a passkey: Touch ID, Face ID, Windows Hello or a security key. There's no password. A stranger sees the sign-in page and nothing else. Settings lists your passkeys and signed-in devices. A sign-in ends after a week unused, or 30 days.
-- **Nothing runs without your own AI.** It comes with none. ChatGPT, GitHub, Vercel and Fly.io sign in on their own pages. Claude, OpenAI, Gemini and Neon take a key there, because their sign-in tools only work on your own computer.
+- **Nothing runs without your own AI.** It comes with none. ChatGPT, GitHub, Vercel and Fly.io sign in on their own pages. Claude, OpenAI, Gemini and Neon take a key there, because their other sign-ins only work on your own computer.
 - **Your passkey is asked for again** before adding a tool that runs outside the sandbox, or pausing or removing a project.
 - **Your keys are stored on that machine,** encrypted, with the encryption key kept apart as a Fly.io secret. Some sign-in tools (GitHub, Vercel, ChatGPT) keep their own files on its disk, which Fly.io encrypts. Anyone who controls your Fly.io account controls this Launchpad, so protect that account with two-factor sign-in.
 - **It stops after 20 minutes** with nobody there and nothing running, and starts at the next visit. While stopped it doesn't watch your apps or debug them.
@@ -204,10 +208,14 @@ npm run typecheck
 npm run package     # installers for this system, in release/
 ```
 
-`npm install` turns on the git hooks: a commit is checked for keys, types and quick tests; a push runs everything. Commit messages start with a type (`feat: `, `fix: `, `docs: `…).
+**Settings → Local checks → Turn off GitHub Actions** lists the tracked repos you own, including Launchpad for its owner. Confirming disables all their workflows, including any custom deployments. Launchpad also disables Actions before pushing to repos owned by that account, including new apps. Other owners and organizations are untouched. Check that any required workflows have local replacements before confirming.
 
-Nothing runs on GitHub by itself, because private repos pay for it. To release a pull request, run `node scripts/publish.mjs <number>` on a Mac. It tests, builds, starts and updates the app from a clean copy, then merges and publishes, numbered from the commit messages. That takes a few minutes and about 4 GB of free disk space.
+In a regular Launchpad checkout, `npm install` enables `.githooks`. Commits check for keys, types and quick tests. A push runs the build and full suite. Inside Launchpad, Git hooks are disabled so untrusted app code can't run outside the sandbox. `server/pipeline.ts` runs local checks on edits and before manual Ship. Templates use `npm run check`. For imports, set **Options → Check command**. Live checks run in `server/tracker.ts` and `server/keeper.ts`.
 
-Linux and Windows files are made on GitHub, when you want them: `gh workflow run system.yml -f system=windows -f tag=v1.2.3` adds one to a release, and without a tag it's a trial. A Windows run uses the most minutes by far. `gh workflow run ci.yml --ref my-branch` tests a branch on Linux.
+Launchpad checks its own edits with `npm run quick` (types and the router, release and repo tests) before updating a pull request. `server/source.ts` supplies this context to editing sessions. Commit messages start with a type. `scripts/release.mjs` uses `feat` for a minor release and `fix` or `perf` for a patch.
+
+Merging on GitHub alone does not publish an installer. Use **Release it** in Edit Launchpad or run `node scripts/publish.mjs <number>` on a Mac. It tests, builds, starts and updates the app from a clean copy, then merges and publishes, numbered from the commit messages. That takes a few minutes and about 4 GB of free disk space.
+
+Build Linux and Windows installers locally on the matching system with `npm run package -- <version>` from the release tag. Run `node scripts/smoke.mjs` and `node scripts/smoke-update.mjs` there before attaching the installers to the release.
 
 `LAUNCHPAD_DATA`, `LAUNCHPAD_PORT` and `LAUNCHPAD_NO_OPEN=1` let a second copy run beside the first.
