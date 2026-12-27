@@ -1,9 +1,12 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { allFull, limitNotes, pressure, recordSpending, setBudget, setWindows } from "../server/limits.ts";
 import { MODELS, priceOf, findModel } from "../server/models.ts";
 import { choose, difficultyOf, escalate, rank, recordOutcome, secondOpinion, type Task } from "../server/router.ts";
 import { sizeByRules, toTask } from "../server/triage.ts";
 import type { Provider } from "../server/types.ts";
+import type { LiveRepo } from "../web/api.ts";
 import { change, chatKey, read, remember, sentBefore } from "../web/drafts.ts";
 
 const all: Provider[] = ["claude", "openai", "gemini"];
@@ -148,4 +151,17 @@ test("unsent messages are kept per box, dropped when sent, and survive bad data 
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test("a folder's + lists every app, ticks its own and says which folder others are in", async () => {
+  vi.stubGlobal("document", { documentElement: { dataset: {} } }); // read as web/api.ts loads
+  const { FolderApps } = await import("../web/AppList.tsx");
+  vi.unstubAllGlobals();
+  const repos = [["Delve", "Games"], ["Exchange", "Simulators"], ["Loose", null], ["Orphan", "Removed"]].map(([name, folder]) => ({ id: name, name, folder }) as LiveRepo);
+  const html = renderToStaticMarkup(createElement(FolderApps, { name: "Games", repos, folders: ["Games", "Simulators"], move: () => {} }));
+  const [, delve, exchange, loose, orphan] = html.split("<label");
+  expect(delve).toContain("checked");
+  for (const other of [exchange, loose, orphan]) expect(other).not.toContain("checked");
+  expect(exchange).toContain("in Simulators");
+  expect(orphan).not.toContain("in Removed");
 });

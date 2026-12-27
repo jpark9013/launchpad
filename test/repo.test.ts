@@ -2,16 +2,21 @@ import { settings } from "../server/db.ts";
 import { AI_BUTTON, AI_FILES, aiParts } from "../server/guardrail.ts";
 import { restoreGate, writeTemplate } from "../server/scaffold.ts";
 import { forEveryApp } from "../server/instructions.ts";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, utimesSync } from "node:fs";
 import path from "node:path";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { analyze } from "../server/analyze.ts";
 import { bringIn, changedSince, parseGithub, restore, snapshot, trackedAndNew } from "../server/git.ts";
 import { nearestRegion, recipe, tooBig } from "../server/deploy/recipe.ts";
+import { signInVars } from "../server/google.ts";
+import { systemFor } from "../server/prompts.ts";
 import { scanFiles } from "../server/scan.ts";
 import { slugify } from "../server/triage.ts";
+import { vault } from "../server/vault.ts";
+import endpoint from "../templates/google-sign-in/api/[step].mjs";
 import { kept, split, USUAL } from "../web/split.ts";
-import { gitRepo, put, sh, tmp } from "./helpers.ts";
+import { gitRepo, put, repo, sh, tmp } from "./helpers.ts";
 
 test("undo restores edited, deleted and new files, and leaves the user's own changes and index alone", async () => {
   const r = gitRepo({ "a.txt": "a1", "b.txt": "b1", "mine.txt": "m1" });
@@ -160,6 +165,57 @@ test("a game gets no AI sign-in, and only an AI feature brings in the managed fi
   expect(readFileSync(path.join(dir, AI_BUTTON), "utf8")).toBe("// custom component");
 });
 
+test("every app signs people in with Google through one endpoint, and none can pass for another", async () => {
+  const dir = path.join(tmp(), "shop");
+  writeTemplate(dir, { name: "Shop", description: "", slug: "shop", kind: "web", backend: true });
+  const vars = (origin: string, at = dir) => signInVars(repo(at), origin) as Record<string, string>;
+  const none = { SIGN_IN_URL: null, SIGN_IN_ID: null, SIGN_IN_SECRET: null };
+  expect(vars("https://shop.example")).toEqual(none); // not set up in Settings
+  const env = { SIGN_IN_URL: "https://apps.example", SIGN_IN_KEY: "k".repeat(64), GOOGLE_CLIENT_ID: "google-id", GOOGLE_CLIENT_SECRET: "google-secret" };
+  Object.assign(process.env, env);
+  settings.set("googleSignIn", { project: "p", url: env.SIGN_IN_URL, client: env.GOOGLE_CLIENT_ID });
+  vault.set("provider", "Google sign-in key", env.SIGN_IN_KEY);
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  onTestFinished(() => {
+    for (const name of Object.keys(env)) delete process.env[name];
+    settings.set("googleSignIn", null);
+    vault.delete("provider", "Google sign-in key");
+    vi.restoreAllMocks(), vi.unstubAllGlobals(), vi.useRealTimers();
+  });
+  // An app made before the template had it gets nothing, and whoever edits it hears how to add it.
+  const old = tmp();
+  expect(vars("https://shop.example", old)).toEqual(none);
+  expect([old, dir].map((d) => systemFor(repo(d, { template: "fullstack" }), "edit").includes("SIGN_IN_ID"))).toEqual([true, false]);
+  const [shop, other] = ["https://shop.example", "https://other.example"].map((o) => vars(o));
+
+  let nonce = "", state = "";
+  vi.stubGlobal("fetch", async () => Response.json({ id_token: `h.${Buffer.from(JSON.stringify({ sub: "7", email: "ann@example.com", email_verified: true, name: "Ann", nonce })).toString("base64url")}.s` }));
+  const step = async (name: string, query: Record<string, string>, form?: Record<string, string>): Promise<Response> => endpoint.fetch(new Request(`${env.SIGN_IN_URL}/api/${name}?${new URLSearchParams(query)}`, form && { method: "POST", body: new URLSearchParams(form) }));
+  const start = (id: string, site: string) => step("authorize", { client_id: id, redirect_uri: `${site}/api/auth/callback/google`, state: "mine", code_challenge: createHash("sha256").update("verifier").digest("base64url") });
+  const trade = (app: typeof shop, code: string, verifier = "verifier") => step("token", {}, { client_id: app.SIGN_IN_ID, client_secret: app.SIGN_IN_SECRET, code, code_verifier: verifier });
+  const signIn = async (answerTo?: string) => {
+    const google = new URL((await start(shop.SIGN_IN_ID, "https://shop.example")).headers.get("location")!);
+    expect([google.origin, google.searchParams.get("redirect_uri")]).toEqual(["https://accounts.google.com", "https://apps.example/api/callback"]);
+    [nonce, state] = [answerTo ?? google.searchParams.get("nonce")!, google.searchParams.get("state")!];
+    return new URL((await step("callback", { state, code: "x" })).headers.get("location")!);
+  };
+
+  const back = await signIn();
+  expect(back.href).toMatch(/^https:\/\/shop\.example\/api\/auth\/callback\/google\?code=[\w-]+&state=mine$/);
+  const code = back.searchParams.get("code")!;
+  const { access_token } = await (await trade(shop, code)).json();
+  const who: Response = await endpoint.fetch(new Request("https://apps.example/api/user", { headers: { authorization: `Bearer ${access_token}` } }));
+  expect(await who.json()).toEqual({ id: "7", email: "ann@example.com", email_verified: true, name: "Ann" });
+
+  // Another app's address, a made-up app, then a code with another app, its secret, another browser, changed, or meant for another step.
+  const refused = await Promise.all([start(shop.SIGN_IN_ID, "https://other.example"), start(`${"A".repeat(43)}.https://evil.example`, "https://evil.example"), trade(other, code), trade({ ...shop, SIGN_IN_SECRET: other.SIGN_IN_SECRET }, code), trade(shop, code, "guess"), trade(shop, [...code].reverse().join("")), trade(shop, state)]);
+  expect(refused.map((r) => r.status)).toEqual([400, 400, 400, 401, 400, 400, 400]);
+  expect((await signIn("someone else's sign-in")).search).toBe("?error=server_error&state=mine");
+  expect(logged.mock.calls).toEqual([["Google sign-in failed:", "the answer was for another sign-in"]]);
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61_000 });
+  expect((await trade(shop, code)).status).toBe(400); // too late
+});
+
 test("the line between chat and app leaves room for both, whatever was kept", () => {
   for (const bad of [null, "", "wide", "NaN", "-1", "0", "1", "42", "Infinity"]) expect(kept(bad)).toBe(USUAL);
   expect(kept("0.6")).toBe(0.6);
@@ -185,7 +241,7 @@ test("work done while its pull request was merged goes on from the new main", as
   commit("later.txt");
   await bringIn(r, "two");
   expect(sh(r, "branch", "--show-current").trim()).toBe("two");
-  // The publisher refuses a pull request that's behind main, and this one holds only what's new.
+  // It has all of main, and holds only what's new.
   expect(sh(r, "rev-list", "--count", "HEAD..origin/main").trim()).toBe("0");
   expect(sh(r, "diff", "--name-only", "origin/main", "HEAD").trim()).toBe("later.txt");
 });

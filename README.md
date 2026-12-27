@@ -33,6 +33,8 @@ In **Settings**. Each sign-in opens the service's own page in your browser; if t
 
 **Claude and Google plans** work through those companies' own programs, Claude Code and Antigravity. Launchpad downloads a fixed version of each when you first sign in, and you sign in to that program on its maker's page. Launchpad never sees the sign-in. Each program runs in an empty folder with its own tools for files and commands switched off or refused, and works on your app only through Launchpad's, which are sandboxed and can't open `.env` files. If you already use Claude Code here, that sign-in is found and shared. Which Gemini models you get depends on your Google plan.
 
+**Google sign-in** puts "Continue with Google" in your apps with accounts. Google lets nobody make the credentials for that by program, so Launchpad has you do it once instead of for every app. It puts a small endpoint on your Vercel ([templates/google-sign-in](templates/google-sign-in)), you make a Google client for its address, and all your apps sign people in through it. You can switch to another client in Settings without shipping anything. An app gets the button the next time you ship it. One made before this came with new apps needs a request on its page first.
+
 **Google Chrome or Microsoft Edge**, if installed, is what Launchpad tries your live apps out with. Without either, it can still tell when an app goes down, but not when a button in it stops working.
 
 **Appearance**, at the top of Settings, has light and dark themes, text size and the button color.
@@ -46,7 +48,7 @@ Computer opponents are ordinary code in the game, never an AI model, so nobody h
 ## Your list of apps
 
 - **Ready to ship.** A yellow number beside an app counts its changes that aren't online yet: commits since it was last shipped, plus one for uncommitted files. The total is on the Dock icon, and Launchpad notifies you when an app becomes ready while you're elsewhere. An app that was never online has no number.
-- **Folders.** Press the folder button next to **Apps**, then drag apps onto it, or choose the folder in the app's **Options**. A closed folder shows its apps' total. Click the icon next to a folder name to change it or go back to Automatic. Removing a folder keeps its apps.
+- **Folders.** Press the folder button next to **Apps**, then press **+** on the folder and tick its apps. You can also drag apps onto it, or choose the folder in the app's **Options**. A closed folder shows its apps' total. Click the folder picture next to a name to change it or go back to Automatic. Removing a folder keeps its apps.
 - **Icons.** An app shows its own icon if it has one, otherwise one that suits its name. Choose another in **Options**.
 
 ## What happens on "Build and launch"
@@ -71,7 +73,7 @@ A message you haven't sent is kept for each app, on this computer, until you sen
 A request that was stopped or failed has a **Continue** button. The model gets the request again, what was added to it, the files it had changed and where it had got to. Undo then covers both halves.
 
 ## Editing Launchpad itself
-**Edit Launchpad** appears in the menu when you're signed in to GitHub with an account that may change this repo. Ask for changes there like in any app. They're made in a separate copy of the source (`~/.launchpad-source`), checked, and sent as a pull request; further requests join it while it's open. **Release it** then runs every test, builds the app and tries it, all on your Mac, and only if that works merges the pull request and publishes the version. Launchpad then offers to update itself. A release keeps going when Launchpad is closed or restarted, and a change asked for meanwhile waits and gets a pull request of its own. If one fails, the reason is shown there and given to the model with your next request. This step runs outside the sandbox, so look at the pull request first. A change to `.github` is refused, since that decides what GitHub runs.
+**Edit Launchpad** appears in the menu when you're signed in to GitHub with an account that may change this repo. Ask for changes there like in any app. They're made in a separate copy of the source (`~/.launchpad-source`), checked, and sent as a pull request; further requests join it while it's open. Launchpad then merges it with the newest `main` in a clean copy, runs every test, builds the app and tries it by itself, all on your Mac, which takes a few minutes. **Release it** can be pressed once that has passed, for as long as `main` stays the same, and only updates GitHub: it merges the pull request and publishes the version that was built. Launchpad then offers to update itself. Both keep going when Launchpad is closed or restarted. A change asked for during the tests stops them and is tested with the rest; one asked for during a release waits and gets a pull request of its own. If `main` and the change touch the same lines, both versions are left in the separate copy for your next request to put together. If one fails, the reason is shown there and given to the model with your next request. The full tests and the build run outside the sandbox, as soon as the change passes the quick checks, so code a model wrote runs with your own permissions before you've looked at it. A change to `.github` is refused, since that decides what GitHub runs.
 
 ## Working by itself
 
@@ -199,6 +201,7 @@ What isn't there: importing a folder, opening files in an editor, updating itsel
 - **On Windows** the sandbox works by changing folder permissions, so runs in different repos take turns. The first run asks an administrator to approve setting it up.
 - **Sign-ins** go through each service's own command-line tool, downloaded at a fixed version and checked against a known hash if you don't have it. Launchpad never sees a password.
 - **Generated apps** share the same sign-in code but not data: each has its own users, database and keys. They come with security headers, rate-limited sign-in and sign-up, a honeypot, and invite-only sign-up by default.
+- **Google sign-in** stores nothing at the endpoint the apps share. Each app has credentials that only work for its own address, and what it gets back about a person can't be used by another. An invite-only app still asks newcomers for the code. Google's client secret is kept only on your Vercel. When you turn it off, Launchpad keeps the address until no app sends people there, because whoever took it over could sign in as anyone.
 
 Limits: there's no email service, so generated apps can't verify addresses or reset passwords. Sandboxed commands can reach other servers on your computer and local network.
 
@@ -216,7 +219,7 @@ In a regular Launchpad checkout, `npm install` enables `.githooks`. Commits chec
 
 Launchpad checks its own edits with `npm run quick` (types and the router, release and repo tests) before updating a pull request. `server/source.ts` supplies this context to editing sessions. Commit messages start with a type. `scripts/release.mjs` uses `feat` for a minor release and `fix` or `perf` for a patch.
 
-Merging on GitHub alone does not publish an installer. Use **Release it** in Edit Launchpad or run `node scripts/publish.mjs <number>` on a Mac. It tests, builds, starts and updates the app from a clean copy, then merges and publishes, numbered from the commit messages. That takes a few minutes and about 4 GB of free disk space.
+Merging on GitHub alone does not publish an installer. Use **Release it** in Edit Launchpad, which publishes what was already tested and built, or run `node scripts/publish.mjs <number>` on a Mac to do it all at once. It tests, builds, starts and updates the app from a clean copy, then merges and publishes, numbered from the commit messages. That takes a few minutes and about 4 GB of free disk space.
 
 Build Linux and Windows installers locally on the matching system with `npm run package -- <version>` from the release tag. Run `node scripts/smoke.mjs` and `node scripts/smoke-update.mjs` there before attaching the installers to the release.
 

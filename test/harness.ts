@@ -60,6 +60,7 @@ else if (what === "pr view" && a.at(-1).includes("headRefOid")) {
 }
 else if (what === "pr merge") { appendFileSync(root + "/changed", a.join(" ") + "\\n"); writeFileSync(root + "/merged", ""); }
 else if (what === "pr view") console.log(existsSync(root + "/merged") ? "MERGED" : "OPEN");
+else if (what.startsWith("api repos/") && what.endsWith("/commits/main")) console.log(execFileSync("git", ["-C", root + "/" + a[1].slice(6, -13) + ".git", "rev-parse", "main"], { encoding: "utf8" }).trim());
 else if (what.startsWith("api repos/")) process.exit(existsSync(root + "/" + a[1].slice(6) + ".git") ? 0 : 1);
 else if (what === "repo create") { writeFileSync(root + "/" + a[2] + ".about", a[a.indexOf("--description") + 1] ?? ""); appendFileSync(root + "/created", a.join(" ") + "\\n"); execFileSync("git", ["init", "-q", "--bare", root + "/" + a[2] + ".git"]); }
 else if (["repo archive", "repo unarchive", "repo edit"].includes(what)) appendFileSync(root + "/changed", a.join(" ") + "\\n");
@@ -107,7 +108,7 @@ else if (a[0] === "deploy") {
         LAUNCHPAD_MASTER_KEY: randomBytes(32).toString("hex"), LAUNCHPAD_PARENT: parent, LAUNCHPAD_PORT: String(PORT), LAUNCHPAD_NO_OPEN: "1", LAUNCHPAD_LIVE_SCHEME: "http",
         // Never the real ChatGPT sign-in: its limits are the person's own.
         LAUNCHPAD_NO_CHATGPT: "1", LAUNCHPAD_GH: gh, LAUNCHPAD_VERCEL_CLI: vercelCli, LAUNCHPAD_FLYCTL: flyctl, LAUNCHPAD_FLY_URL: fake("fly"), LAUNCHPAD_FLY_HOST: `127.0.0.1:${app.services.port}`, LAUNCHPAD_VERCEL_AUTH: path.join(parent, "none.json"), ANTHROPIC_CONFIG_DIR: path.join(parent, "none"),
-        LAUNCHPAD_ANTHROPIC_URL: fake("anthropic"), LAUNCHPAD_OPENAI_URL: fake("openai"), LAUNCHPAD_GEMINI_URL: fake("gemini"), LAUNCHPAD_VERCEL_URL: fake("vercel"), LAUNCHPAD_NEON_URL: fake("neon"), LAUNCHPAD_OPENROUTER_URL: fake("openrouter"), LAUNCHPAD_NO_BROWSER: "1",
+        LAUNCHPAD_ANTHROPIC_URL: fake("anthropic"), LAUNCHPAD_OPENAI_URL: fake("openai"), LAUNCHPAD_GEMINI_URL: fake("gemini"), LAUNCHPAD_VERCEL_URL: fake("vercel"), LAUNCHPAD_NEON_URL: fake("neon"), LAUNCHPAD_OPENROUTER_URL: fake("openrouter"), LAUNCHPAD_GOOGLE_URL: fake("google"), LAUNCHPAD_NO_BROWSER: "1",
         GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: `url.${remotes.replaceAll("\\", "/")}/.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/", GIT_CONFIG_KEY_1: "user.name", GIT_CONFIG_VALUE_1: "t", GIT_CONFIG_KEY_2: "user.email", GIT_CONFIG_VALUE_2: "t@example.com", ...(web ? { LAUNCHPAD_WEB: `http://localhost:${PORT}` } : {}), ...env,
       },
     });

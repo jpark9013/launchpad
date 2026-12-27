@@ -53,9 +53,15 @@ export function AppIcon({ repo, icon = repo.icon, className = "size-6" }: { repo
   return <span aria-hidden="true" className={`${className} grid shrink-0 place-items-center rounded-md text-sm font-semibold text-[#17211d]`} style={{ background: pick(repo.id) }}>{Icon ? <Icon className="size-[62%]" /> : (/[\p{L}\p{N}]/u.exec(repo.name)?.[0] ?? "?").toUpperCase()}</span>;
 }
 
+/** Always shaped like a folder, so it can't be taken for an app. Its icon sits on the front. */
 export function FolderIcon({ name, icon }: { name: string; icon?: string }) {
-  const choice = icon || guess({ name, description: "" });
-  return choice ? <AppIcon repo={{ name, id: name, description: "" }} icon={choice} className="size-5" /> : <Folder aria-hidden="true" className="size-4" />;
+  const Icon = ICONS[icon || guess({ name, description: "" })]?.[0];
+  return (
+    <span aria-hidden="true" className="relative grid size-7 place-items-center">
+      <Folder className="size-7 text-soft" fill={pick(name)} strokeWidth={1} />
+      {Icon && <Icon className="absolute top-[38%] size-3 text-[#17211d]" strokeWidth={2.25} />}
+    </span>
+  );
 }
 
 /** For Options: let it be chosen, or pick one. */

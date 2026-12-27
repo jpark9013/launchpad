@@ -130,7 +130,7 @@ export interface OwnFault {
 }
 
 /** A change to Launchpad made from inside it, waiting to be released. */
-export interface OwnChange { state: "open" | "merged" | "closed"; url: string; title: string; head: string; /** What its release is doing now. */ step: string | null; problem: string | null; version: string | null; done: boolean }
+export interface OwnChange { state: "open" | "merged" | "closed"; url: string; title: string; head: string; /** What testing or releasing it is doing now. */ step: string | null; /** This commit is tested and built with main as it is now, so releasing it only changes GitHub. */ tested: boolean; problem: string | null; version: string | null; done: boolean }
 
 /** One block of standing instructions. Models only see it while it's on. */
 export interface Instruction { id: string; title: string; text: string; on: boolean }
@@ -329,6 +329,20 @@ export type FreeAi = { waiting: boolean; error: string | null } & ({ on: false }
   left: number | null;
   monthly: boolean;
 });
+
+/** The endpoint that signs people in with Google for every app. */
+export interface GoogleSignIn {
+  /** The address Google has to be told. */
+  callback: string;
+  /** The Google client in use, once there is one. */
+  client: string | null;
+  /** Opens a sign-in with no app behind it. */
+  tryIt: string | null;
+  /** The apps online with the button. */
+  apps: string[];
+  /** Apps with accounts, made before the button came with them. */
+  without: string[];
+}
 
 /** Something in the common library. */
 export interface Piece { name: string; about: string; usedBy: string[] }

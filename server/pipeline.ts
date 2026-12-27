@@ -19,6 +19,7 @@ import { noteFault } from "./faults.ts";
 import { forEveryApp, inWords } from "./instructions.ts";
 import { addCopy, changedSince, commitAll, createPrivateRemote, gh, git, githubAccount, goTo, initRepo, isIgnored, isRepo, mergeCopies, removeCopy, remoteOf, restore, snapshot, trackedAndNew, assertNoLeaks } from "./git.ts";
 import { aiParts, isAiKey, ownerAi, refusal, repair, WHY } from "./guardrail.ts";
+import { getsGoogle, signInVars } from "./google.ts";
 import { cloneDir } from "./platform.ts";
 import { createPrompt, editPrompt, joinPrompt, repairPrompt, splitPrompt, systemFor, takeoverPrompt, withPlan, workerPrompt } from "./prompts.ts";
 import { type Began, putBack, shelve, takeOut } from "./library.ts";
@@ -28,7 +29,7 @@ import { choose, crews, escalate, recordOutcome, shares, type Manual, type Task 
 import { runSandboxed, sandboxProblem } from "./sandbox.ts";
 import { installTemplate, restoreGate, writeTemplate } from "./scaffold.ts";
 import { redact } from "./scan.ts";
-import { ABOUT, afterRelease, change, lastRelease, ready, releasing } from "./source.ts";
+import { ABOUT, afterRelease, change, lastRelease, ready, releasing, stopTesting, testPushed } from "./source.ts";
 import { refresh } from "./tracker.ts";
 import { inFull, inShort, tryOut } from "./tryout.ts";
 import { planApp, settle, sizeEdit, toTask, type Size } from "./triage.ts";
@@ -456,13 +457,19 @@ class Job {
     const open = this.req.auto ? null : await change(repo);
     if (open?.state === "open") {
       runs.update(this.id, { pull: open.url });
-      return this.notice(`Added to the pull request that's already open: ${open.url}`);
+      this.notice(`Added to the pull request that's already open: ${open.url}`);
+      return await this.tryOwn(repo, open.url);
     }
     const branch = (await git(repo.path, ["branch", "--show-current"])).trim();
-    const text = `${this.run.summary ?? ""}\n\n---\n${this.req.auto ? "Launchpad noted this fault by itself and wrote the fix." : "Asked for in Launchpad."} Quick checks passed locally. Use ${this.req.auto ? "`node scripts/publish.mjs <PR number>`" : "**Release it** in Launchpad"} on a Mac to run the full tests, merge and publish.`;
+    const text = `${this.run.summary ?? ""}\n\n---\n${this.req.auto ? "Launchpad noted this fault by itself and wrote the fix." : "Asked for in Launchpad."} Quick checks passed locally. ${this.req.auto ? "Use `node scripts/publish.mjs <PR number>` on a Mac to run the full tests, merge and publish." : "Launchpad runs the full tests and builds it on a Mac. Then **Release it** there merges and publishes it."}`;
     const url = (await gh(["pr", "create", "--repo", repo.github!, "--base", "main", "--head", branch, "--title", title, "--body", text])).trim().split("\n").at(-1)!;
     runs.update(this.id, { pull: url });
     this.notice(`${this.req.auto ? "The fix" : "The change"} is ready to look at: ${url}`);
+    if (!this.req.auto) await this.tryOwn(repo, url);
+  }
+
+  private async tryOwn(repo: Repo, url: string) {
+    if (await testPushed(repo, url)) this.notice("Now it's being tested and built on this Mac. You can release it once that has passed.");
   }
 
   /** Where the run this carries on began, if the folder is still as it left it. What it changed then counts, ships and is undone with the rest. */
@@ -793,8 +800,14 @@ class Job {
       if (!vault.has(scope, "INVITE_CODE")) vault.set(scope, "INVITE_CODE", randomBytes(9).toString("base64url"));
       vault.set(scope, "ACCESS_MODE", repo.access ?? "invite");
       const domain = await vercel.productionDomain(project.id);
-      if (domain) vault.set(scope, "BETTER_AUTH_URL", `${endpoints.liveScheme}://${domain}`);
+      const origin = domain && `${endpoints.liveScheme}://${domain}`;
+      if (origin) vault.set(scope, "BETTER_AUTH_URL", origin);
+      for (const [name, value] of Object.entries(signInVars(repo, origin))) {
+        if (value) vault.set(scope, name, value);
+        else if (vault.has(scope, name)) (await vercel.removeEnv(project.id, name), vault.delete(scope, name));
+      }
     }
+    const nameless = repo.template === "fullstack" && !vault.has(scope, "BETTER_AUTH_URL");
     // Vercel keeps this one so that nobody can read it back, and no copy stays here: with it, the owner could decrypt visitors' AI keys.
     if (isWeb(repo)) {
       if (vault.has(scope, "AI_COOKIE_SECRET")) vault.delete(scope, "AI_COOKIE_SECRET");
@@ -816,6 +829,8 @@ class Job {
       }
       return { ...result, live: { host: "vercel" as const, ref: (d.id ?? d.uid)! } };
     });
+    // Vercel may give out the address only with the first deploy, and Google sign-in goes with the address.
+    if (nameless && getsGoogle(repo) && (await vercel.productionDomain(project.id))) await this.deploy(repos.get(repo.id)!, framework, rootDirectory, github);
   }
 
   /** For programs that have to keep running: one small machine on Fly.io, with the repo's own secrets and nothing else. */
@@ -1321,7 +1336,11 @@ export async function undo(runId: string) {
   if (waiting && waiting.state !== "open") throw new Error("That's already released. Ask for it to be taken out instead.");
   const files = await restore(repo.path, run.snapshot, run.after, `${runId}-undo`);
   // The pull request has to lose it too, or releasing it would still bring the change.
-  if (waiting && (await commitAll(repo, `revert: ${subject(run.prompt)}`))) await push(repo);
+  if (waiting && (await commitAll(repo, `revert: ${subject(run.prompt)}`))) {
+    await stopTesting();
+    await push(repo);
+    await testPushed(repo, waiting.url);
+  }
   runs.update(runId, { undone: true });
   if (run.route) recordOutcome(run.route.chosen.model, run.route.chosen.effort, run.route.difficulty, false);
   // If the change was already shipped, ship its reversal too.

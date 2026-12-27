@@ -20,6 +20,7 @@ import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, t
 import { commands, dataOf, findFile, MAX_FILE, saveFile, saveView, sweepFiles } from "./files.ts";
 import { FREE_DAILY, FREE_KEY, freeAi, setDaily, startFreeAi, stopFreeAi } from "./freeai.ts";
 import { gate, justProved, sessionOf } from "./gate.ts";
+import { googleSignIn, makeEndpoint, setGoogleClient, stopGoogle } from "./google.ts";
 import { iconOf } from "./icon.ts";
 import { forEveryApp } from "./instructions.ts";
 import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
@@ -34,10 +35,10 @@ import { isInside, OS, openEditor, openWith, pickFolder, real } from "./platform
 import { isEnv, prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
 import { change as changeServices } from "./services.ts";
-import { change, release, releasing, source, readyToRelease } from "./source.ts";
+import { change, release, releasing, source, readyToRelease, test, testing } from "./source.ts";
 import { preview, refresh, refreshAll, refreshNow, web } from "./tracker.ts";
 import { cancelSignIn, signIn, signInState } from "./signin.ts";
-import { sizeByRules } from "./triage.ts";
+import { sizeByRules, slugify } from "./triage.ts";
 import type { Choice, Repo, Review } from "./types.ts";
 import { settled, update, updateProblem, updates } from "./update.ts";
 import { hostUsage } from "./usage.ts";
@@ -109,7 +110,7 @@ const STRANGERS = new Set(["/gate.js", "/gate.css", "/icon.svg"]);
 const AT_HOME = /^\w+ \/api\/(quit|update|update\/check|sandbox|pick-folder|scan|library\/open|repos\/[^/]+\/open)$|^POST \/api\/repos$/;
 const BEFORE_AI = /^\/api\/(connections|signin)\//;
 /** Can delete a project everywhere, or start a program outside the sandbox. */
-const PROVE = /^POST \/api\/(actions\/disable|mcp|repos\/[^/]+\/services)$|^PATCH \/api\/mcp\//;
+const PROVE = /^POST \/api\/(actions\/disable|mcp|repos\/[^/]+\/services)$|^PATCH \/api\/mcp\/|^DELETE \/api\/google$/;
 
 const body = async <T>(c: { req: { json: () => Promise<unknown> } }, schema: z.ZodType<T>) => schema.parse(await c.req.json());
 const theRepo = (id: string) => {
@@ -144,7 +145,7 @@ app.post("/api/quit", (c) => {
 
 /** The update was asked for while something was going. It waits, so that nothing is cut off. */
 let queued = false;
-const idle = () => !going() && !releasing();
+const idle = () => !going() && !testing() && !releasing();
 const install = async () => {
   if ((await update()) === "restart") setTimeout(() => void stopAll().finally(again), 200);
 };
@@ -183,6 +184,20 @@ app.delete("/api/connections/:service", async (c) => {
 app.post("/api/signin/:service", async (c) => c.json(await signIn(BrowserService.parse(c.req.param("service")), finishSignIn, c.req.query("usage") === "1")));
 app.get("/api/signin/:service", (c) => c.json(signInState(BrowserService.parse(c.req.param("service")))));
 app.delete("/api/signin/:service", (c) => (cancelSignIn(BrowserService.parse(c.req.param("service"))), c.json({ ok: true })));
+
+/* One Google sign-in for every app with accounts. */
+app.get("/api/google", (c) => c.json({ google: googleSignIn() }));
+app.post("/api/google", async (c) => {
+  const { name } = await body(c, z.object({ name: z.string().trim().min(1, "Give the endpoint a name.").max(60) }));
+  await makeEndpoint(slugify(name));
+  return c.json({ google: googleSignIn() });
+});
+app.put("/api/google", async (c) => {
+  const { client, secret } = await body(c, z.object({ client: z.string().trim().regex(/^[\w-]+\.apps\.googleusercontent\.com$/, "A client ID ends in .apps.googleusercontent.com."), secret: z.string().trim().min(10, "That's too short for a client secret.").max(200) }));
+  await setGoogleClient(client, secret);
+  return c.json({ google: googleSignIn() });
+});
+app.delete("/api/google", async (c) => (await stopGoogle(), c.json({ google: googleSignIn() })));
 
 app.post("/api/sandbox", async (c) => (await prepareSandbox(), c.json(await connections(true))));
 
@@ -224,10 +239,10 @@ const own = () => {
   return repo;
 };
 app.get("/api/self/change", async (c) => c.json({ change: await change(own()) }));
-app.post("/api/self/release", async (c) => {
+app.post("/api/self/:what{test|release}", async (c) => {
   const repo = own();
   if (busy(repo.id)) throw new Error("Wait for the current run to finish first.");
-  await release(repo);
+  await (c.req.param("what") === "test" ? test : release)(repo);
   return c.json({ ok: true });
 });
 app.post("/api/self/faults", async (c) => {

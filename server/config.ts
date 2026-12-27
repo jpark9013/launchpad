@@ -27,4 +27,5 @@ export const endpoints = {
   liveScheme: process.env.LAUNCHPAD_LIVE_SCHEME ?? "https",
   openrouter: process.env.LAUNCHPAD_OPENROUTER_URL ?? "https://openrouter.ai",
   neon: process.env.LAUNCHPAD_NEON_URL ?? "https://console.neon.tech/api/v2",
+  google: process.env.LAUNCHPAD_GOOGLE_URL ?? "https://oauth2.googleapis.com",
 };

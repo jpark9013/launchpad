@@ -3,6 +3,7 @@ export const patterns: [string, RegExp][] = [
   ["Anthropic key", /sk-ant-[A-Za-z0-9_-]{20,}/],
   ["OpenAI key", /sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}/],
   ["Google API key", /AIza[A-Za-z0-9_-]{35}/],
+  ["Google client secret", /GOCSPX-[A-Za-z0-9_-]{28}/],
   ["GitHub token", /(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{50,})/],
   ["Vercel token", /vc[a-z]_[A-Za-z0-9]{24,}/],
   ["Fly.io token", /\bfm(?:1[ar]|2)_[A-Za-z0-9+/=_-]{40,}/],

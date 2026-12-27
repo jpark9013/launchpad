@@ -212,12 +212,12 @@ test("Launchpad can be edited from inside it, and a stopped request has a Contin
   app.script = () => ({ text: "The header is taller now." });
   await more.click();
   await page.getByText("The header is taller now.").first().waitFor();
-  await page.getByText("Ready. Releasing it runs every test first.").waitFor({ timeout: 30_000 });
+  await page.getByText(process.platform === "darwin" ? "Launchpad 1.6.0 is tested and built." : "Not tested yet").waitFor({ timeout: 30_000 });
   page.on("dialog", (d) => void d.accept());
   if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "own.png") });
   if (process.platform === "darwin") {
     await page.getByRole("button", { name: "Release it" }).click();
-    await page.getByText("Testing…").waitFor();
+    await page.getByText("Merging").waitFor();
     await page.getByText("Released.").waitFor();
   }
   const phone = await open(390);
@@ -243,13 +243,20 @@ test("apps have an icon, a folder and a count of what's ready to ship, and a tem
   await page.getByLabel("Folder name").fill("Games");
   await page.keyboard.press("Enter");
   const folder = nav.getByRole("region", { name: "Games" });
-  await folder.getByText("Drag an app here").waitFor();
+  await folder.getByText("Empty. Press + or drag an app here.").waitFor();
   await folder.getByRole("button", { name: "Change icon for Games" }).click();
   await folder.getByRole("radio", { name: "map", exact: true }).click();
   await folder.getByRole("radiogroup").waitFor({ state: "hidden" });
   await nav.getByRole("link", { name: /Tower Control/ }).dragTo(folder);
   await folder.getByRole("link", { name: /Tower Control/ }).waitFor();
   expect(repos.get(id)!.folder).toBe("Games");
+  await folder.getByRole("button", { name: "Add apps to Games" }).click();
+  await folder.getByRole("checkbox", { name: /Tower Control/ }).click();
+  await expect.poll(() => repos.get(id)!.folder).toBeNull();
+  await folder.getByRole("checkbox", { name: /Tower Control/, checked: false }).click();
+  await expect.poll(() => repos.get(id)!.folder).toBe("Games");
+  await shot(page, "folder-apps");
+  await folder.getByRole("button", { name: "Add apps to Games" }).click();
   await folder.getByLabel("3 changes ready to ship").waitFor();
   await shot(page, "folders");
   await folder.getByRole("button", { name: /^Games/ }).click();
