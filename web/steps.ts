@@ -37,6 +37,17 @@ export const onlyShips = (run: Pick<Run, "mode" | "auto" | "changed">) => run.mo
 /** Whether it got as far as trying to put the app online. The same rule as runs.deploys on the server. */
 export const triesToShip = (run: Pick<Run, "mode" | "passed" | "stage" | "stages">) => run.stages.includes("live") && (run.mode === "ship" || passedOf(run).has("commit"));
 
+/** The run across the top of an app's page: the one being looked at, or else what's going on, or else the last deploy. Questions and plans only count while they run. `fresh` is newer news of one of them. */
+export function stripRun(runs: Run[], asked?: Run | null, fresh?: Run | null): Run | undefined {
+  const now = (r: Run) => (r.id === fresh?.id ? fresh : r);
+  const all = runs.map(now);
+  const one = asked && now(asked);
+  return one && (one.mode !== "ask" || one.state === "running") ? one : (all.find((r) => r.state === "running") ?? all.find(triesToShip));
+}
+
+/** What the person added while a run worked, once it's over. Until then its own view shows them. */
+export const addedTo = (run: Pick<Run, "state" | "notes">) => (run.state === "running" ? [] : (run.notes ?? []).filter((n) => n.kind === "add"));
+
 /** Where a run puts the app. Kept runs from before that was written down go by what the app has now, if anything. */
 export function servicesOf(run: Pick<Run, "services" | "stages">, repo?: Pick<Repo, "flyApp" | "vercelProjectId" | "neonProjectId">): HostedService[] | undefined {
   const host = repo?.flyApp ? "fly" : repo?.vercelProjectId ? "vercel" : null;

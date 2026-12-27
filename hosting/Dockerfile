@@ -19,6 +19,7 @@ COPY --from=build /app/desktop ./desktop
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/templates ./templates
 COPY --from=build /app/library ./library
+COPY --from=build /app/skills ./skills
 COPY hosting/start.sh /start.sh
 ENV NODE_ENV=production HOME=/data/home LAUNCHPAD_DATA=/data/launchpad LAUNCHPAD_PARENT=/data/apps LAUNCHPAD_PORT=8080 LAUNCHPAD_IDLE_MINUTES=20
 CMD ["sh", "/start.sh"]

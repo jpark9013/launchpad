@@ -22,7 +22,7 @@ import { FREE_DAILY, FREE_KEY, freeAi, setDaily, startFreeAi, stopFreeAi } from 
 import { gate, justProved, sessionOf } from "./gate.ts";
 import { googleSignIn, makeEndpoint, setGoogleClient, stopGoogle } from "./google.ts";
 import { iconOf } from "./icon.ts";
-import { forEveryApp } from "./instructions.ts";
+import { addNewPresets, forEveryApp, MOST_BLOCKS, MOST_TEXT } from "./instructions.ts";
 import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
 import { OFF, tend } from "./keeper.ts";
 import { actions, disableActions, stopWatch } from "./actions.ts";
@@ -30,12 +30,13 @@ import { addMcp, mcpServers, pinAll, removeMcp, switchMcp } from "./mcp.ts";
 import { LIBRARY, pieces } from "./library.ts";
 import { modelsFor } from "./models.ts";
 import { readPlan, setBudget, usage } from "./limits.ts";
-import { addNote, bus, busy, cancel, editNote, estimateTokens, rate, goBackLive, going, isWeb, recoverInterrupted, resume, staff, start, stopAll, rollback, stopReviews, undo } from "./pipeline.ts";
+import { addNote, bus, busy as running, cancel, editNote, estimateTokens, rate, goBackLive, going, isWeb, recoverInterrupted, resume, staff, start, stopAll, rollback, stopReviews, undo, warmFor } from "./pipeline.ts";
 import { isInside, OS, openEditor, openWith, pickFolder, real } from "./platform.ts";
 import { isEnv, prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
 import { change as changeServices } from "./services.ts";
-import { change, release, releasing, source, readyToRelease, test, testing } from "./source.ts";
+import { shipAll } from "./shipall.ts";
+import { alsoOpen, change, combine, combining, leaveOut, release, releasing, source, readyToRelease, test, testing, unfinished } from "./source.ts";
 import { preview, refresh, refreshAll, refreshNow, web } from "./tracker.ts";
 import { cancelSignIn, signIn, signInState } from "./signin.ts";
 import { sizeByRules, slugify } from "./triage.ts";
@@ -119,6 +120,13 @@ const theRepo = (id: string) => {
   return r;
 };
 
+/** Launchpad's own copy is also in use while pull requests are joined in it, which isn't a run. */
+const joiningIn = (id: string | null | undefined) => combining() && id === source()?.id;
+const busy = (id: string) => running(id) || joiningIn(id);
+const notJoining = (id: string | null | undefined) => {
+  if (joiningIn(id)) throw new Error("Wait until the pull requests are joined.");
+};
+
 if (WEB) app.route("/api/gate", gate);
 
 /* ---------- Overview ---------- */
@@ -145,7 +153,7 @@ app.post("/api/quit", (c) => {
 
 /** The update was asked for while something was going. It waits, so that nothing is cut off. */
 let queued = false;
-const idle = () => !going() && !testing() && !releasing();
+const idle = () => !going() && !testing() && !releasing() && !combining();
 const install = async () => {
   if ((await update()) === "restart") setTimeout(() => void stopAll().finally(again), 200);
 };
@@ -208,8 +216,8 @@ const readPrefs = () => ({ priority: settings.get<Choice>("priority", "auto"), c
   autoDebug: settings.get("autoDebug", true), instructions: forEveryApp(), review: settings.get<Review>("review", OFF), reviewPaused: settings.get("reviewPaused", false), autoUpdate: settings.get("autoUpdate", true) });
 const ReviewChoice = z.object({ every: z.literal([0, 4, 24, 168]), does: z.enum(["suggest", "change"]), paused: z.boolean().optional() });
 /** Every request carries these, so there's a limit to all of them together. */
-const Blocks = z.array(z.object({ id: z.string().min(1).max(40), title: z.string().trim().max(80), text: z.string().trim().min(1).max(10_000), on: z.boolean() })).max(20)
-  .refine((l) => l.reduce((n, i) => n + i.text.length, 0) <= 20_000, "That's more than 20,000 characters in all. Models follow short instructions better, so shorten some or remove a block.");
+const Blocks = z.array(z.object({ id: z.string().min(1).max(40), title: z.string().trim().max(80), text: z.string().trim().min(1).max(10_000), on: z.boolean(), for: z.enum(["build", "debug", "game"]).optional() })).max(MOST_BLOCKS)
+  .refine((l) => l.reduce((n, i) => n + i.text.length, 0) <= MOST_TEXT, "That's more than 20,000 characters in all. Models follow short instructions better, so shorten some or remove a block.");
 app.get("/api/prefs", (c) => c.json(readPrefs()));
 app.put("/api/prefs", async (c) => {
   const p = await body(c, z.object({ priority: PriorityChoice, cap: z.number().min(0.1).max(500).nullable(), maxAgents: z.int().min(1).max(6), parent: z.string().trim().min(1).max(1000),
@@ -238,11 +246,16 @@ const own = () => {
   if (!repo) throw new Error("Sign in to GitHub in Settings with the account that owns Launchpad.");
   return repo;
 };
-app.get("/api/self/change", async (c) => c.json({ change: await change(own()) }));
-app.post("/api/self/:what{test|release}", async (c) => {
+app.get("/api/self/change", async (c) => {
+  const repo = own();
+  return c.json({ change: await change(repo), others: alsoOpen(repo), left: unfinished(repo) });
+});
+app.post("/api/self/:what{test|release|combine}", async (c) => {
   const repo = own();
   if (busy(repo.id)) throw new Error("Wait for the current run to finish first.");
-  await (c.req.param("what") === "test" ? test : release)(repo);
+  const what = c.req.param("what");
+  if (what === "combine") return c.json(await combine(repo));
+  await (what === "test" ? test : release)(repo);
   return c.json({ ok: true });
 });
 app.post("/api/self/faults", async (c) => {
@@ -272,7 +285,7 @@ const Manual = z.object({ model: z.string(), provider: z.enum(["claude", "openai
 const Agents = z.int().min(1).max(6);
 const sizes = new Map<string, { tokens: number; at: number }>();
 app.post("/api/route", async (c) => {
-  const b = await body(c, z.object({ prompt: z.string().max(100_000), repoId: z.string().optional(), mode: z.enum(["create", "edit", "ask"]), priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional() }));
+  const b = await body(c, z.object({ prompt: z.string().max(100_000), repoId: z.string().optional(), thread: Thread.optional(), mode: z.enum(["create", "edit", "ask"]), priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional() }));
   const providers = await availableProviders();
   const models = modelsFor(providers).map((m) => ({ id: m.id, provider: m.provider, label: m.label, efforts: Object.keys(m.ability) }));
   if (!providers.length) return c.json({ route: null, models });
@@ -290,7 +303,7 @@ app.post("/api/route", async (c) => {
   const { priority, cap } = readPrefs();
   if (providers.includes("chatgpt")) void readPlan();
   try {
-    return c.json({ route: staff(b.prompt, b.mode, size, tokens, providers, { choice: b.priority ?? priority, agents: b.agents, manual: b.manual, cap: cap ?? undefined }).route, models });
+    return c.json({ route: staff(b.prompt, b.mode, size, tokens, providers, { choice: b.priority ?? priority, agents: b.agents, manual: b.manual, cap: cap ?? undefined, warm: b.repoId ? warmFor(theRepo(b.repoId), b.thread, b.mode) : undefined }).route, models });
   } catch (e) {
     return c.json({ route: null, models, problem: (e as Error).message }); // every account is at its limit
   }
@@ -362,9 +375,14 @@ app.post("/api/clone", async (c) => {
   return c.json({ repos: [await track(dir)] });
 });
 
+const Thread = z.string().regex(/^[a-f0-9-]{36}$/);
 app.get("/api/repos/:id", async (c) => {
   const repo = theRepo(c.req.param("id"));
-  return c.json({ repo: { ...repo, busy: busy(repo.id) }, runs: runs.forRepo(repo.id), secrets: vault.names(`repo:${repo.id}`) });
+  return c.json({ repo: { ...repo, busy: busy(repo.id) }, runs: runs.forRepo(repo.id), chats: runs.chats(repo.id), secrets: vault.names(`repo:${repo.id}`) });
+});
+app.get("/api/repos/:id/chat", (c) => {
+  const { thread, offset } = z.object({ thread: Thread.optional(), offset: z.coerce.number().int().nonnegative() }).parse(c.req.query());
+  return c.json(runs.inChat(theRepo(c.req.param("id")).id, thread, 50, offset));
 });
 app.patch("/api/repos/:id", async (c) => {
   const patch = await body(c, z.object({ name: z.string().trim().min(1).max(60), autoShip: z.boolean(), liveUrl: z.string().trim().max(500).nullable(), checkCommand: z.string().trim().max(500).nullable(), access: z.enum(["open", "invite"]), host: z.enum(["vercel", "fly"]).nullable(), review: ReviewChoice.nullable(), instructions: Blocks, folder: z.string().nullable(), icon: z.string().regex(/^[a-z]{1,20}$/).nullable() }).partial().strict());
@@ -556,15 +574,19 @@ app.get("/api/commands", (c) => c.json({ files: [], commands: commands() }));
 const Files = z.array(z.string()).max(20);
 app.post("/api/runs", async (c) => {
   const req = await body(c, z.object({
-    mode: z.enum(["create", "edit", "ask", "ship"]), repoId: z.string().optional(), prompt: z.string().trim().max(100_000), files: Files.optional(), plan: z.boolean().optional(), follows: z.string().optional(),
+    mode: z.enum(["create", "edit", "ask", "ship"]), thread: Thread.optional(), repoId: z.string().optional(), prompt: z.string().trim().max(100_000), files: Files.optional(), plan: z.boolean().optional(), follows: z.string().optional(),
     priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional(), access: z.enum(["open", "invite"]).optional(), kind: z.enum(["web", "service"]).optional(), debug: z.boolean().optional(),
   }));
   if (req.plan && req.mode !== "ask") throw new Error("A plan is made without changing anything.");
   if (!req.prompt && !req.files?.length && req.mode !== "ship") throw new Error("Write what you want first.");
+  notJoining(req.repoId);
   return c.json({ run: start(req) });
 });
+/** Everything that's ready, at once: exactly the ones the page showed. */
+app.post("/api/ship-all", async (c) => c.json(await shipAll((await body(c, z.object({ ids: z.array(z.string()).min(1).max(500) }))).ids)));
 app.get("/api/runs/:id", (c) => c.json({ run: runs.get(c.req.param("id")) ?? null }));
-app.post("/api/runs/:id/continue", (c) => c.json({ run: resume(c.req.param("id")) }));
+app.post("/api/runs/:id/continue", (c) => (notJoining(runs.get(c.req.param("id"))?.repoId), c.json({ run: resume(c.req.param("id")) })));
+app.post("/api/runs/:id/leave", (c) => c.json({ run: leaveOut(c.req.param("id")) }));
 app.post("/api/runs/:id/stop", (c) => (cancel(c.req.param("id")), c.json({ ok: true })));
 /** Adding to a run, or changing it, while it works. */
 const Text = z.object({ text: z.string().trim().min(1).max(50_000) });
@@ -590,7 +612,7 @@ app.put("/api/budgets/:provider", async (c) => {
   setBudget(z.enum(["claude", "openai", "gemini"]).parse(c.req.param("provider")), amount);
   return c.json({ usage: usage(await availableProviders()) });
 });
-app.post("/api/runs/:id/undo", async (c) => c.json(await undo(c.req.param("id"))));
+app.post("/api/runs/:id/undo", async (c) => (notJoining(runs.get(c.req.param("id"))?.repoId), c.json(await undo(c.req.param("id")))));
 app.post("/api/runs/:id/rollback", async (c) => c.json(await rollback(c.req.param("id"))));
 app.post("/api/runs/:id/rate", async (c) => {
   rate(c.req.param("id"), (await body(c, z.object({ feedback: z.enum(["good", "bad"]) }))).feedback);
@@ -637,6 +659,7 @@ app.get("/", home);
 app.use("*", serveStatic({ root: path.relative(process.cwd(), DIST) || "." }));
 app.get("*", home);
 
+addNewPresets();
 void recoverInterrupted();
 void pinAll();
 sweepFiles();

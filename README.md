@@ -62,6 +62,8 @@ Computer opponents are ordinary code in the game, never an AI model, so nobody h
 
 Imported repos behave differently: changes wait in the folder for you to review unless you turn on "Ship changes automatically".
 
+**Several chats in one app.** The **+** beside the chat's name starts another, in every app and in Edit Launchpad. Each keeps its own conversation; the app still does one request at a time.
+
 **Chats side by side** shows up to four apps' conversations next to each other, each working on its own. Add an app from its page or from the menu there.
 
 **New app** at the top left starts one. **Import a repo** at the bottom left adds code you already have.
@@ -73,7 +75,7 @@ A message you haven't sent is kept for each app, on this computer, until you sen
 A request that was stopped or failed has a **Continue** button. The model gets the request again, what was added to it, the files it had changed and where it had got to. Undo then covers both halves.
 
 ## Editing Launchpad itself
-**Edit Launchpad** appears in the menu when you're signed in to GitHub with an account that may change this repo. Ask for changes there like in any app. They're made in a separate copy of the source (`~/.launchpad-source`), checked, and sent as a pull request; further requests join it while it's open. Launchpad then merges it with the newest `main` in a clean copy, runs every test, builds the app and tries it by itself, all on your Mac, which takes a few minutes. **Release it** can be pressed once that has passed, for as long as `main` stays the same, and only updates GitHub: it merges the pull request and publishes the version that was built. Launchpad then offers to update itself. Both keep going when Launchpad is closed or restarted. A change asked for during the tests stops them and is tested with the rest; one asked for during a release waits and gets a pull request of its own. If `main` and the change touch the same lines, both versions are left in the separate copy for your next request to put together. If one fails, the reason is shown there and given to the model with your next request. The full tests and the build run outside the sandbox, as soon as the change passes the quick checks, so code a model wrote runs with your own permissions before you've looked at it. A change to `.github` is refused, since that decides what GitHub runs.
+**Edit Launchpad** appears in the menu when you're signed in to GitHub with an account that may change this repo. Ask for changes there like in any app. They're made in a separate copy of the source (`~/.launchpad-source`), checked, and sent as a pull request; further requests join it while it's open. Launchpad then merges it with the newest `main` in a clean copy, runs every test, builds the app and tries it by itself, all on your Mac, which takes a few minutes. **Release it** appears once that has passed, nothing is running and everything you asked for is in the change. A request that failed or was stopped is listed with **Continue** and **Leave it out**, and there's no release until you choose. The button stays for as long as `main` stays the same, and only updates GitHub: it merges the pull request and publishes the version that was built. Launchpad then offers to update itself. Both keep going when Launchpad is closed or restarted. A change asked for during the tests stops them and is tested with the rest; one asked for during a release waits and gets a pull request of its own. If `main` and the change touch the same lines, both versions are left in the separate copy for your next request to put together. If one fails, the reason is shown there and given to the model with your next request. The full tests and the build run outside the sandbox, as soon as the change passes the quick checks, so code a model wrote runs with your own permissions before you've looked at it. A change to `.github` is refused, since that decides what GitHub runs.
 
 ## Working by itself
 
@@ -97,7 +99,9 @@ It also happens by itself while **Debug automatically** is on. If a deploy takes
 
 **Instructions for every app**, in Settings, go to every model in every app, such as how the design should and shouldn't look.
 
-**Instructions** are standing rules every model follows. Those for every app are in Settings, and each app has its own on its page, which win where they conflict. They come in separate blocks with a name and a switch, so one can be turned off without deleting it.
+**Instructions** are standing rules every model follows. Those for every app are in Settings, and each app has its own on its page, which win where they conflict. They come in separate blocks with a name and a switch, so one can be turned off without deleting it. A block can be for every agent, only for those building or debugging, or, in Settings, only for games. Settings starts with a set you can edit: look up how it's done first, use libraries and game engines, keep it light on processor and memory, smooth and detailed games, and how to debug. When a new version of Launchpad brings another block it's added once, and one you delete stays deleted.
+
+**Skills** are short guides in [skills](skills) that a model opens only when the work calls for one, such as 3D games, accounts or debugging, so they cost almost nothing otherwise. A repo's own `.claude/skills` or `.agents/skills` come first, then yours in `~/.claude/skills`. Models on a Claude or ChatGPT plan can also search the web.
 
 **Tools for every AI**, in Settings, adds MCP servers for every model alike. Paste an address, a command or the `mcpServers` block from a server's instructions. Servers that need a browser sign-in aren't supported, only keys. They run outside the sandbox, so add only ones you trust. One that `npx` downloads is fixed to the exact version it had when you added it, so new code doesn't arrive by itself; to update it, remove it and add it again.
 
@@ -165,7 +169,9 @@ It holds in the other direction too: you can't use a visitor's AI account for an
 score = (API dollars + minutes x value of a minute) / p  +  value of a follow-up x (1 - p) / p
 ```
 
-`p` is the chance of finishing in one run, from the model's ability against the task's difficulty. Balanced, Best result, Lowest cost and Fastest change only what a minute and a follow-up prompt are worth, and Auto picks among those four from the request: words like "quickly" or "carefully", whether it touches payments or sign-in, and how big it is. Results on your repos (checks passed, undo, thumbs, "it's still broken") update `p`. Any of it can be set by hand under the prompt box.
+`p` is the chance of finishing in one run, from the model's ability against the task's difficulty. Balanced, Best result, Lowest cost and Fastest change only what a minute and a follow-up prompt are worth, and Auto picks among those four from the request: words like "quickly" or "carefully", whether it touches payments or sign-in, and how big it is. Results on your repos (checks passed, undo, thumbs, "it's still broken") update `p`. To choose for yourself, pick a model in the same menu and how hard it should think; each app remembers it. Auto never uses the highest thinking level unless you choose Best result, except when a model already failed at the task.
+
+**Going on from before.** A new request in the same chat carries on the last conversation while the provider still has it cached (under an hour on a Claude plan, 5 to 15 minutes elsewhere), so the model doesn't read the app again. Auto counts that as a saving, so it changes model only when that is worth starting over. A finished request shows how much of what it read came from the cache.
 
 **Limits.** An account that's being used up faster than it refills counts as dearer, steeply so in its last fifth, and one that has run out or turned a request away for its limits is left out until it refills. What's left on a plan about to refill counts as cheap. Choosing a model by hand ignores all this.
 
@@ -200,7 +206,7 @@ What isn't there: importing a folder, opening files in an editor, updating itsel
 - **The local server** listens on 127.0.0.1 and needs a cookie, the exact host and origin, and a custom header.
 - **On Windows** the sandbox works by changing folder permissions, so runs in different repos take turns. The first run asks an administrator to approve setting it up.
 - **Sign-ins** go through each service's own command-line tool, downloaded at a fixed version and checked against a known hash if you don't have it. Launchpad never sees a password.
-- **Generated apps** share the same sign-in code but not data: each has its own users, database and keys. They come with security headers, rate-limited sign-in and sign-up, a honeypot, and invite-only sign-up by default.
+- **Generated apps** share the same sign-in code but not data: each has its own users, database and keys. They come with security headers, rate-limited sign-in and sign-up, a honeypot, and invite-only sign-up by default. Say "anyone can join" in a request, or change it in **Options**, to open it.
 - **Google sign-in** stores nothing at the endpoint the apps share. Each app has credentials that only work for its own address, and what it gets back about a person can't be used by another. An invite-only app still asks newcomers for the code. Google's client secret is kept only on your Vercel. When you turn it off, Launchpad keeps the address until no app sends people there, because whoever took it over could sign in as anyone.
 
 Limits: there's no email service, so generated apps can't verify addresses or reset passwords. Sandboxed commands can reach other servers on your computer and local network.
@@ -217,7 +223,7 @@ npm run package     # installers for this system, in release/
 
 In a regular Launchpad checkout, `npm install` enables `.githooks`. Commits check for keys, types and quick tests. A push runs the build and full suite. Inside Launchpad, Git hooks are disabled so untrusted app code can't run outside the sandbox. `server/pipeline.ts` runs local checks on edits and before manual Ship. Templates use `npm run check`. For imports, set **Options → Check command**. Live checks run in `server/tracker.ts` and `server/keeper.ts`.
 
-Launchpad checks its own edits with `npm run quick` (types and the router, release and repo tests) before updating a pull request. `server/source.ts` supplies this context to editing sessions. Commit messages start with a type. `scripts/release.mjs` uses `feat` for a minor release and `fix` or `perf` for a patch.
+Launchpad checks its own edits with `npm run quick` (types and the router, release, repo and token use tests) before updating a pull request. `server/source.ts` supplies this context to editing sessions. Commit messages start with a type. `scripts/release.mjs` uses `feat` for a minor release and `fix` or `perf` for a patch.
 
 Merging on GitHub alone does not publish an installer. Use **Release it** in Edit Launchpad, which publishes what was already tested and built, or run `node scripts/publish.mjs <number>` on a Mac to do it all at once. It tests, builds, starts and updates the app from a clean copy, then merges and publishes, numbered from the commit messages. That takes a few minutes and about 4 GB of free disk space.
 

@@ -75,7 +75,7 @@ export interface Door { url: string; token: string; tools: string[] }
 
 /** A model that works through another company's program. What differs between them is `turn`. */
 export abstract class ProgramSession implements Session {
-  protected o: SessionOptions;
+  o: SessionOptions;
   /** The program's own name for this conversation, once it has one. */
   protected thread: string | null = null;
   constructor(o: SessionOptions) {

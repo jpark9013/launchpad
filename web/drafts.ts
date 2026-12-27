@@ -7,7 +7,14 @@ type Entry = [string, Kept];
 const KEY = "launchpad-drafts";
 const MOST = 50;
 const NONE: Kept = { text: "", files: [], picks: {} };
-export const chatKey = (repoId: string) => `repo:${repoId}`;
+export const chatKey = (repoId: string, thread?: string) => `repo:${repoId}${thread ? ":" + thread : ""}`;
+export const hasDraft = (id: string) => all().some(([k, d]) => (k === chatKey(id) || k.startsWith(chatKey(id) + ":")) && (d.text.trim() || d.files.length));
+
+/** A slow response must never erase what was typed or attached after Send. */
+export function sent(key: string, text: string, files: Attached[]) {
+  if (text.trim()) remember(text.trim());
+  change(key, (d) => ({ ...d, text: d.text === text ? "" : d.text, files: d.files.filter((f) => !files.some((old) => f.id === old.id)) }));
+}
 
 // What was read last, so the same text always gives the same objects. While storage refuses a write, this is the only copy.
 let raw: string | null = null;

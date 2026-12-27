@@ -1,4 +1,4 @@
-import { ArrowLeft, Bug, Check, ChevronRight, Rocket, Square, ThumbsDown, ThumbsUp, Undo2, X, Play } from "lucide-react";
+import { ArrowLeft, Bug, Check, ChevronRight, Rocket, ThumbsDown, ThumbsUp, Undo2, X, Play } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import Markdown from "react-markdown";
 import { onPlan, PLANS } from "../server/plans.ts";
@@ -11,9 +11,10 @@ import { partOf, stageName } from "./steps.ts";
 import { Composer, RouteTable } from "./Composer.tsx";
 import { Files } from "./PromptBox.tsx";
 import { Steer } from "./Steer.tsx";
+import { Stop } from "./Stop.tsx";
 import { Share } from "./Share.tsx";
 
-const VERBS: Record<string, string> = { list_files: "Listed files", read_file: "Read", search: "Searched", write_file: "Wrote", edit_file: "Edited", delete_file: "Deleted", run_command: "Ran", check: "Checked with" };
+const VERBS: Record<string, string> = { list_files: "Listed files", read_file: "Read", search: "Searched", write_file: "Wrote", edit_file: "Edited", delete_file: "Deleted", run_command: "Ran", check: "Checked with", web_search: "Searched the web for" };
 
 /** One line for the latest thing a run did. */
 export const stepLine = (e: RunEvent | null) => (e?.type === "tool" ? `${VERBS[e.data.name] ?? e.data.name} ${e.data.detail}` : e?.type === "stage" ? (e.data.stage === "build" ? "Getting started" : (partOf(e.data.stage, e.data.detail) ?? "")) : e?.type === "note" ? "Read what you added" : "");
@@ -114,6 +115,8 @@ function Fold({ label, children, tone }: { label: string; children: React.ReactN
 }
 const Pre = ({ children }: { children: string }) => <pre className="max-h-80 overflow-auto rounded-md bg-sunk p-3 font-mono text-xs whitespace-pre-wrap">{children}</pre>;
 
+const tokens = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1000))}k` : `${(n / 1e6).toFixed(1)}M`);
+
 /** One run in full. `inThread` is the running one inside an app's conversation, which has its own prompt box. */
 export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: LiveRepo; onChange: () => void; inThread?: boolean }) {
   const { data, reload } = usePoll<{ run: Run | null }>(`/api/runs/${id}`, 2500);
@@ -137,18 +140,23 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
       </header>}
 
       {run.pull && <p className="mt-4"><a className="btn-go" href={run.pull} target="_blank" rel="noreferrer">Look over the fix on GitHub</a></p>}
-      <div className={`sticky top-0 z-10 border-b border-line bg-bg py-2 ${inThread ? "" : "mt-3"}`}>
-      {/* In an app, the steps are across the top of its page. */}
-      {!repo && <div className="pt-1 pb-3"><Flow run={run} /></div>}
+      <div role="group" aria-label="Run details" className={`sticky top-0 z-10 border-b border-line bg-bg py-2 ${inThread ? "" : "mt-3"}`}>
+      {/* In an app, the steps and Stop are across the top of its page. */}
+      {!repo && (
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-2 pt-1 pb-3">
+          <div className="min-w-0 flex-1 max-sm:basis-full"><Flow run={run} /></div>
+          {running && <Stop id={id} again={reload} />}
+        </div>
+      )}
 
       <div className="flex min-h-9 flex-wrap items-center gap-x-5 gap-y-1 text-soft">
         {run.auto && <span>{run.auto === "review" ? "Reviewer" : "Auto-debug"}</span>}
         {run.route && <span>{run.team ? `${run.team.length} agents led by ` : ""}{run.route.chosen.label}, {run.route.chosen.effort} effort</span>}
         <span>{minutes(elapsed)}</span>
         <span>{run.route && onPlan(run.route.chosen.provider) && run.cost === 0 ? `On your ${PLANS[run.route.chosen.provider]}` : money(run.cost)}</span>
+        {run.tokensIn > 0 && <span title="Text read from the provider's cache costs about a tenth of the usual, on a plan as well">{tokens(run.tokensIn)} tokens read{run.tokensCached ? `, ${Math.round((run.tokensCached / run.tokensIn) * 100)}% from cache` : ""}</span>}
         {run.changed.length > 0 && <span>{run.changed.length} {run.changed.length === 1 ? "file" : "files"} changed</span>}
         <span className="ml-auto flex gap-2">
-          {running && <button className="btn text-ink" disabled={busy} onClick={() => void act(() => api("POST", `/api/runs/${id}/stop`))}><Square className="size-3.5" /> Stop</button>}
           {!running && run.mode === "edit" && run.changed.length > 0 && !run.undone && (
             <button className="btn text-ink" disabled={busy} onClick={() => void act(async () => {
               const r = await api<{ run: Run | null }>("POST", `/api/runs/${id}/undo`);
@@ -181,7 +189,7 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
       {running && !inThread && run.mode !== "ship" && <div className="mt-8"><Steer run={run} onChange={reload} /></div>}
       {!running && repo && run.mode !== "ship" && !run.next && (
         <div className="mt-8 border-t border-line pt-6">
-          <Composer mode="edit" repoId={repo.id} first={run.plan ? "plan" : run.mode === "ask" ? "ask" : "change"} follows={run.plan && run.summary ? run.id : undefined} placeholder={run.plan ? "Change something in the plan" : "Follow up"} disabled={repo.busy ? "Something else is running in this repo. You can send the next request when it finishes." : undefined} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
+          <Composer mode="edit" repoId={repo.id} thread={run.thread} first={run.plan ? "plan" : run.mode === "ask" ? "ask" : "change"} follows={run.plan && run.summary ? run.id : undefined} placeholder={run.plan ? "Change something in the plan" : "Follow up"} disabled={repo.busy ? "Something else is running in this repo. You can send the next request when it finishes." : undefined} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
         </div>
       )}
     </article>
@@ -201,7 +209,7 @@ export function Then({ run, repo, onChange }: { run: Run; repo?: LiveRepo; onCha
   );
   if (!repo) return <>{unfinished}<Err>{error}</Err></>;
   const send = (body: object) => void act(async () => {
-    await api("POST", "/api/runs", { repoId: repo.id, prompt: "", ...body });
+    await api("POST", "/api/runs", { repoId: repo.id, thread: run.thread, prompt: "", ...body });
     onChange();
     go(`/repo/${repo.id}`);
   });

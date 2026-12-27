@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import path from "node:path";
-import { beforeEach, expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
+import { advance, START, startLoop, type Timing } from "../library/game-loop/index.ts";
 import { repos } from "../server/db.ts";
 import { catalogue, LIBRARY, pieces, putBack, shelve, SHELF, takeOut } from "../server/library.ts";
 import { systemFor } from "../server/prompts.ts";
@@ -96,7 +97,91 @@ test("pieces may use each other, and models are told about the library when they
   const r = app({});
   expect(await work(r, { "common/sum/piece.json": about("Adds", { react: "*" }), "common/sum/index.ts": 'import "node:fs"; import x from "react/jsx-runtime"; import { y } from "../other/index.ts";' })).toEqual({ saved: ["sum"], refused: [] });
   expect(systemFor(r, "edit")).toContain("- sum: Adds");
-  expect(systemFor(r, "ask")).not.toContain("common library");
-  expect(systemFor({ ...r, self: true }, "edit")).not.toContain("common library");
+  expect(systemFor(r, "ask")).not.toContain("share a common library");
+  expect(systemFor({ ...r, self: true }, "edit")).not.toContain("share a common library");
   expect((await pieces()).map((p) => p.name)).toContain("dialog");
+});
+
+test("a new library comes with the game loop, and models are told what it's for", async () => {
+  expect((await pieces()).map((p) => p.name)).toContain("game-loop");
+  expect(catalogue()).toMatch(/^- game-loop: .*Phaser has its own loop and doesn't need it\. Exports startLoop\(\{ step, draw, hz = 60, onQuality \}\), which returns a function that stops it, .*\.$/m);
+  expect(existsSync(path.join(LIBRARY, "game-loop/index.ts"))).toBe(true);
+});
+
+/** Plays for some seconds, with frames as long as the level makes them. Returns each change of level. */
+const play = (from: Timing, seconds: number, frame: (level: number) => number) => {
+  const levels: number[] = [];
+  let t = from;
+  for (let at = 0; at < seconds; at += frame(t.level)) {
+    const next = advance(t, frame(t.level), 60);
+    if (next.level !== t.level) levels.push(next.level);
+    t = next;
+  }
+  return { t, levels };
+};
+
+test("the game loop runs one step a frame at 60 Hz, and a long pause can't snowball", () => {
+  let t = START;
+  for (let i = 0; i < 1000; i++) {
+    t = advance(t, 1 / 60, 60);
+    expect(t.steps).toBe(1);
+  }
+  const after = advance(t, 60, 60);
+  expect(after.steps).toBe(6);
+  expect(advance(after, 1 / 60, 60).steps).toBe(1);
+  // A screen twice as fast steps every other frame, and draws halfway between.
+  const half = advance(START, 1 / 120, 60);
+  expect([half.steps, half.alpha]).toEqual([0, 0.5]);
+  expect(advance(half, 1 / 120, 60).steps).toBe(1);
+});
+
+test("the game loop's quality falls on slow frames, recovers, and doesn't flicker", () => {
+  const slow = play(START, 20, () => 1 / 25);
+  expect(slow.levels).toEqual([0.75, 0.5, 0.25, 0]);
+  expect(play(slow.t, 60, () => 1 / 60).levels).toEqual([0.25, 0.5, 0.75, 1]);
+  expect(play(START, 60, () => 1 / 50).levels).toEqual([]);
+  // One hitch isn't a slow game.
+  expect(play(advance(START, 1, 60), 10, () => 1 / 60).levels).toEqual([]);
+  // Full detail is just too much here: it tries again less and less often.
+  const edge = play(START, 600, (level) => (level === 1 ? 1 / 40 : 1 / 60)).levels;
+  expect(new Set(edge)).toEqual(new Set([0.75, 1]));
+  expect(edge.length).toBeLessThan(30);
+});
+
+test("the game loop stops in a hidden tab, resumes without a jump, and leaves nothing behind", () => {
+  const page = Object.assign(new EventTarget(), { hidden: false });
+  let waiting: ((now: number) => void) | null = null;
+  vi.stubGlobal("document", page);
+  vi.stubGlobal("requestAnimationFrame", (f: (now: number) => void) => ((waiting = f), 1));
+  vi.stubGlobal("cancelAnimationFrame", () => (waiting = null));
+  try {
+    const step = vi.fn();
+    const draw = vi.fn();
+    const show = (shown: boolean) => ((page.hidden = !shown), page.dispatchEvent(new Event("visibilitychange")));
+    const stop = startLoop({ step, draw });
+    waiting!(1000);
+    waiting!(1000 + 1000 / 60);
+    expect([step.mock.calls, draw.mock.calls.length]).toEqual([[[1 / 60]], 2]);
+    show(false);
+    expect(waiting).toBeNull();
+    show(true);
+    waiting!(90_000);
+    expect(step).toHaveBeenCalledTimes(1);
+    expect(draw.mock.lastCall![1]).toBe(0);
+    // Stopping from inside a step must not run or draw anything more.
+    step.mockImplementation(stop);
+    waiting!(90_100);
+    expect([step.mock.calls.length, draw.mock.calls.length, waiting]).toEqual([2, 3, null]);
+    show(true);
+    expect(waiting).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a new app's security headers let WebAssembly start, but not eval", async () => {
+  const file = path.resolve(import.meta.dirname, "../templates/base/next.config.ts"); // not a plain import: its types need Next.js
+  const [{ headers }] = await (await import(file)).default.headers();
+  const scripts = headers.find((h: { key: string }) => h.key === "Content-Security-Policy").value.split("; ").find((d: string) => d.startsWith("script-src"));
+  expect(scripts).toBe("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'");
 });

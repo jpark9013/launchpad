@@ -13,7 +13,7 @@ import { pressure, recordSpending } from "./limits.ts";
 import { findModel, priceOf, TRIAGE } from "./models.ts";
 import { onPlan } from "./plans.ts";
 import { difficultyOf, stretch, type Task } from "./router.ts";
-import type { Choice, Kind, Mode, Priority, Provider } from "./types.ts";
+import type { Access, Choice, Kind, Mode, Priority, Provider } from "./types.ts";
 
 export async function askJson<T>(schema: z.ZodType<T>, prompt: string, providers: Provider[], signal?: AbortSignal, media: Media[] = []): Promise<{ value: T; cost: number } | null> {
   const message = { text: prompt, media };
@@ -106,6 +106,17 @@ export function readPriority(prompt: string, mode: Mode, size: Size): { priority
 }
 export const settle = (choice: Choice, prompt: string, mode: Mode, size: Size): { priority: Priority; why: string | null } =>
   choice === "auto" ? readPriority(prompt, mode, size) : { priority: choice, why: null };
+
+const NOT = /\b(?:don'?t|do not|never|not|without|instead of|why|if)\b[^.\n]{0,40}$/i;
+/** Whether the person asks for sign-ups to be opened or closed, which is a setting of Launchpad's and nothing a model can change. Only what's said outright counts. */
+export function askedAccess(prompt: string): Access | null {
+  const said = (re: RegExp) => [...prompt.matchAll(re)].filter((m) => !NOT.test(prompt.slice(0, m.index))).at(-1);
+  const set = said(/\bACCESS_MODE["'`]?\s*(?:=|:|to|as)\s*["'`]?(open|invite)\b/gi) ?? said(/\bACCESS_MODE["'`]?\s+from\s+\S+\s+to\s+["'`]?(open|invite)\b/gi);
+  if (set) return set[1].toLowerCase() as Access;
+  const open = said(/\b(?:remove|drop|disable|get rid of|turn off|stop (?:asking for|requiring)|no longer (?:need|require))\b[^.\n]{0,30}\b(?:invite|invitation)[ -](?:codes?|requirements?|only)\b/gi)
+    ?? said(/\b(?:let|allow)\s+(?:anyone|anybody|everyone|everybody)\b[^.\n]{0,20}\b(?:sign[ -]?up|register|create an? accounts?)\b/gi);
+  return open ? "open" : null;
+}
 
 const OUTPUT = [0, 800, 3000, 9000, 22_000, 45_000];
 export const toTask = (s: { level: number; size: number }, repoTokens: number): Task => ({

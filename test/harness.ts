@@ -58,6 +58,7 @@ else if (what === "pr view" && a.at(-1).includes("headRefOid")) {
   const head = execFileSync("git", ["-C", root + "/" + a[a.indexOf("--repo") + 1] + ".git", "rev-parse", a[2]], { encoding: "utf8" }).trim();
   console.log(JSON.stringify({ state: existsSync(root + "/merged") ? "MERGED" : "OPEN", url: "https://github.com/x/pull/1", title: made[made.indexOf("--title") + 1], headRefOid: head }));
 }
+else if (what === "pr list") console.log("[]");
 else if (what === "pr merge") { appendFileSync(root + "/changed", a.join(" ") + "\\n"); writeFileSync(root + "/merged", ""); }
 else if (what === "pr view") console.log(existsSync(root + "/merged") ? "MERGED" : "OPEN");
 else if (what.startsWith("api repos/") && what.endsWith("/commits/main")) console.log(execFileSync("git", ["-C", root + "/" + a[1].slice(6, -13) + ".git", "rev-parse", "main"], { encoding: "utf8" }).trim());

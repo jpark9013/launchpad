@@ -74,19 +74,22 @@ test("instructions come in blocks, for every app and for one, and are saved whil
   if (!browser) return skip("There's no browser here.");
   const page = await open(1280);
   page.on("dialog", (d) => void d.accept());
-  const saved = async () => (await app.call("GET", "/api/prefs")).json.instructions as { title: string; text: string; on: boolean }[];
+  const saved = async () => (await app.call("GET", "/api/prefs")).json.instructions as { title: string; text: string; on: boolean; for?: string }[];
+  expect((await saved()).map((i) => i.title)).toContain("Debugging"); // set from the start
+  await app.call("PUT", "/api/prefs", { instructions: [] });
   await page.goto(`${app.base}/#/settings`);
-  await page.getByRole("button", { name: /no generic AI look/ }).click();
+  await page.getByRole("button", { name: 'Add "No generic AI look"' }).click();
   await page.getByRole("button", { name: "Add instructions" }).click();
   await page.getByLabel("Name of block 2").fill("Spelling");
   await page.getByLabel("Text of Spelling").fill("Use British spelling.");
+  await page.getByLabel("Who follows Spelling").selectOption("debug");
   // Nothing is cut off: a block is as tall as its text.
   expect(await page.getByLabel("Text of No generic AI look").evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(1);
   await page.getByLabel("Use No generic AI look").uncheck();
   if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "blocks.png") });
   await page.goto(`${app.base}/#/repo/${id}`); // straight away: leaving saves it
   await page.getByRole("tab", { name: "Instructions" }).click();
-  expect(await saved()).toMatchObject([{ title: "No generic AI look", on: false }, { title: "Spelling", text: "Use British spelling.", on: true }]);
+  expect(await saved()).toMatchObject([{ title: "No generic AI look", on: false }, { title: "Spelling", text: "Use British spelling.", on: true, for: "debug" }]);
   await page.getByRole("button", { name: "Add instructions" }).click();
   await page.getByLabel("Text of block 1").fill("Prices are in euros.");
   await page.getByText("Saved", { exact: true }).waitFor();
@@ -113,24 +116,66 @@ test("a run's bar and the progress above it stay in place while the work scrolls
       await page.goto(`${app.base}/#${to}`);
       await page.getByText("Line 79 of").waitFor();
       const gap = await page.evaluate(async () => {
-        const bar = [...document.querySelectorAll<HTMLElement>("[data-scroll] .sticky")].find((e) => [...e.querySelectorAll("button")].some((b) => b.textContent!.includes("Stop")))!;
+        const bar = document.querySelector<HTMLElement>("[data-scroll] [aria-label='Run details']")!;
+        const stops = [...document.querySelectorAll("button")].filter((b) => b.textContent!.trim() === "Stop").map((b) => Boolean(b.closest("[aria-label=Deployment]")));
         const inner = bar.closest<HTMLElement>("[data-scroll]");
         const progress = document.querySelector("[aria-label=Deployment] [aria-label=Progress]")!;
         const box = inner && inner.scrollHeight > inner.clientHeight + 100 && getComputedStyle(inner).overflowY === "auto" ? inner : document.scrollingElement!;
-        box.scrollTop = 600;
+        const target = box === inner ? 600 : Math.max(600, Math.round(bar.getBoundingClientRect().top + box.scrollTop) + 200);
+        box.scrollTop = target;
         await new Promise((r) => setTimeout(r, 200));
         const top = box === inner ? inner.getBoundingClientRect().top + inner.clientTop : 0;
         const at = progress.getBoundingClientRect();
         // On a narrow screen the whole page scrolls, and the progress with it.
-        return { scrolled: box.scrollTop, gap: Math.round(bar.getBoundingClientRect().top - top), outside: !progress.closest("[data-scroll]"), seen: box !== inner || (at.top >= 0 && at.bottom <= top) };
+        return { stops, scrolled: Math.abs(box.scrollTop - target) <= 1, gap: Math.round(bar.getBoundingClientRect().top - top), outside: !progress.closest("[data-scroll]"), seen: box !== inner || (at.top >= 0 && at.bottom <= top) };
       });
-      expect(gap, `${to} at ${width}`).toEqual({ scrolled: 600, gap: 0, outside: true, seen: true });
+      expect(gap, `${to} at ${width}`).toEqual({ stops: [true], scrolled: true, gap: 0, outside: true, seen: true });
       if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `gap-${width}-${to.split("/")[1]}.png`) });
       await page.context().close();
     }
   } finally {
     finish();
   }
+  expect(wrong).toEqual([]);
+});
+
+test("a chat has tabs, and the model can be picked by hand and stays picked", { timeout: patient(60_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const page = await open(1280);
+  await page.goto(`${app.base}/#/repo/${id}`);
+  const how = page.getByLabel("How to choose the model and agents");
+  await page.getByRole("button", { name: "Build", exact: true }).locator("svg").waitFor({ state: "attached" });
+  await how.locator("option", { hasText: "Claude Opus 5.6" }).waitFor({ state: "attached" });
+  expect(await how.locator("optgroup").evaluateAll((g) => g.map((x) => (x as HTMLOptGroupElement).label))).toEqual(["Launchpad picks the model", "Pick it yourself"]);
+  expect(await page.getByLabel("How hard it thinks").count()).toBe(0);
+  await how.selectOption({ label: "Claude Opus 5.6" });
+  await page.getByText("one agent, Claude Opus 5.6").waitFor();
+  await page.getByLabel("How hard it thinks").selectOption("low");
+  await page.getByText(/Claude Opus 5\.6, low effort/).waitFor();
+  // Wide enough to read what's picked, also beside the preview.
+  expect((await how.boundingBox())!.width).toBeGreaterThan(120);
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "model.png") });
+  // A second chat in the same app, with the same model, and back again.
+  await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+  const tabs = page.getByRole("group", { name: "Chats in this app" }).getByRole("button", { pressed: true });
+  expect(await tabs.innerText()).toContain("New chat");
+  expect(await how.inputValue()).toBe("claude|claude-opus-5-6");
+  await page.reload();
+  await page.getByText(/Claude Opus 5\.6, low effort/).waitFor();
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "tabs.png") });
+  await how.selectOption("auto");
+  await page.getByText(/^Will likely use/).waitFor();
+  // Leaving an app's page used to take all of Launchpad down with it.
+  await page.goto(`${app.base}/#/settings`);
+  await page.getByText("Instructions for every app").first().waitFor();
+  const phone = await open(390);
+  await phone.goto(`${app.base}/#/repo/${id}`);
+  await phone.getByLabel("How to choose the model and agents").selectOption({ label: "Claude Sonnet 5.6" });
+  await phone.getByLabel("How hard it thinks").waitFor();
+  expect((await phone.getByLabel("How to choose the model and agents").boundingBox())!.width).toBeGreaterThan(120);
+  expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  if (process.env.SHOTS) await phone.screenshot({ path: path.join(process.env.SHOTS, "model-phone.png") });
+  await Promise.all([page.context().close(), phone.context().close()]);
   expect(wrong).toEqual([]);
 });
 
@@ -183,7 +228,7 @@ test("non-AI apps skip AI settings and the owner sees what the apps share", { ti
   expect(await page.getByRole("tab", { name: "Services" }).count()).toBe(0);
   expect(await page.getByRole("tab", { name: "AI", exact: true }).count()).toBe(0);
   await page.goto(`${app.base}/#/settings`);
-  const library = page.getByText("No app uses it yet");
+  const library = page.getByText("No app uses it yet").first();
   await library.waitFor();
   if (process.env.SHOTS) (await library.scrollIntoViewIfNeeded(), await page.screenshot({ path: path.join(process.env.SHOTS, "library.png") }));
   await page.context().close();
@@ -216,6 +261,16 @@ test("Launchpad can be edited from inside it, and a stopped request has a Contin
   page.on("dialog", (d) => void d.accept());
   if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "own.png") });
   if (process.platform === "darwin") {
+    // Something asked for in another chat broke off: there's no button to release with until that's settled.
+    await page.getByRole("button", { name: "Release it" }).waitFor();
+    const self = repos.all().find((r) => r.self)!;
+    const broke = runs.insert({ ...kept("build", "failed"), id: randomUUID().slice(0, 12), repoId: self.id, thread: randomUUID(), prompt: "Add a sidebar", error: "Claude is at its limit.", stages: ["plan", "build", "check", "commit"], services: undefined });
+    await page.getByText("This request isn't finished").waitFor();
+    expect(await page.getByRole("button", { name: "Release it" }).count()).toBe(0);
+    if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "own-unfinished.png") });
+    await page.getByRole("button", { name: "Leave it out" }).click();
+    await page.getByRole("button", { name: "Release it" }).waitFor();
+    runs.update(broke.id, { thread: undefined, startedAt: 0 });
     await page.getByRole("button", { name: "Release it" }).click();
     await page.getByText("Merging").waitFor();
     await page.getByText("Released.").waitFor();

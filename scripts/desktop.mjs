@@ -58,7 +58,7 @@ await build({
     asar: false,
     npmRebuild: false,
     files: ["desktop/main.mjs", "desktop/running.mjs", "desktop/update.mjs", "server", { from: "release/work/dist", to: "dist" }, "package.json"],
-    extraResources: [{ from: "release/work/node", to: "node" }, { from: "templates", to: "app/templates", filter: ["**/*", "!**/node_modules", "!**/.next", "!**/.data"] }, { from: "library", to: "app/library" }],
+    extraResources: [{ from: "release/work/node", to: "node" }, { from: "templates", to: "app/templates", filter: ["**/*", "!**/node_modules", "!**/.next", "!**/.data"] }, { from: "library", to: "app/library" }, { from: "skills", to: "app/skills" }],
     artifactName: "Launchpad-${version}-${os}-${arch}.${ext}",
     icon: "desktop/icon.png",
     electronLanguages: ["en", "en-US"],

@@ -1,19 +1,13 @@
-import { Plus, Trash2 } from "lucide-react";
+import { Bug, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { has, PRESETS } from "../server/presets.ts";
 import type { Instruction } from "../server/types.ts";
 import { Err } from "./bits.tsx";
 
-export const STYLE = `Frontends must not look machine-made:
-- Take the palette, type and layout from the app's own subject. No purple or blue gradients, glass effects, glowing blobs or emoji as icons.
-- No centered hero over three cards, no pill badge above the headline, no grid of identical rounded boxes. Open on the working tool itself.
-- Plain, specific wording. No slogans, no "seamless", "powerful" or "unlock", no invented numbers or testimonials.
-- Few type sizes with real contrast between them, generous and uneven spacing, one accent color used sparingly.
-- Animation only where it explains a change.`;
-
 const MOST = 20;
 
-/** Separate blocks of standing instructions, each with a name and a switch. Saved as you type. */
-export function Instructions({ value, save, style }: { value: Instruction[]; save: (list: Instruction[]) => Promise<unknown>; style?: boolean }) {
+/** Separate blocks of standing instructions, each with a name, a switch and who it's for. Saved as you type. */
+export function Instructions({ value, save, presets }: { value: Instruction[]; save: (list: Instruction[]) => Promise<unknown>; presets?: boolean }) {
   const [list, setList] = useState(value);
   const [state, setState] = useState<"" | "saving" | "saved">("");
   const [error, setError] = useState("");
@@ -40,7 +34,7 @@ export function Instructions({ value, save, style }: { value: Instruction[]; sav
   useEffect(() => () => send(), []);
 
   const edit = (id: string, patch: Partial<Instruction>, wait?: number) => change(list.map((i) => (i.id === id ? { ...i, ...patch } : i)), wait);
-  const add = (title = "", text = "") => change([...list, { id: crypto.randomUUID().slice(0, 8), title, text, on: true }]);
+  const add = (block: Instruction) => change([...list, block]);
   return (
     <div>
       {list.length > 0 && (
@@ -48,10 +42,17 @@ export function Instructions({ value, save, style }: { value: Instruction[]; sav
           {list.map((i, n) => {
             const name = i.title.trim() || `block ${n + 1}`;
             return (
-              <li key={i.id} className="rounded-lg border border-line bg-panel">
-                <div className="flex items-center gap-1 border-b border-line px-1.5 py-1">
+              <li key={i.id} className="@container rounded-lg border border-line bg-panel">
+                <div className="flex flex-wrap items-center gap-1 border-b border-line px-1.5 py-1">
                   <label className="tool cursor-pointer" title={i.on ? "On. Models follow this." : "Off. Models don't see this."}><input type="checkbox" className="size-4 accent-ink" aria-label={`Use ${name}`} checked={i.on} onChange={(e) => edit(i.id, { on: e.target.checked }, 0)} /></label>
-                  <input className="min-h-9 min-w-0 flex-1 bg-transparent px-1 font-medium placeholder:font-normal placeholder:text-soft" aria-label={`Name of ${name}`} placeholder="Name, such as Style or Data" maxLength={80} value={i.title} onChange={(e) => edit(i.id, { title: e.target.value })} />
+                  <input className="min-h-9 min-w-0 flex-1 basis-40 bg-transparent px-1 font-medium placeholder:font-normal placeholder:text-soft" aria-label={`Name of ${name}`} placeholder="Name, such as Style or Data" maxLength={80} value={i.title} onChange={(e) => edit(i.id, { title: e.target.value })} />
+                  {/* Where there's no room beside the name, it goes on a line of its own under it. */}
+                  <select className="pick @max-md:order-last @max-md:ml-10" aria-label={`Who follows ${name}`} value={i.for ?? ""} onChange={(e) => edit(i.id, { for: (e.target.value || undefined) as Instruction["for"] }, 0)}>
+                    <option value="">Every agent</option>
+                    <option value="build">Building only</option>
+                    <option value="debug">Debugging only</option>
+                    {presets && <option value="game">Games only</option>}
+                  </select>
                   <button type="button" className="tool" aria-label={`Remove ${name}`} title="Remove" onClick={() => (!i.text.trim() || confirm(`Remove ${name}? Its text is deleted.`)) && change(list.filter((x) => x.id !== i.id), 0)}><Trash2 className="size-4" /></button>
                 </div>
                 <textarea className={`block field-sizing-content min-h-20 w-full resize-none bg-transparent px-4 py-3 placeholder:text-soft ${i.on ? "" : "text-soft"}`} rows={3} maxLength={10_000} aria-label={`Text of ${name}`} placeholder="What models should always do, or never do" value={i.text} onChange={(e) => edit(i.id, { text: e.target.value })} />
@@ -61,8 +62,9 @@ export function Instructions({ value, save, style }: { value: Instruction[]; sav
         </ul>
       )}
       <div className={`flex flex-wrap items-center gap-2 ${list.length ? "mt-3" : ""}`}>
-        <button type="button" className="btn" disabled={list.length >= MOST} onClick={() => add()}><Plus className="size-4" /> Add instructions</button>
-        {style && list.length < MOST && !list.some((i) => i.text.includes(STYLE)) && <button type="button" className="btn" onClick={() => add("No generic AI look", STYLE)}>Add "no generic AI look"</button>}
+        <button type="button" className="btn" disabled={list.length >= MOST} onClick={() => add({ id: crypto.randomUUID().slice(0, 8), title: "", text: "", on: true })}><Plus className="size-4" /> Add instructions</button>
+        {!list.some((i) => i.for === "debug") && list.length < MOST && !presets && <button type="button" className="btn" title="Only agents that look into what's broken follow these" onClick={() => add({ id: crypto.randomUUID().slice(0, 8), title: "Debugging", text: "", on: true, for: "debug" })}><Bug className="size-4" /> Add debugging instructions</button>}
+        {presets && list.length < MOST && PRESETS.filter((p) => !has(list, p)).map((p) => <button key={p.id} type="button" className="btn" onClick={() => add(p)}>Add "{p.title}"</button>)}
         <span role="status" className="text-soft">{state === "saving" ? "Saving…" : state === "saved" ? "Saved" : ""}</span>
       </div>
       <div className="mt-2 empty:hidden"><Err>{error}</Err></div>

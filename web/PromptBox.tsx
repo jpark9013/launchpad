@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNod
 import type { Command } from "../server/files.ts";
 import type { Attached } from "../server/types.ts";
 import { api } from "./api.ts";
-import { change, read, remember, sentBefore, uploading, uploads, watch } from "./drafts.ts";
+import { change, read, sent, sentBefore, uploading, uploads, watch } from "./drafts.ts";
 
 /* ---------- What's being written ---------- */
 
@@ -70,8 +70,7 @@ export function useDraft(key: string, fixed: Record<string, string> = {}) {
     empty: !text.trim() && !files.length,
     /** After sending: remembers the words for the up arrow and starts afresh. */
     clear() {
-      if (text.trim()) remember(text.trim());
-      change(key, (d) => ({ ...d, text: "", files: [] }));
+      sent(key, text, files);
     },
   };
 }

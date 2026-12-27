@@ -228,6 +228,30 @@ export async function bringIn(dir: string, branch: string) {
   });
 }
 
+/** Gets main with all of its history. A copy made in a hurry has only the last commit, and nothing older can be merged into that. */
+export async function wholeHistory(dir: string) {
+  const shallow = (await git(dir, ["rev-parse", "--is-shallow-repository"])).trim() === "true";
+  await git(dir, [...credentials, "fetch", "-q", ...(shallow ? ["--unshallow"] : []), "origin", "main"]);
+}
+
+/**
+ * Merges a branch on GitHub into the one here, at exactly that commit. It's always a real merge commit: once that
+ * is on main, GitHub counts the branch's own pull request as merged too. If it can't be, the folder stays as it was.
+ */
+export async function joinIn(dir: string, branch: string, head: string, title: string) {
+  await git(dir, [...credentials, "fetch", "-q", "origin", `refs/heads/${branch}`]);
+  await git(dir, ["cat-file", "-e", `${head}^{commit}`]).catch(() => {
+    throw new Error("Its branch changed on GitHub meanwhile. Try again in a minute.");
+  });
+  const [off] = (await git(dir, ["diff", "--name-only", "-z", "--no-renames", `origin/main...${head}`, "--", ".github"])).split("\0");
+  if (off) throw new Error(`It touches ${off}, which decides what GitHub runs.`);
+  await git(dir, ["merge", "-q", "--no-ff", "-m", `Merge "${title}"`, head], await author(dir)).catch(async (e) => {
+    const files = (await git(dir, ["diff", "--name-only", "-z", "--diff-filter=U"])).split("\0").filter(Boolean);
+    await git(dir, ["merge", "--abort"]).catch(() => {});
+    throw files.length ? new Error(`It changes the same lines as the rest in ${files.join(", ")}.`) : e;
+  });
+}
+
 export async function createPrivateRemote(repo: Repo): Promise<string> {
   const owner = await githubAccount();
   if (!owner) throw new Error("GitHub isn't connected. Sign in to it in Settings.");

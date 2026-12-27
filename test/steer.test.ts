@@ -181,3 +181,33 @@ test("each hosting account shows what's used of what's allowed", { timeout: pati
   writeFileSync(path.join(app.remotes, "billing"), "");
   expect((await of()).github.items).toContainEqual({ name: "Actions credit", used: 6, limit: 12, unit: "$" });
 });
+
+test("the next request in a chat goes on with the same conversation, and one in another chat starts afresh", { timeout: patient(60_000) }, async () => {
+  const dir = gitRepo({ "a.txt": "one\n" });
+  const repo = (await call("POST", "/api/repos", { paths: [dir] })).json.repos[0] as { id: string };
+  const manual = { provider: "claude", model: "claude-sonnet-5-6", effort: "medium" };
+  const heard: { system: string; messages: { role: string; content: unknown }[] }[] = [];
+  const ask = async (prompt: string, file: string, over: object = {}) => {
+    let n = 0;
+    app.script = ({ body }) => (heard.push(structuredClone(body)), n++ ? { text: `Did ${file}.` } : { calls: [{ name: "write_file", input: { path: file, content: prompt } }] });
+    const { run } = await app.runTo({ mode: "edit", repoId: repo.id, prompt, manual, agents: 1, ...over });
+    expect(run).toMatchObject({ state: "succeeded", error: null, changed: [file] });
+    expect(run.tokensCached).toBeGreaterThan(0);
+    return heard.splice(0);
+  };
+  const [first] = await ask("Write the first", "first.txt");
+  expect(first.messages).toHaveLength(1);
+  writeFileSync(path.join(dir, "by-hand.txt"), "x\n"); // what it can't know about
+  const [second] = await ask("Write the second", "second.txt");
+  // All that was said before is still there word for word, or the cache would be lost, and only what's new is added.
+  expect(second.system).toEqual(first.system);
+  expect(second.messages[0]).toEqual(first.messages[0]);
+  expect(second.messages).toHaveLength(5);
+  const added = JSON.stringify(second.messages.at(-1));
+  expect(added).toContain("Write the second");
+  expect(added).toContain("- by-hand.txt");
+  expect(added).not.toContain("first.txt");
+  expect((await ask("Elsewhere", "third.txt", { thread: "0b9f6a52-0000-4000-8000-000000000002" }))[0].messages).toHaveLength(1);
+  // A different effort would empty the cache, so there's nothing to gain from going on.
+  expect((await ask("Harder", "fourth.txt", { manual: { ...manual, effort: "high" } }))[0].messages).toHaveLength(1);
+});

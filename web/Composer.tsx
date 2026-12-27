@@ -1,4 +1,4 @@
-import { ArrowUp, ChevronDown } from "lucide-react";
+import { ArrowUp, ChevronDown, ClipboardList, Hammer, MessageSquare } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { onPlan } from "../server/plans.ts";
 import type { Choice, Effort, Mode, Provider } from "../server/types.ts";
@@ -11,11 +11,13 @@ import { PromptBox, useDraft, type BuiltIn } from "./PromptBox.tsx";
 const PRIORITIES: [Choice, string][] = [["auto", "Auto"], ["balanced", "Balanced"], ["quality", "Best result"], ["cheap", "Lowest cost"], ["fast", "Fastest"]];
 const AIM: Record<Priority, string> = { balanced: "a balance of quality, cost and speed", quality: "the best result", cheap: "the lowest cost", fast: "speed" };
 
+const EFFORTS: Record<Effort, string> = { low: "Low effort", medium: "Medium effort", high: "High effort", xhigh: "Very high effort", max: "Highest effort" };
+
 type Doing = "change" | "plan" | "ask";
-const DOING: Record<Doing, { label: string; go: string; hint: string }> = {
-  change: { label: "Build", go: "Make the change", hint: "Add a dark mode toggle to the header" },
-  plan: { label: "Plan", go: "Make a plan", hint: "Let people share a list with a link. Plan it first." },
-  ask: { label: "Ask", go: "Ask", hint: "How does the scoring work?" },
+const DOING: Record<Doing, { label: string; icon: typeof Hammer; go: string; hint: string }> = {
+  change: { label: "Build", icon: Hammer, go: "Make the change", hint: "Add a dark mode toggle to the header" },
+  plan: { label: "Plan", icon: ClipboardList, go: "Make a plan", hint: "Let people share a list with a link. Plan it first." },
+  ask: { label: "Ask", icon: MessageSquare, go: "Ask", hint: "How does the scoring work?" },
 };
 const COMMANDS: BuiltIn[] = [
   { name: "change", about: "Change the code" },
@@ -27,13 +29,19 @@ const COMMANDS: BuiltIn[] = [
 const REVIEW = "Review the changes in this repo that aren't committed yet, or the latest ones if everything is. Look for bugs, security problems and anything left unfinished. List what you find, worst first, with file and line. If it's sound, say so.";
 
 /** `follows` is the plan this continues; `first` is what it starts out set to. */
-export function Composer({ mode, repoId, disabled, onRun, first = "change", follows, placeholder, ideas, templates, autoFocus }: { mode: "create" | "edit"; repoId?: string; disabled?: string; onRun: (r: Run) => void; first?: Doing; follows?: string; placeholder?: string; ideas?: string[]; templates?: ReactNode; autoFocus?: boolean }) {
-  const draft = useDraft(repoId ? chatKey(repoId) : "new", first === "change" ? {} : { doing: first });
+export function Composer({ mode, repoId, thread, disabled, onRun, first = "change", follows, placeholder, ideas, templates, autoFocus }: { mode: "create" | "edit"; repoId?: string; thread?: string; disabled?: string; onRun: (r: Run) => void; first?: Doing; follows?: string; placeholder?: string; ideas?: string[]; templates?: ReactNode; autoFocus?: boolean }) {
+  const draft = useDraft(repoId ? chatKey(repoId, thread) : "new", first === "change" ? {} : { doing: first });
   const prompt = draft.text;
   const doing = Object.hasOwn(DOING, draft.picks.doing ?? "") ? (draft.picks.doing as Doing) : first;
   const sending = useRef(false);
   const [priority, setPriority] = useState<Choice>("auto");
-  const [manual, setManual] = useState("");
+  // "provider|model|effort", with the effort left empty to have it chosen. It stays for this app until changed.
+  const [manual, setManual] = useState(() => localStorage.getItem(`launchpad-model:${repoId ?? "new"}`) ?? "");
+  const by = (next: string) => {
+    setManual(next);
+    next ? localStorage.setItem(`launchpad-model:${repoId ?? "new"}`, next) : localStorage.removeItem(`launchpad-model:${repoId ?? "new"}`);
+  };
+  const [provider, model, effort] = manual.split("|");
   const [agents, setAgents] = useState("");
   const { access = "", kind = "" } = draft.picks;
   const top = useRef<HTMLDivElement>(null);
@@ -54,35 +62,41 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
   useEffect(() => {
     api<{ priority: Choice }>("GET", "/api/prefs").then((p) => setPriority(p.priority), () => {});
   }, []);
-  const chosen = () => {
-    const [provider, model, effort] = manual.split("|");
-    return { priority, ...(agents ? { agents: Number(agents) } : {}), ...(manual ? { manual: { provider: provider as Provider, model, effort: effort as Effort } } : {}) };
-  };
+  const chosen = () => ({ priority, ...(agents ? { agents: Number(agents) } : {}), ...(manual ? { manual: { provider: provider as Provider, model, ...(effort ? { effort: effort as Effort } : {}) } } : {}) });
   useEffect(() => {
     let live = true;
     const t = setTimeout(() => {
-      api<typeof pick>("POST", "/api/route", { prompt, repoId, mode: actual, ...chosen() }).then((r) => live && setPick(r), () => {});
+      api<typeof pick>("POST", "/api/route", { prompt, repoId, thread, mode: actual, ...chosen() }).then((r) => {
+        if (!live) return;
+        setPick(r);
+        // Its account may have been disconnected since.
+        if (manual && !r.models.some((m) => m.provider === provider && m.id === model)) by("");
+      }, () => {});
     }, 250);
     return () => ((live = false), clearTimeout(t));
-  }, [prompt, repoId, actual, priority, agents, manual]);
+  }, [prompt, repoId, thread, actual, priority, agents, manual]);
 
   const send = async () => {
     if (!ready || sending.current) return;
     sending.current = true; // a second Enter before the first one is answered
-    await act(async () => {
-      // A command typed out in full works the same as the buttons.
-      const [, name, rest = ""] = (mode === "edit" && /^\/(change|plan|ask|review|ship)(?:\s+([\s\S]*))?$/.exec(prompt.trim())) || [];
-      const now: Doing = name === "review" ? "ask" : name && name !== "ship" ? (name as Doing) : doing;
-      const words = name === "review" ? [REVIEW, rest].filter(Boolean).join("\n\n") : name ? rest : prompt;
-      if (name && name !== "review" && name !== "ship" && !rest.trim() && !draft.files.length) return draft.pick({ doing: now }), draft.setText("");
-      const { run } = await api<{ run: Run }>("POST", "/api/runs", name === "ship" ? { mode: "ship", repoId, prompt: "" } : {
-        mode: mode === "create" ? "create" : now === "change" ? "edit" : "ask", repoId, prompt: words, files: draft.ids, ...(now === "plan" && mode === "edit" ? { plan: true } : {}), ...(follows && now === "plan" ? { follows } : {}),
-        ...chosen(), ...(mode === "create" && kind ? { kind } : {}), ...(mode === "create" && access && kind !== "service" ? { access } : {}),
+    try {
+      await act(async () => {
+        // A command typed out in full works the same as the buttons.
+        const [, name, rest = ""] = (mode === "edit" && /^\/(change|plan|ask|review|ship)(?:\s+([\s\S]*))?$/.exec(prompt.trim())) || [];
+        const now: Doing = name === "review" ? "ask" : name && name !== "ship" ? (name as Doing) : doing;
+        const words = name === "review" ? [REVIEW, rest].filter(Boolean).join("\n\n") : name ? rest : prompt;
+        if (name && name !== "review" && name !== "ship" && !rest.trim() && !draft.files.length) return draft.pick({ doing: now }), draft.setText("");
+        if (name === "ship" && (rest.trim() || draft.ids.length)) throw new Error("Send /ship on its own. Send your changes first.");
+        const { run } = await api<{ run: Run }>("POST", "/api/runs", name === "ship" ? { mode: "ship", repoId, thread, prompt: "" } : {
+          mode: mode === "create" ? "create" : now === "change" ? "edit" : "ask", repoId, thread, prompt: words, files: draft.ids, ...(now === "plan" && mode === "edit" ? { plan: true } : {}), ...(follows && now === "plan" ? { follows } : {}),
+          ...chosen(), ...(mode === "create" && kind ? { kind } : {}), ...(mode === "create" && access && kind !== "service" ? { access } : {}),
+        });
+        draft.clear();
+        onRun(run);
       });
-      draft.clear();
-      onRun(run);
-    });
-    sending.current = false;
+    } finally {
+      sending.current = false;
+    }
   };
 
   const route = pick.route;
@@ -105,14 +119,31 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
       >
           {mode === "edit" && (
             <div role="group" aria-label="What to do" className="flex shrink-0 rounded-md bg-sunk p-0.5">
-              {(Object.keys(DOING) as Doing[]).map((d) => (
-                <button key={d} aria-pressed={doing === d} onClick={() => draft.pick({ doing: d })} className="min-h-8 rounded px-2.5 font-medium text-soft @max-sm:px-2 aria-pressed:bg-panel aria-pressed:text-ink">{DOING[d].label}</button>
-              ))}
+              {(Object.keys(DOING) as Doing[]).map((d) => {
+                const { icon: Icon, label } = DOING[d];
+                return <button key={d} aria-pressed={doing === d} onClick={() => draft.pick({ doing: d })} className="flex min-h-8 items-center gap-1.5 rounded px-2.5 font-medium text-soft @max-sm:px-2 aria-pressed:bg-panel aria-pressed:text-ink"><Icon className="size-3.5 @max-sm:hidden" />{label}</button>;
+              })}
             </div>
           )}
-          <select aria-label="How to choose the model and agents" title="Auto decides the model, thinking level and number of agents from what you write" value={priority} onChange={(e) => (setPriority(e.target.value as Choice), setManual(""), setAgents(""))} className="pick">
-            {PRIORITIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          <div className="picks">
+          <select aria-label="How to choose the model and agents" title="Auto decides the model, thinking level and number of agents from what you write. Or pick the model yourself." value={manual ? `${provider}|${model}` : priority} onChange={(e) => {
+            const v = e.target.value;
+            v.includes("|") ? by(`${v}|`) : (setPriority(v as Choice), by(""), setAgents(""));
+          }} className="pick max-w-52">
+            <optgroup label="Launchpad picks the model">{PRIORITIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</optgroup>
+            {(pick.models.length > 0 || manual) && (
+              <optgroup label="Pick it yourself">
+                {pick.models.map((m) => <option key={`${m.provider}|${m.id}`} value={`${m.provider}|${m.id}`}>{m.label}</option>)}
+                {!pick.models.length && <option value={`${provider}|${model}`}>{model}</option>}
+              </optgroup>
+            )}
           </select>
+          {manual && (
+            <select aria-label="How hard it thinks" title="More thinking gets harder work right, and uses more of your plan" value={effort} onChange={(e) => by(`${provider}|${model}|${e.target.value}`)} className="pick">
+              <option value="">Auto effort</option>
+              {(pick.models.find((m) => m.provider === provider && m.id === model)?.efforts ?? (effort ? [effort] : [])).map((e) => <option key={e} value={e}>{EFFORTS[e as Effort]}</option>)}
+            </select>
+          )}
           {mode === "create" && (
             <select aria-label="What to build" title="An always-on program is a bot, scraper or scheduled job. It runs on Fly.io." value={kind} onChange={(e) => draft.pick({ kind: e.target.value })} className="pick">
               <option value="">Any kind</option>
@@ -127,6 +158,7 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
               <option value="open">Anyone can join</option>
             </select>
           )}
+          </div>
           <button className="go" title={goes} disabled={!ready} onClick={() => void send()}>
             <span>{goes}</span> <ArrowUp className="size-4" />
           </button>
@@ -162,17 +194,6 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
               <option value="">Automatic</option>
               <option value="1">One</option>
               {[2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>Team of {n}</option>)}
-            </select>
-          </label>
-          <label className="flex flex-wrap items-center gap-2">
-            Model
-            <select value={manual} onChange={(e) => setManual(e.target.value)} className="min-h-9 rounded-md bg-sunk px-2 font-medium">
-              <option value="">Automatic</option>
-              {pick.models.map((m) => (
-                <optgroup key={m.provider + m.id} label={m.label}>
-                  {m.efforts.map((e) => <option key={e} value={`${m.provider}|${m.id}|${e}`}>{m.label}, {e}</option>)}
-                </optgroup>
-              ))}
             </select>
           </label>
           </div>

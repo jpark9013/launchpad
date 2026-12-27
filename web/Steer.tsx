@@ -3,11 +3,12 @@ import { useState } from "react";
 import type { Note } from "../server/types.ts";
 import { api, useAction, type Run } from "./api.ts";
 import { Err } from "./bits.tsx";
+import { chatKey } from "./drafts.ts";
 import { Files, PromptBox, useDraft } from "./PromptBox.tsx";
 
 /** Adding to a run, or rewording it, while it works. */
 export function Steer({ run, onChange }: { run: Run; onChange: () => unknown }) {
-  const draft = useDraft(`run:${run.id}`);
+  const draft = useDraft(run.repoId ? chatKey(run.repoId, run.thread) : `run:${run.id}`);
   const [rewording, setRewording] = useState(false);
   const { busy, error, act } = useAction();
   if (run.state !== "running" || run.mode === "ship") return null;

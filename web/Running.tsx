@@ -1,4 +1,4 @@
-import { RefreshCw, Square } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { HostUsage, LimitWindow, RunEvent, SignIn, Usage } from "../server/types.ts";
 import { api, minutes, money, useAction, usePoll, type LiveRepo, type Run } from "./api.ts";
@@ -8,6 +8,7 @@ import { stageName } from "./steps.ts";
 import { stepLine } from "./RunView.tsx";
 import { Reviewers } from "./Reviews.tsx";
 import { Steer } from "./Steer.tsx";
+import { Stop } from "./Stop.tsx";
 
 const loading = <p className="text-soft">Loading…</p>;
 
@@ -39,7 +40,6 @@ export function Running({ repos }: { repos: LiveRepo[] }) {
 
 function Going({ run, usage, again }: { run: Going["runs"][number]; usage?: Usage; again: () => Promise<void> }) {
   const [open, setOpen] = useState(false);
-  const { busy, error, act } = useAction();
   const fullest = usage && tightest(usage);
   return (
     <li className="min-w-0 space-y-3 rounded-lg border border-line bg-panel p-4">
@@ -48,7 +48,7 @@ function Going({ run, usage, again }: { run: Going["runs"][number]; usage?: Usag
           <span className="mb-1 block text-sm text-soft">{run.repoName ?? "New app"}</span>
           <a href={`#/run/${run.id}`} className="line-clamp-3 font-semibold break-words hover:underline">{run.prompt || "Ship the current version"}</a>
         </div>
-        <button className="btn shrink-0" disabled={busy} onClick={() => void act(async () => (await api("POST", `/api/runs/${run.id}/stop`), await again()))}><Square className="size-3.5" /> Stop</button>
+        <Stop id={run.id} again={again} />
       </div>
       <p className="flex min-w-0 items-center gap-2"><span className="pulsing size-2 shrink-0 rounded-full bg-ink" /><span className="shrink-0 font-medium">{stageName(run, run.stage ?? "plan")}</span><span className="truncate text-soft">{stepLine(run.step)}</span></p>
       <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-soft">
@@ -57,7 +57,6 @@ function Going({ run, usage, again }: { run: Going["runs"][number]; usage?: Usag
         {run.cost > 0 && <span>{money(run.cost)}</span>}
       </p>
       {usage && (fullest ? <Meter name={`${usage.label}: ${fullest.name}`} percent={fullest.used} detail={resets(fullest)} /> : <p className="text-sm text-soft">{usage.label}: {money(usage.spent ?? 0)} this month, no limit to show</p>)}
-      <Err>{error}</Err>
       {run.mode !== "ship" && (open ? <Steer run={run} onChange={again} /> : <button className="link min-h-9 text-sm font-medium" onClick={() => setOpen(true)}>Add to it or edit it{run.notes?.some((n) => !n.read) ? ` (${run.notes.filter((n) => !n.read).length} not read yet)` : ""}</button>)}
     </li>
   );

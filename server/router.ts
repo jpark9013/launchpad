@@ -21,8 +21,17 @@ export const PRESETS: Record<Priority, { minute: number; prompt: number; floor: 
   fast: { minute: 0.4, prompt: 2, floor: 0.6 },
 };
 
-/** A plan costs nothing per call but has usage limits, so it is priced at a fraction. */
-export const PLAN_WEIGHT = 0.15;
+/**
+ * A plan costs nothing per call but has usage limits, so it is priced at a fraction. At 0.15 the
+ * highest efforts looked nearly free, and 71% of what a Claude plan was used for went to them.
+ */
+export const PLAN_WEIGHT = 0.35;
+
+/** What putting a token into the cache costs, as a multiple of reading it fresh. Claude's plan keeps it for an hour, which is dearer than five minutes. The others charge nothing extra. */
+const CACHE_WRITE: Partial<Record<Provider, number>> = { claude: 1.25, claudeplan: 2 };
+
+/** A conversation about this repo that can still go on: which model has it, and how many tokens it holds. */
+export interface Warm { provider: Provider; model: string; effort: Effort; tokens: number }
 
 export interface Task {
   /** Same scale as Model.ability: at equal values a run succeeds about half the time. */
@@ -59,18 +68,29 @@ export function recordOutcome(model: string, effort: string, difficulty: number,
   ).run(model, effort, bucketOf(difficulty), won ? weight : 0, won ? 0 : weight);
 }
 
-export function estimate(m: Model, effort: Effort, task: Task) {
+export function estimate(m: Model, effort: Effort, task: Task, warm = 0) {
   const out = task.output * THINKING[effort];
   // Fitted to one measured build (10.8 min, 22k tokens out, 2.0M in, part of it wasted on a browser hunt).
-  const turns = 4 + task.output / 400;
+  const turns = 4 + task.output / 400 - (warm ? 2 : 0);
   // Each turn re-reads the conversation from cache; new tokens are the repo context plus its own output.
-  const fresh = 6000 + task.context + out;
-  const reread = turns * (6000 + task.context / 2 + out / 2);
+  // One that goes on has read most of the repo, but carries all it holds through every turn.
+  const [start, read] = warm ? [warm, task.context / 5] : [6000, task.context];
+  const fresh = (warm ? 1000 : start) + read + out;
+  const reread = turns * (start + read / 2 + out / 2);
   const perTurn = priceOf(m, { input: (fresh + reread) / turns, cached: reread / turns, output: out / turns });
-  return { cost: perTurn * turns, minutes: (out / m.speed + turns * 5) / 60 };
+  const write = (((CACHE_WRITE[m.provider] ?? 1) - 1) * fresh * m.price.in) / 1e6;
+  return { cost: perTurn * turns + write, minutes: (out / m.speed + turns * 5) / 60 };
 }
 
-export function rank(task: Task, providers: Provider[], priority: Priority, o: { cap?: number; exclude?: Set<string>; ignoreLimits?: boolean } = {}): Candidate[] {
+interface Options {
+  cap?: number;
+  exclude?: Set<string>;
+  /** Whether the highest effort may be picked. It thinks about three times as long as "high" for a few points more, so only when that was asked for, or when the rest has failed. */
+  top?: boolean;
+  warm?: Warm;
+}
+
+export function rank(task: Task, providers: Provider[], priority: Priority, o: Options & { ignoreLimits?: boolean } = {}): Candidate[] {
   const w = PRESETS[priority];
   const all: Candidate[] = [];
   const limits = new Map(providers.map((p) => [p, o.ignoreLimits ? { factor: 1, full: null } : pressure(p)]));
@@ -79,9 +99,9 @@ export function rank(task: Task, providers: Provider[], priority: Priority, o: {
     if (!limit || limit.full || task.context * 2 > m.context) continue;
     for (const [e, ability] of Object.entries(m.ability)) {
       const effort = e as Effort;
-      if (o.exclude?.has(`${m.id}:${effort}`)) continue;
+      if (o.exclude?.has(`${m.id}:${effort}`) || (effort === "max" && !o.top)) continue;
       const success = learned(m.id, effort, task.difficulty, prior(ability, task.difficulty));
-      const { cost: list, minutes } = estimate(m, effort, task);
+      const { cost: list, minutes } = estimate(m, effort, task, o.warm?.provider === m.provider && o.warm.model === m.id && o.warm.effort === effort ? o.warm.tokens : 0);
       const cost = onPlan(m.provider) ? list * PLAN_WEIGHT : list;
       const price = cost * limit.factor;
       const extraPrompts = (1 - success) / success;
@@ -91,8 +111,10 @@ export function rank(task: Task, providers: Provider[], priority: Priority, o: {
   const affordable = o.cap ? all.filter((c) => onPlan(c.provider) || c.cost <= o.cap!) : all;
   const pool = affordable.length ? affordable : all;
   const reliable = pool.filter((c) => c.success >= w.floor);
-  // Nothing clears the bar: take the most likely to work rather than the cheapest to fail.
-  return reliable.length ? reliable.sort((a, b) => a.score - b.score) : pool.sort((a, b) => b.success - a.success);
+  if (reliable.length) return reliable.sort((a, b) => a.score - b.score);
+  // Nothing clears the bar: stay with those about as likely as the best, but don't pay any price for the last few points.
+  const near = Math.max(...pool.map((c) => c.success)) * 0.85;
+  return pool.sort((a, b) => Number(a.success < near) - Number(b.success < near) || a.score - b.score);
 }
 
 /** What each member of a team of `agents` has to do. The lead splits the work, then joins it up. */
@@ -113,10 +135,11 @@ export function shares(task: Task, agents: number) {
  * reading, and a chance per helper that the pieces don't fit. `parts` is how many pieces could
  * really be done at the same time, so dependent work stays with one agent.
  */
-export function crews(task: Task, parts: number, providers: Provider[], priority: Priority, o: { cap?: number; max?: number; manual?: Manual } = {}): Crew[] {
+export function crews(task: Task, parts: number, providers: Provider[], priority: Priority, o: Options & { max?: number; manual?: Manual } = {}): Crew[] {
   const w = PRESETS[priority];
-  const pick = (t: Task) => (o.manual ? manualOptions(t, o.manual) : rank(t, providers, priority, { cap: o.cap }))[0] as Candidate | undefined;
-  const solo = pick(task);
+  // Helpers start from nothing, so only one agent can go on with a conversation.
+  const pick = (t: Task, warm?: Warm) => (o.manual ? manualOptions(t, o.manual, warm) : rank(t, providers, priority, { cap: o.cap, top: o.top, warm }))[0] as Candidate | undefined;
+  const solo = pick(task, o.warm);
   if (!solo) return [];
   const out: Crew[] = [{ agents: 1, success: solo.success, cost: solo.cost, minutes: solo.minutes, score: solo.score }];
   for (let n = 2; n <= Math.min(parts, o.max ?? 5); n++) {
@@ -151,17 +174,18 @@ export function secondOpinion(builder: { provider: Provider; model: string } | u
 }
 
 export interface Manual { model: string; provider: Provider; effort?: Effort }
-const manualOptions = (task: Task, m: Manual) => rank(task, [m.provider], "balanced", { ignoreLimits: true }).filter((c) => c.model === m.model && (!m.effort || c.effort === m.effort));
+/** With the effort left open, it's chosen as for any model, the highest one aside. */
+const manualOptions = (task: Task, m: Manual, warm?: Warm) => rank(task, [m.provider], "balanced", { ignoreLimits: true, top: m.effort === "max", warm }).filter((c) => c.model === m.model && (!m.effort || c.effort === m.effort));
 
 const money = (n: number) => (n < 0.01 ? "under 1¢" : n < 1 ? `${Math.round(n * 100)}¢` : `$${n.toFixed(2)}`);
 
-export function choose(task: Task, providers: Provider[], priority: Priority, o: { cap?: number; exclude?: Set<string>; manual?: Manual } = {}): Route {
+export function choose(task: Task, providers: Provider[], priority: Priority, o: Options & { manual?: Manual } = {}): Route {
   const ranked = rank(task, providers, priority, { ...o, ignoreLimits: Boolean(o.manual) });
   const full = ranked.length ? null : allFull(providers);
   if (full) throw new Error(full);
   if (!ranked.length) throw new Error("No AI is connected. Sign in to one in Settings.");
   if (o.manual) {
-    const own = manualOptions(task, o.manual);
+    const own = manualOptions(task, o.manual, o.warm);
     if (!own.length) throw new Error("That model can't take this task.");
     return { chosen: own[0], ranked: ranked.slice(0, 6), difficulty: task.difficulty, manual: true, reason: "You picked this model." };
   }
@@ -172,6 +196,7 @@ export function choose(task: Task, providers: Provider[], priority: Priority, o:
     const d = Math.round((next.success - best.success) * 100);
     reason += d > 1 ? ` ${next.label} is ${d} points likelier, but not enough to repay its extra cost and wait.` : d < -1 ? ` ${next.label} is ${-d} points less likely.` : ` ${next.label} is about as likely but costs more overall.`;
   }
+  if (o.warm && o.warm.provider === best.provider && o.warm.model === best.model && o.warm.effort === best.effort) reason += " It still knows this repo from the last request, so it needn't read it again.";
   return { chosen: best, ranked: ranked.slice(0, 6), difficulty: task.difficulty, manual: false, reason };
 }
 
@@ -182,7 +207,7 @@ export function escalate(task: Task, failed: Candidate, tried: Set<string>, prov
   const strongerOnly = new Set(tried);
   for (const m of MODELS) for (const [e, a] of Object.entries(m.ability)) if (a <= ability) strongerOnly.add(`${m.id}:${e}`);
   try {
-    return { task: harder, route: choose(harder, providers, priority, { cap, exclude: strongerOnly }) };
+    return { task: harder, route: choose(harder, providers, priority, { cap, exclude: strongerOnly, top: true }) };
   } catch {
     return null;
   }

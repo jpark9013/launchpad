@@ -1,3 +1,4 @@
+import { SERVICE_ICONS } from "./Marks.tsx";
 import { Ellipsis, Pause, Play, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, useAction, type HostedService, type LiveRepo } from "./api.ts";
@@ -76,7 +77,7 @@ function Remove({ repo, linked, close, remove }: { repo: LiveRepo; linked: Hoste
   const box = useRef<HTMLDialogElement>(null);
   const [which, setWhich] = useState(linked);
   const [name, setName] = useState("");
-  useEffect(() => box.current?.showModal(), []);
+  useEffect(() => void box.current?.showModal(), []);
   const list = which.map((s) => ABOUT[s].label);
   const sure = which.length > 0 && name.trim().toLowerCase() === repo.name.toLowerCase();
   return (
@@ -117,10 +118,11 @@ export function Services({ repo, again }: { repo: LiveRepo; again: () => Promise
       <ul className="mt-4 divide-y divide-line rounded-lg border border-line bg-panel">
         {s.linked.map((x) => {
           const paused = s.paused.includes(x);
+          const Icon = SERVICE_ICONS[x];
           return (
             <li key={x} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
               <span className="min-w-0 flex-1 basis-56">
-                <span className="flex items-center gap-2.5"><Dot state={paused ? "idle" : "ok"} /><span className="font-medium">{ABOUT[x].label}</span><span className="truncate text-soft">{paused ? "paused" : ABOUT[x].name(repo)}</span></span>
+                <span className="flex items-center gap-2.5"><Dot state={paused ? "idle" : "ok"} /><Icon className="size-4 shrink-0" /><span className="font-medium">{ABOUT[x].label}</span><span className="truncate text-soft">{paused ? "paused" : ABOUT[x].name(repo)}</span></span>
                 {paused && <span className="ml-5 block text-sm text-soft">{ABOUT[x].paused}</span>}
               </span>
               <span className="flex gap-2">

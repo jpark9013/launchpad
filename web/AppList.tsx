@@ -3,7 +3,7 @@ import { useState, useSyncExternalStore, type DragEvent } from "react";
 import { api, useAction, type LiveRepo } from "./api.ts";
 import { AppIcon, FolderIcon, IconChoice } from "./AppIcon.tsx";
 import { Dot, Err, repoState } from "./bits.tsx";
-import { chatKey, read, watch } from "./drafts.ts";
+import { hasDraft, watch } from "./drafts.ts";
 
 const DRAG = "application/x-launchpad-app";
 const CLOSED = "launchpad-closed-folders";
@@ -17,8 +17,8 @@ export function Waiting({ n }: { n: number }) {
 }
 /** Something is written in the app's chat and not sent. */
 export function Unsent({ id }: { id: string }) {
-  const { text, files } = useSyncExternalStore(watch, () => read(chatKey(id)));
-  if (!text.trim() && !files.length) return null;
+  const unsent = useSyncExternalStore(watch, () => hasDraft(id));
+  if (!unsent) return null;
   return <span role="img" title="Unsent message" aria-label="Unsent message" className="ml-auto shrink-0 text-soft"><Pencil className="size-3.5" /></span>;
 }
 /** Nothing is offered while a run is still writing. */
