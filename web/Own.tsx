@@ -54,8 +54,8 @@ export function OwnPage({ id, runId, connections, onChange }: { id: string; runI
             <p className="flex items-center gap-2"><Dot state={c.step ? "busy" : c.problem ? "bad" : c.tested ? "ok" : "idle"} />{said}</p>
             {c.problem && <details className="text-sm"><summary className="link">What went wrong</summary><pre className="mt-1 max-h-60 overflow-auto rounded bg-sunk p-2 whitespace-pre-wrap">{c.problem}</pre></details>}
           </div>
-          {c.state === "open" && !c.step && !c.tested && <button className="btn" disabled={busy || repo.busy} title="Takes a few minutes on this Mac, outside the sandbox. A Launchpad window may open and close by itself." onClick={() => send("test")}>{c.problem ? "Test again" : "Test and build it"}</button>}
-          {c.state === "open" && <button className="btn-go" disabled={busy || repo.busy || !c.tested} title={c.tested ? "Merges it and publishes the version on GitHub" : "Available once it's tested and built"} onClick={() => send("release")}><Rocket className="size-4" /> Release it</button>}
+          {c.state === "open" && !c.step && !c.tested && <button className="btn" disabled={busy || joining.busy || repo.busy} title="Takes a few minutes on this Mac, outside the sandbox. A Launchpad window may open and close by itself." onClick={() => send("test")}>{c.problem ? "Test again" : "Test and build it"}</button>}
+          {c.state === "open" && <button className="btn-go" disabled={busy || joining.busy || repo.busy || !c.tested} title={c.tested ? "Merges it and publishes the version on GitHub" : "Available once it's tested and built"} onClick={() => send("release")}><Rocket className="size-4" /> Release it</button>}
         </section>
       )}
       {on && on.others.length > 0 && (

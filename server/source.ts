@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, openSync, readFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, openSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { push } from "./actions.ts";
 import { DATA_DIR, VERSION } from "./config.ts";
@@ -139,6 +139,21 @@ export async function afterRelease(repo: Repo, signal: AbortSignal, waiting: () 
   if ((await change(repo))?.state === "merged") await bringIn(repo.path, `launchpad/${Date.now().toString(36)}`);
 }
 
+/** True only when this exact commit passed testing together with the current GitHub main, and no newer test failed. */
+export const isTested = (
+  state: string,
+  head: string,
+  main: string,
+  build: { head: string; main: string } | null,
+  last: { head: string; only?: "test" | "release" } | null,
+  now: Pick<OwnChange, "step" | "problem">,
+) =>
+  state === "OPEN" &&
+  !now.step &&
+  !(last?.head === head && last.only === "test" && now.problem) &&
+  build?.head === head &&
+  build.main === main;
+
 /** The pull request for what's in the folder, and how far testing or releasing it is. */
 export async function change(repo: Repo): Promise<OwnChange | null> {
   if (!isRepo(repo.path)) return null;
@@ -152,10 +167,12 @@ export async function change(repo: Repo): Promise<OwnChange | null> {
   const m = making();
   const now = m?.head === p.headRefOid ? progress(m) : { step: null, problem: null, version: null, done: false };
   const b = built();
-  // Something else merged since then makes it untested again.
-  const tested = p.state === "OPEN" && !now.step && b?.head === p.headRefOid && b.main === (await gh(["api", `repos/${SOURCE}/commits/main`, "-q", ".sha"])).trim();
+  // Something else merged since then, or a failed re-test, makes it untested again.
+  const maybe = p.state === "OPEN" && !now.step && b?.head === p.headRefOid && !(m?.head === p.headRefOid && m.only === "test" && now.problem);
+  const main = maybe ? (await gh(["api", `repos/${SOURCE}/commits/main`, "-q", ".sha"])).trim() : "";
+  const tested = maybe && isTested(p.state, p.headRefOid, main, b, m, now);
   if (now.done && now.version && newer(now.version, VERSION)) expectRelease();
-  return { state: p.state.toLowerCase() as OwnChange["state"], url: p.url, title: p.title, head: p.headRefOid, ...now, tested, version: now.version ?? (tested ? b.version : null) };
+  return { state: p.state.toLowerCase() as OwnChange["state"], url: p.url, title: p.title, head: p.headRefOid, ...now, tested, version: now.version ?? (tested ? b!.version : null) };
 }
 
 let seen = { at: 0, ready: 0 };
@@ -176,6 +193,8 @@ function publish(repo: Repo, only: "test" | "release", { url, head }: Pick<OwnCh
   if (OS !== "mac") throw new Error("The Mac app is built on a Mac, so test and release this from Launchpad there.");
   if (testing() || releasing()) throw new Error("This is already being tested or released.");
   seen.ready = 0;
+  // Clear any older build before re-testing, so a failure before publish.mjs cleans up can't leave it releasable.
+  if (only === "test") rmSync(BUILT, { recursive: true, force: true });
   // Nothing of this running copy's own: the tests start Launchpads of their own.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("LAUNCHPAD_")));
   const log = openSync(LOG, "w", 0o600);

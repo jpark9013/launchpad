@@ -6,7 +6,7 @@ import { nextVersion, notes, wellFormed } from "../scripts/release.mjs";
 import { repos, runs } from "../server/db.ts";
 import { carriesOn, going, recoverInterrupted, start, stopAll } from "../server/pipeline.ts";
 import { shipAll } from "../server/shipall.ts";
-import { ABOUT, combine, others, progressOf, releasing, stopTesting, testing, testPushed } from "../server/source.ts";
+import { ABOUT, combine, isTested, others, progressOf, releasing, stopTesting, testing, testPushed } from "../server/source.ts";
 import { newer } from "../server/platform.ts";
 import type { Repo, Run, Stage } from "../server/types.ts";
 import { lineOf, outcomeOf, passedOf, servicesOf, stageName, stepsOf, triesToShip } from "../web/steps.ts";
@@ -170,6 +170,19 @@ test("how far a release is can be told from its log alone, and a failure says wh
   expect(progressOf(`${log}== Publishing 1.7.0\n== Published 1.7.0\n`, false)).toEqual({ step: null, version: "1.7.0", done: true, problem: null });
   expect(progressOf("== Merged. Nothing in it needs a new version.\n", false)).toMatchObject({ done: true, version: null, problem: null });
   expect(progressOf(`${log}== Tested 1.7.0\n`, false)).toEqual({ step: null, version: "1.7.0", done: false, problem: null });
+});
+
+test("release is enabled only when this commit passed tests with the current main", () => {
+  const ok = { step: null, problem: null };
+  const build = { head: "h1", main: "m1" };
+  expect(isTested("OPEN", "h1", "m1", build, { head: "h1", only: "test" }, ok)).toBe(true);
+  expect(isTested("OPEN", "h1", "m2", build, { head: "h1", only: "test" }, ok)).toBe(false);
+  expect(isTested("OPEN", "h2", "m1", build, { head: "h2", only: "test" }, ok)).toBe(false);
+  expect(isTested("OPEN", "h1", "m1", null, { head: "h1", only: "test" }, ok)).toBe(false);
+  expect(isTested("MERGED", "h1", "m1", build, { head: "h1", only: "test" }, ok)).toBe(false);
+  expect(isTested("OPEN", "h1", "m1", build, { head: "h1", only: "test" }, { step: "Testing 1.9.0", problem: null })).toBe(false);
+  expect(isTested("OPEN", "h1", "m1", build, { head: "h1", only: "test" }, { step: null, problem: "failed" })).toBe(false);
+  expect(isTested("OPEN", "h1", "m1", build, { head: "h1", only: "release" }, { step: null, problem: "failed" })).toBe(true);
 });
 
 test.skipIf(process.platform !== "darwin")("a pushed change is tested by itself, and more work stops that", async () => {

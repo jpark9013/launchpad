@@ -121,14 +121,15 @@ test("a run's bar and the progress above it stay in place while the work scrolls
         const inner = bar.closest<HTMLElement>("[data-scroll]");
         const progress = document.querySelector("[aria-label=Deployment] [aria-label=Progress]")!;
         const box = inner && inner.scrollHeight > inner.clientHeight + 100 && getComputedStyle(inner).overflowY === "auto" ? inner : document.scrollingElement!;
-        box.scrollTop = 600;
+        const target = box === inner ? 600 : Math.max(600, Math.round(bar.getBoundingClientRect().top + box.scrollTop) + 200);
+        box.scrollTop = target;
         await new Promise((r) => setTimeout(r, 200));
         const top = box === inner ? inner.getBoundingClientRect().top + inner.clientTop : 0;
         const at = progress.getBoundingClientRect();
         // On a narrow screen the whole page scrolls, and the progress with it.
-        return { stops, scrolled: box.scrollTop, gap: Math.round(bar.getBoundingClientRect().top - top), outside: !progress.closest("[data-scroll]"), seen: box !== inner || (at.top >= 0 && at.bottom <= top) };
+        return { stops, scrolled: Math.abs(box.scrollTop - target) <= 1, gap: Math.round(bar.getBoundingClientRect().top - top), outside: !progress.closest("[data-scroll]"), seen: box !== inner || (at.top >= 0 && at.bottom <= top) };
       });
-      expect(gap, `${to} at ${width}`).toEqual({ stops: [true], scrolled: 600, gap: 0, outside: true, seen: true });
+      expect(gap, `${to} at ${width}`).toEqual({ stops: [true], scrolled: true, gap: 0, outside: true, seen: true });
       if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `gap-${width}-${to.split("/")[1]}.png`) });
       await page.context().close();
     }

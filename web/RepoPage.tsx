@@ -135,7 +135,11 @@ export function Chat(props: ChatProps) {
     setTabs({ current, open: ids });
     localStorage.setItem(key, [current, ...ids].join(","));
   };
-  const title = (id: string) => !id ? "Main" : chats.find((c) => c.thread === id)?.title || "New chat";
+  const title = (id: string) => {
+    if (!id) return "Main";
+    const found = chats.find((c) => c.thread === id);
+    return found ? (found.title || "Earlier chat") : "New chat";
+  };
   const hidden = chats.filter((c) => !tabs.open.includes(c.thread));
   const active = runs.find((r) => r.state === "running" && r.mode !== "ship");
   const selected = useRef<HTMLButtonElement>(null);
@@ -156,9 +160,9 @@ export function Chat(props: ChatProps) {
           ))}
         </div>
         <button className="tool shrink-0" title="New chat" aria-label="New chat" onClick={() => choose(crypto.randomUUID())}><Plus className="size-4" /></button>
-        {hidden.length > 0 && <select className="pick ml-auto max-w-24" aria-label="Reopen chat" value="" onChange={(e) => choose(e.target.value)}>
-          <option value="" disabled>History</option>
-          {hidden.map((c) => <option key={c.thread} value={c.thread}>{c.title}</option>)}
+        {hidden.length > 0 && <select className="pick ml-auto max-w-32" aria-label="Reopen chat" value="" onChange={(e) => choose(e.target.value)}>
+          <option value="" disabled>History ({hidden.length})</option>
+          {hidden.map((c) => <option key={c.thread} value={c.thread}>{c.title || "Earlier chat"}</option>)}
         </select>}
       </div>
       <Thread key={tabs.current} {...props} thread={tabs.current || undefined} />
@@ -202,7 +206,7 @@ function Thread({ repo, runs, chats, thread, connections, again }: ChatProps & {
               This folder isn't a git repo. Setting up git lets Launchpad show and undo every change. <button className="link font-medium" onClick={() => void act(async () => (await api("POST", `/api/repos/${repo.id}/git-init`), await again()))}>Set up git</button>
             </p>
           )}
-          {total > shown.length && <button className="link text-soft" disabled={busy} onClick={() => error ? load() : setLimit(limit + 50)}>{busy ? "Loading…" : "Show earlier requests"}</button>}
+          {total > shown.length && <button className="link text-soft" disabled={busy} onClick={() => error ? load() : setLimit(limit + 50)}>{busy ? "Loading…" : `Show ${total - shown.length} earlier`}</button>}
           {!total && <div className="max-w-prose space-y-1">{repo.description && <p>{repo.description}</p>}<p className="text-soft">Ask for a change, a plan, or a question about the code. Everything you ask stays here, and you can go back to any point.</p></div>}
           {shown.map((r) => <Turn key={r.id} run={r} repo={repo} last={r === last} latest={r === runs.find((n) => !onlyShips(n))} again={again} />)}
           <Err>{error}</Err>
