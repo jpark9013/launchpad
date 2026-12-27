@@ -14,7 +14,7 @@ import { Steer } from "./Steer.tsx";
 import { Stop } from "./Stop.tsx";
 import { Share } from "./Share.tsx";
 
-const VERBS: Record<string, string> = { list_files: "Listed files", read_file: "Read", search: "Searched", write_file: "Wrote", edit_file: "Edited", delete_file: "Deleted", run_command: "Ran", check: "Checked with" };
+const VERBS: Record<string, string> = { list_files: "Listed files", read_file: "Read", search: "Searched", write_file: "Wrote", edit_file: "Edited", delete_file: "Deleted", run_command: "Ran", check: "Checked with", web_search: "Searched the web for" };
 
 /** One line for the latest thing a run did. */
 export const stepLine = (e: RunEvent | null) => (e?.type === "tool" ? `${VERBS[e.data.name] ?? e.data.name} ${e.data.detail}` : e?.type === "stage" ? (e.data.stage === "build" ? "Getting started" : (partOf(e.data.stage, e.data.detail) ?? "")) : e?.type === "note" ? "Read what you added" : "");
@@ -115,6 +115,8 @@ function Fold({ label, children, tone }: { label: string; children: React.ReactN
 }
 const Pre = ({ children }: { children: string }) => <pre className="max-h-80 overflow-auto rounded-md bg-sunk p-3 font-mono text-xs whitespace-pre-wrap">{children}</pre>;
 
+const tokens = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1000))}k` : `${(n / 1e6).toFixed(1)}M`);
+
 /** One run in full. `inThread` is the running one inside an app's conversation, which has its own prompt box. */
 export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: LiveRepo; onChange: () => void; inThread?: boolean }) {
   const { data, reload } = usePoll<{ run: Run | null }>(`/api/runs/${id}`, 2500);
@@ -152,6 +154,7 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
         {run.route && <span>{run.team ? `${run.team.length} agents led by ` : ""}{run.route.chosen.label}, {run.route.chosen.effort} effort</span>}
         <span>{minutes(elapsed)}</span>
         <span>{run.route && onPlan(run.route.chosen.provider) && run.cost === 0 ? `On your ${PLANS[run.route.chosen.provider]}` : money(run.cost)}</span>
+        {run.tokensIn > 0 && <span title="Text read from the provider's cache costs about a tenth of the usual, on a plan as well">{tokens(run.tokensIn)} tokens read{run.tokensCached ? `, ${Math.round((run.tokensCached / run.tokensIn) * 100)}% from cache` : ""}</span>}
         {run.changed.length > 0 && <span>{run.changed.length} {run.changed.length === 1 ? "file" : "files"} changed</span>}
         <span className="ml-auto flex gap-2">
           {!running && run.mode === "edit" && run.changed.length > 0 && !run.undone && (

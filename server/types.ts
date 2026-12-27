@@ -132,12 +132,15 @@ export interface OwnFault {
 /** A change to Launchpad made from inside it, waiting to be released. */
 export interface OwnChange { state: "open" | "merged" | "closed"; url: string; title: string; head: string; /** What testing or releasing it is doing now. */ step: string | null; /** This commit is tested and built with main as it is now, so releasing it only changes GitHub. */ tested: boolean; problem: string | null; version: string | null; done: boolean }
 
+/** A request about Launchpad that ended part-way. A release waits until it's finished or left out. */
+export interface Unfinished { id: string; prompt: string; state: "failed" | "cancelled"; error: string | null; at: number }
+
 /** Another pull request to Launchpad that's open beside that one, and what became of those when they were joined. */
 export interface OtherChange { title: string; url: string }
 export interface Joined { joined: string[]; skipped: { title: string; why: string }[] }
 
 /** One block of standing instructions. Models only see it while it's on. */
-export interface Instruction { id: string; title: string; text: string; on: boolean; /** Only for agents that build, or only for ones that look into what's broken. Left out, for both. */ for?: "build" | "debug" }
+export interface Instruction { id: string; title: string; text: string; on: boolean; /** Only for agents that build, only for ones that look into what's broken, or only in games. Left out, for all. */ for?: "build" | "debug" | "game" }
 
 /** How often another model looks an app over, and whether it may change things. 0 hours is off. */
 export interface Review { every: number; does: "suggest" | "change"; paused?: boolean }
@@ -268,6 +271,8 @@ export interface Run {
   cost: number;
   tokensIn: number;
   tokensOut: number;
+  /** The part of tokensIn that was read from the provider's cache, at about a tenth of the price. */
+  tokensCached?: number;
   summary: string | null;
   error: string | null;
   /** Commit holding the working tree as it was before the run. */
@@ -280,6 +285,8 @@ export interface Run {
   /** The run that took over whatever was added too late for this one, or all of it when Launchpad closed. */
   next?: string;
   undone: boolean;
+  /** It ended part-way and the person decided to leave it at that. */
+  dropped?: boolean;
   needs: string[];
   feedback: "good" | "bad" | null;
   url: string | null;

@@ -12,7 +12,6 @@ import { bringIn, changedSince, parseGithub, restore, snapshot, trackedAndNew } 
 import { nearestRegion, recipe, tooBig } from "../server/deploy/recipe.ts";
 import { signInVars } from "../server/google.ts";
 import { editPrompt, systemFor } from "../server/prompts.ts";
-import { practicesFor } from "../server/practices.ts";
 import { scanFiles } from "../server/scan.ts";
 import { slugify } from "../server/triage.ts";
 import type { Instruction, Run } from "../server/types.ts";
@@ -127,6 +126,8 @@ test("instructions start with a set of their own, and ones written before blocks
   expect(forEveryApp()).toEqual(PRESETS);
   expect(inWords(PRESETS)).not.toContain("## Debugging");
   expect(inWords(PRESETS, "debug")).toMatch(/## Games and simulations[\s\S]*## Debugging/);
+  expect(inWords(PRESETS, "build", false)).not.toMatch(/## Games/);
+  expect(inWords(PRESETS, "build", false)).toContain("## Look it up first");
   expect(inWords([{ id: "a", title: "", text: "New work only", on: true, for: "build" }], "debug")).toBe("");
   settings.set("instructions", "Use British spelling.\n");
   expect(forEveryApp()).toEqual([{ id: "first", title: "General", text: "Use British spelling.", on: true }]);
@@ -282,15 +283,7 @@ test("nothing in Launchpad's own source stops an edit to it from being sent", as
   expect(scanFiles(root, await trackedAndNew(root)).map((f) => `${f.file}:${f.line} ${f.what}`)).toEqual([]);
 });
 
-test("local best practices match the request topic and debugging preset checks security", () => {
-  const game = practicesFor("Build a 3D shooter game");
-  expect(game).toContain("3D games and simulations");
-  expect(game).toContain("rapier3d-compat");
-  expect(editPrompt("Build a 3D shooter game", [], game)).toContain("<best_practices>");
-  expect(practicesFor("Fix a typo in the footer")).toBe("");
-  expect(practicesFor("Build a 3D shooter game", { template: null, self: true })).toBe("");
-  const auth = practicesFor("Add a form", { template: "fullstack", self: false });
-  expect(auth).toContain("Accounts, auth and security");
+test("the debugging preset asks for the cause and checks security", () => {
   const debug = PRESETS.find((p) => p.id === "debugging")!;
   expect(debug.for).toBe("debug");
   expect(debug.text).toMatch(/cybersecurity|secret leaks/i);

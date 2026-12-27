@@ -80,7 +80,8 @@ const lines0 = (p: P) => existsSync(path.join(dirs[p], "asked.jsonl"));
 test("the programs are told to refuse everything of their own", async () => {
   await open("claudeplan", gitRepo({ a: "" })).session.send("x");
   const { args } = lines("claudeplan", "asked.jsonl")[0];
-  expect(args[args.indexOf("--tools") + 1]).toBe("");
+  expect(args[args.indexOf("--tools") + 1]).toBe("WebSearch"); // it only searches: no pages, files or commands
+  expect(args[args.indexOf("--allowedTools") + 1]).toBe("mcp__launchpad,WebSearch");
   for (const f of ["--restricted", "--strict-mcp-config", "--disable-slash-commands"]) expect(args).toContain(f);
   const { allow, deny } = sealed("/x", ["mine"]).permissions;
   expect(allow).toEqual(["mcp(launchpad/*)"]);

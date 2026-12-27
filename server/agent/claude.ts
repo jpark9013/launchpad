@@ -24,7 +24,7 @@ export function claudeClient() {
 export class ClaudeSession implements Session {
   private client = claudeClient();
   private messages: Beta[] = [];
-  private o: SessionOptions;
+  o: SessionOptions;
   constructor(o: SessionOptions) {
     this.o = o;
   }

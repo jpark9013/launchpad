@@ -87,8 +87,19 @@ test("a change to Launchpad becomes a pull request, more of it joins that, and i
     expect((await call("POST", "/api/self/release")).json.error).toMatch(/hasn't been tested/);
     rmSync(path.join(remotes, "broken"));
     expect((await call("POST", "/api/self/test")).json).toEqual({ ok: true });
+    app.script = () => ({ error: 400 });
     expect(await until(async () => { const c = await now(); return c.tested && c; })).toMatchObject({ state: "open", version: "1.6.0", problem: null });
     expect(existsSync(path.join(remotes, "merged"))).toBe(false);
+    // Tested, but something asked for in another chat broke off, so there's nothing to release yet.
+    const thread = "0b9f6a52-0000-4000-8000-000000000001";
+    const { run: broke } = await app.runTo({ mode: "edit", repoId: repo.id, thread, prompt: "Add a sidebar", manual: { provider: "claude", model: "claude-opus-5-6" } });
+    const look = async () => (await call("GET", "/api/self/change")).json as { change: OwnChange; left: { id: string; prompt: string }[] };
+    expect(broke.state).toBe("failed");
+    expect(await look()).toMatchObject({ change: { tested: true }, left: [{ id: broke.id, prompt: "Add a sidebar", state: "failed" }] });
+    expect((await call("POST", "/api/self/release")).json.error).toMatch(/isn't finished/);
+    expect(existsSync(path.join(remotes, "merged"))).toBe(false);
+    await call("POST", `/api/runs/${broke.id}/leave`);
+    expect((await look()).left).toEqual([]);
     expect((await call("POST", "/api/self/release")).json).toEqual({ ok: true });
     expect(await until(async () => { const c = await now(); return c.done && c; })).toMatchObject({ state: "merged", version: "1.6.0", problem: null });
     // Exactly the commit that was looked at, and none of the running copy's own settings.

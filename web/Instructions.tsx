@@ -1,13 +1,10 @@
-import { Plus, Trash2 } from "lucide-react";
+import { Bug, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { PRESETS } from "../server/presets.ts";
+import { has, PRESETS } from "../server/presets.ts";
 import type { Instruction } from "../server/types.ts";
 import { Err } from "./bits.tsx";
 
 const MOST = 20;
-const opening = (i: Instruction) => i.text.trim().split("\n")[0].trim();
-/** Whether it's in the list already, even under another name or with changes to the rest of its text. */
-const has = (list: Instruction[], p: Instruction) => list.some((i) => i.id === p.id || i.title.trim() === p.title || opening(i) === opening(p));
 
 /** Separate blocks of standing instructions, each with a name, a switch and who it's for. Saved as you type. */
 export function Instructions({ value, save, presets }: { value: Instruction[]; save: (list: Instruction[]) => Promise<unknown>; presets?: boolean }) {
@@ -54,6 +51,7 @@ export function Instructions({ value, save, presets }: { value: Instruction[]; s
                     <option value="">Every agent</option>
                     <option value="build">Building only</option>
                     <option value="debug">Debugging only</option>
+                    {presets && <option value="game">Games only</option>}
                   </select>
                   <button type="button" className="tool" aria-label={`Remove ${name}`} title="Remove" onClick={() => (!i.text.trim() || confirm(`Remove ${name}? Its text is deleted.`)) && change(list.filter((x) => x.id !== i.id), 0)}><Trash2 className="size-4" /></button>
                 </div>
@@ -65,6 +63,7 @@ export function Instructions({ value, save, presets }: { value: Instruction[]; s
       )}
       <div className={`flex flex-wrap items-center gap-2 ${list.length ? "mt-3" : ""}`}>
         <button type="button" className="btn" disabled={list.length >= MOST} onClick={() => add({ id: crypto.randomUUID().slice(0, 8), title: "", text: "", on: true })}><Plus className="size-4" /> Add instructions</button>
+        {!list.some((i) => i.for === "debug") && list.length < MOST && !presets && <button type="button" className="btn" title="Only agents that look into what's broken follow these" onClick={() => add({ id: crypto.randomUUID().slice(0, 8), title: "Debugging", text: "", on: true, for: "debug" })}><Bug className="size-4" /> Add debugging instructions</button>}
         {presets && list.length < MOST && PRESETS.filter((p) => !has(list, p)).map((p) => <button key={p.id} type="button" className="btn" onClick={() => add(p)}>Add "{p.title}"</button>)}
         <span role="status" className="text-soft">{state === "saving" ? "Saving…" : state === "saved" ? "Saved" : ""}</span>
       </div>

@@ -22,7 +22,7 @@ import { FREE_DAILY, FREE_KEY, freeAi, setDaily, startFreeAi, stopFreeAi } from 
 import { gate, justProved, sessionOf } from "./gate.ts";
 import { googleSignIn, makeEndpoint, setGoogleClient, stopGoogle } from "./google.ts";
 import { iconOf } from "./icon.ts";
-import { forEveryApp } from "./instructions.ts";
+import { addNewPresets, forEveryApp, MOST_BLOCKS, MOST_TEXT } from "./instructions.ts";
 import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
 import { OFF, tend } from "./keeper.ts";
 import { actions, disableActions, stopWatch } from "./actions.ts";
@@ -30,13 +30,13 @@ import { addMcp, mcpServers, pinAll, removeMcp, switchMcp } from "./mcp.ts";
 import { LIBRARY, pieces } from "./library.ts";
 import { modelsFor } from "./models.ts";
 import { readPlan, setBudget, usage } from "./limits.ts";
-import { addNote, bus, busy as running, cancel, editNote, estimateTokens, rate, goBackLive, going, isWeb, recoverInterrupted, resume, staff, start, stopAll, rollback, stopReviews, undo } from "./pipeline.ts";
+import { addNote, bus, busy as running, cancel, editNote, estimateTokens, rate, goBackLive, going, isWeb, recoverInterrupted, resume, staff, start, stopAll, rollback, stopReviews, undo, warmFor } from "./pipeline.ts";
 import { isInside, OS, openEditor, openWith, pickFolder, real } from "./platform.ts";
 import { isEnv, prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
 import { change as changeServices } from "./services.ts";
 import { shipAll } from "./shipall.ts";
-import { alsoOpen, change, combine, combining, release, releasing, source, readyToRelease, test, testing } from "./source.ts";
+import { alsoOpen, change, combine, combining, leaveOut, release, releasing, source, readyToRelease, test, testing, unfinished } from "./source.ts";
 import { preview, refresh, refreshAll, refreshNow, web } from "./tracker.ts";
 import { cancelSignIn, signIn, signInState } from "./signin.ts";
 import { sizeByRules, slugify } from "./triage.ts";
@@ -216,8 +216,8 @@ const readPrefs = () => ({ priority: settings.get<Choice>("priority", "auto"), c
   autoDebug: settings.get("autoDebug", true), instructions: forEveryApp(), review: settings.get<Review>("review", OFF), reviewPaused: settings.get("reviewPaused", false), autoUpdate: settings.get("autoUpdate", true) });
 const ReviewChoice = z.object({ every: z.literal([0, 4, 24, 168]), does: z.enum(["suggest", "change"]), paused: z.boolean().optional() });
 /** Every request carries these, so there's a limit to all of them together. */
-const Blocks = z.array(z.object({ id: z.string().min(1).max(40), title: z.string().trim().max(80), text: z.string().trim().min(1).max(10_000), on: z.boolean(), for: z.enum(["build", "debug"]).optional() })).max(20)
-  .refine((l) => l.reduce((n, i) => n + i.text.length, 0) <= 20_000, "That's more than 20,000 characters in all. Models follow short instructions better, so shorten some or remove a block.");
+const Blocks = z.array(z.object({ id: z.string().min(1).max(40), title: z.string().trim().max(80), text: z.string().trim().min(1).max(10_000), on: z.boolean(), for: z.enum(["build", "debug", "game"]).optional() })).max(MOST_BLOCKS)
+  .refine((l) => l.reduce((n, i) => n + i.text.length, 0) <= MOST_TEXT, "That's more than 20,000 characters in all. Models follow short instructions better, so shorten some or remove a block.");
 app.get("/api/prefs", (c) => c.json(readPrefs()));
 app.put("/api/prefs", async (c) => {
   const p = await body(c, z.object({ priority: PriorityChoice, cap: z.number().min(0.1).max(500).nullable(), maxAgents: z.int().min(1).max(6), parent: z.string().trim().min(1).max(1000),
@@ -248,7 +248,7 @@ const own = () => {
 };
 app.get("/api/self/change", async (c) => {
   const repo = own();
-  return c.json({ change: await change(repo), others: alsoOpen(repo) });
+  return c.json({ change: await change(repo), others: alsoOpen(repo), left: unfinished(repo) });
 });
 app.post("/api/self/:what{test|release|combine}", async (c) => {
   const repo = own();
@@ -285,7 +285,7 @@ const Manual = z.object({ model: z.string(), provider: z.enum(["claude", "openai
 const Agents = z.int().min(1).max(6);
 const sizes = new Map<string, { tokens: number; at: number }>();
 app.post("/api/route", async (c) => {
-  const b = await body(c, z.object({ prompt: z.string().max(100_000), repoId: z.string().optional(), mode: z.enum(["create", "edit", "ask"]), priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional() }));
+  const b = await body(c, z.object({ prompt: z.string().max(100_000), repoId: z.string().optional(), thread: Thread.optional(), mode: z.enum(["create", "edit", "ask"]), priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional() }));
   const providers = await availableProviders();
   const models = modelsFor(providers).map((m) => ({ id: m.id, provider: m.provider, label: m.label, efforts: Object.keys(m.ability) }));
   if (!providers.length) return c.json({ route: null, models });
@@ -303,7 +303,7 @@ app.post("/api/route", async (c) => {
   const { priority, cap } = readPrefs();
   if (providers.includes("chatgpt")) void readPlan();
   try {
-    return c.json({ route: staff(b.prompt, b.mode, size, tokens, providers, { choice: b.priority ?? priority, agents: b.agents, manual: b.manual, cap: cap ?? undefined }).route, models });
+    return c.json({ route: staff(b.prompt, b.mode, size, tokens, providers, { choice: b.priority ?? priority, agents: b.agents, manual: b.manual, cap: cap ?? undefined, warm: b.repoId ? warmFor(theRepo(b.repoId), b.thread, b.mode) : undefined }).route, models });
   } catch (e) {
     return c.json({ route: null, models, problem: (e as Error).message }); // every account is at its limit
   }
@@ -586,6 +586,7 @@ app.post("/api/runs", async (c) => {
 app.post("/api/ship-all", async (c) => c.json(await shipAll((await body(c, z.object({ ids: z.array(z.string()).min(1).max(500) }))).ids)));
 app.get("/api/runs/:id", (c) => c.json({ run: runs.get(c.req.param("id")) ?? null }));
 app.post("/api/runs/:id/continue", (c) => (notJoining(runs.get(c.req.param("id"))?.repoId), c.json({ run: resume(c.req.param("id")) })));
+app.post("/api/runs/:id/leave", (c) => c.json({ run: leaveOut(c.req.param("id")) }));
 app.post("/api/runs/:id/stop", (c) => (cancel(c.req.param("id")), c.json({ ok: true })));
 /** Adding to a run, or changing it, while it works. */
 const Text = z.object({ text: z.string().trim().min(1).max(50_000) });
@@ -658,6 +659,7 @@ app.get("/", home);
 app.use("*", serveStatic({ root: path.relative(process.cwd(), DIST) || "." }));
 app.get("*", home);
 
+addNewPresets();
 void recoverInterrupted();
 void pinAll();
 sweepFiles();

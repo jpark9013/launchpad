@@ -1,5 +1,6 @@
-import { ClipboardList, Database, GitBranch, GitFork, GitPullRequest, Hammer, MessageSquare, Rocket, ShieldCheck, Users } from "lucide-react";
+import { ClipboardList, Database, GitFork, GitPullRequest, Hammer, MessageSquare, Plane, Rocket, ShieldCheck, Users } from "lucide-react";
 import type { Repo, Run } from "../server/types.ts";
+import { GitHubMark, VercelMark } from "./Marks.tsx";
 import { lineOf, passedOf, servicesOf, stepsOf, type StepState } from "./steps.ts";
 
 const LOOK: Record<StepState, string> = {
@@ -19,11 +20,11 @@ const ICONS = {
   Divide: GitFork,
   Team: Users,
   Check: ShieldCheck,
-  GitHub: GitBranch,
+  GitHub: GitHubMark,
   "Pull request": GitPullRequest,
   Neon: Database,
-  Vercel: Rocket,
-  "Fly.io": Rocket,
+  Vercel: VercelMark,
+  "Fly.io": Plane,
   Deploy: Rocket,
 } as const;
 

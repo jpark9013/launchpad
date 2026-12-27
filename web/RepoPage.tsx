@@ -12,6 +12,7 @@ import { DeployStrip } from "./DeployStrip.tsx";
 import { chatKey, read, watch } from "./drafts.ts";
 import { hasModel } from "./Home.tsx";
 import { Instructions } from "./Instructions.tsx";
+import { GitHubMark } from "./Marks.tsx";
 import { AppIcon, IconChoice } from "./AppIcon.tsx";
 import { waiting } from "./AppList.tsx";
 import { AppAi } from "./AppAi.tsx";
@@ -64,7 +65,7 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
           <div className="flex items-center gap-x-4 whitespace-nowrap">
             <span className="flex shrink-0 items-center gap-2 font-medium"><Dot state={state.tone} />{state.label}</span>
             {repo.liveUrl && <a className="link inline-flex min-w-0 items-center gap-1" href={repo.liveUrl} target="_blank" rel="noreferrer"><span className="truncate">{host(repo.liveUrl)}</span> <ExternalLink className="size-3.5 shrink-0" /></a>}
-            {repo.github && <a className="link inline-flex shrink-0 items-center gap-1" href={`https://github.com/${repo.github}`} target="_blank" rel="noreferrer">GitHub <ExternalLink className="size-3.5" /></a>}
+            {repo.github && <a className="link inline-flex shrink-0 items-center gap-1" href={`https://github.com/${repo.github}`} target="_blank" rel="noreferrer"><GitHubMark className="size-3.5" /> GitHub <ExternalLink className="size-3.5" /></a>}
             <span className="min-w-0 truncate text-soft" title={gitLine(repo)}>{gitLine(repo)}</span>
           </div>
         </div>
@@ -143,7 +144,7 @@ export function Chat(props: ChatProps) {
   const hidden = chats.filter((c) => !tabs.open.includes(c.thread));
   const active = runs.find((r) => r.state === "running" && r.mode !== "ship");
   const selected = useRef<HTMLButtonElement>(null);
-  useEffect(() => selected.current?.scrollIntoView({ inline: "nearest", block: "nearest" }), [tabs.current]);
+  useEffect(() => void selected.current?.scrollIntoView({ inline: "nearest", block: "nearest" }), [tabs.current]);
   return (
     <>
       <div className="flex shrink-0 items-center gap-1 border-b border-line px-3">

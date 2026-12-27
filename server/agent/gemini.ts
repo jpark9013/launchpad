@@ -16,7 +16,7 @@ const LEVEL = { low: ThinkingLevel.LOW, medium: ThinkingLevel.MEDIUM, high: Thin
 export class GeminiSession implements Session {
   private client = geminiClient();
   private contents: Content[] = [];
-  private o: SessionOptions;
+  o: SessionOptions;
   constructor(o: SessionOptions) {
     this.o = o;
   }

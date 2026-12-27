@@ -52,6 +52,7 @@ export async function fakes(script: Script, plan: () => object) {
     if (p === "/openai/models") return json({ object: "list", data: [] });
     if (p === "/openai/responses") {
       const t = body.stream ? await next("openai", body.model) : { text: JSON.stringify(plan()) };
+      if ("error" in t && t.error) return json({ error: { type: "insufficient_quota", code: "insufficient_quota", message: "You exceeded your current quota" } }, 400);
       const output = [
         { type: "reasoning", id: `rs_${n}`, summary: [], encrypted_content: "opaque" },
         ...(t.text ? [{ type: "message", id: `msg_${n}`, role: "assistant", status: "completed", content: [{ type: "output_text", text: t.text, annotations: [] }] }] : []),
@@ -64,6 +65,8 @@ export async function fakes(script: Script, plan: () => object) {
     if (/^\/gemini\/v1(beta)?\/models$/.test(p)) return json({ models: [] });
     if (/^\/gemini\/v1(beta)?\/models\/.*:streamGenerateContent$/.test(p)) {
       const t = await next("gemini", p.split("/").at(-1)!.split(":")[0]);
+      // With 429 Google's library would keep trying for a while first.
+      if (t.error) return json({ error: { code: t.error, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded" } }, 400);
       const parts = [...(t.text ? [{ text: t.text }] : []), ...(t.calls ?? []).map((c) => ({ functionCall: { name: c.name, args: c.input }, thoughtSignature: "c2ln" }))];
       return sse([[null, { candidates: [{ content: { role: "model", parts }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 5000, cachedContentTokenCount: 4000, candidatesTokenCount: 200 } }]]);
     }

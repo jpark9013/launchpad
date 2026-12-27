@@ -66,7 +66,8 @@
   .tab { @apply shrink-0 border-b-2 border-transparent pt-2.5 pb-2 font-medium whitespace-nowrap text-soft hover:text-ink focus-visible:-outline-offset-2 aria-selected:border-ink aria-selected:text-ink; }
   .field { @apply min-h-10 w-full rounded-md border border-line bg-panel px-3 py-2 placeholder:text-soft; }
   /* One row at every width: menus give way first, then words give way to icons. */
-  .toolbar { @apply flex shrink-0 items-center gap-1.5 px-3 pb-3; }
+  .toolbar { @apply flex shrink-0 items-center gap-1.5 px-3 pb-3 @max-2xl:flex-wrap; }
+  .picks { @apply flex min-w-0 items-center gap-1.5 @max-2xl:order-last @max-2xl:w-full @max-2xl:flex-wrap; }
   .tool { @apply grid size-9 shrink-0 place-items-center rounded-md hover:bg-sunk; }
   .menu { @apply absolute top-full z-30 mt-1 w-max min-w-44 rounded-md border border-line bg-panel p-1 shadow-lg; }
   .menu > button { @apply flex min-h-9 w-full items-center gap-2.5 rounded px-2.5 text-left hover:bg-sunk disabled:opacity-50; }

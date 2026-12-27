@@ -18,7 +18,7 @@ export class OpenAISession implements Session {
   private client = openaiClient();
   private input: OpenAI.Responses.ResponseInput = [];
   private cacheKey = randomUUID();
-  private o: SessionOptions;
+  o: SessionOptions;
   constructor(o: SessionOptions) {
     this.o = o;
   }

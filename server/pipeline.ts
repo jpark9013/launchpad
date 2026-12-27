@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
-import { AgentError, openSession, type Arrival, type Session } from "./agent/index.ts";
+import { AgentError, forget, goOn, holds, keep, keptFor, openSession, type Arrival, type Kept, type Session } from "./agent/index.ts";
 import { push } from "./actions.ts";
 import { analyze } from "./analyze.ts";
 import { DATA_DIR, endpoints } from "./config.ts";
@@ -21,19 +21,19 @@ import { addCopy, changedSince, commitAll, createPrivateRemote, gh, git, githubA
 import { aiParts, isAiKey, ownerAi, refusal, repair, WHY } from "./guardrail.ts";
 import { getsGoogle, signInVars } from "./google.ts";
 import { cloneDir } from "./platform.ts";
-import { createPrompt, editPrompt, joinPrompt, repairPrompt, splitPrompt, systemFor, takeoverPrompt, withPlan, workerPrompt } from "./prompts.ts";
-import { practicesFor } from "./practices.ts";
+import { createPrompt, editPrompt, joinPrompt, nextPrompt, repairPrompt, splitPrompt, systemFor, takeoverPrompt, withPlan, workerPrompt } from "./prompts.ts";
 import { type Began, putBack, shelve, takeOut } from "./library.ts";
 import { clearFiles, describe, expand, findFiles, mediaOf, placeFiles } from "./files.ts";
 import { limitNotes, noteFailure, readPlan } from "./limits.ts";
-import { choose, crews, escalate, recordOutcome, shares, type Manual, type Task } from "./router.ts";
+import { choose, crews, escalate, recordOutcome, shares, type Manual, type Task, type Warm } from "./router.ts";
 import { runSandboxed, sandboxProblem } from "./sandbox.ts";
 import { installTemplate, restoreGate, writeTemplate } from "./scaffold.ts";
 import { redact, scanFiles } from "./scan.ts";
 import { ABOUT, afterRelease, change, lastRelease, ready, releasing, stopTesting, testPushed } from "./source.ts";
+import { lend } from "./skills.ts";
 import { refresh } from "./tracker.ts";
 import { inFull, inShort, tryOut } from "./tryout.ts";
-import { planApp, settle, sizeEdit, toTask, type Size } from "./triage.ts";
+import { askedAccess, planApp, settle, sizeEdit, toTask, type Size } from "./triage.ts";
 import type { Access, Analysis, Attached, Candidate, Choice, Fault, HostedService, Kind, Live, Mode, Note, Priority, Provider, Repo, Route, Run, RunEvent, Stage, TeamMember } from "./types.ts";
 import { vault } from "./vault.ts";
 import { z } from "zod";
@@ -80,18 +80,20 @@ export const UNWATCHED = 1;
 export const LOOK = 0.5;
 
 /** Every setting for a request, decided in one place: what to optimise for, which model, how hard it thinks, how many agents. */
-export function staff(prompt: string, mode: Mode, size: Size, repoTokens: number, providers: Provider[], o: { choice: Choice; agents?: number; manual?: Manual; cap?: number }): { route: Route; task: Task } {
+export function staff(prompt: string, mode: Mode, size: Size, repoTokens: number, providers: Provider[], o: { choice: Choice; agents?: number; manual?: Manual; cap?: number; warm?: Warm }): { route: Route; task: Task } {
   const { priority, why } = settle(o.choice, prompt, mode, size);
   const task = toTask(mode === "ask" ? { ...size, size: Math.max(1, size.size - 1) } : size, repoTokens);
   const manual = o.manual && providers.includes(o.manual.provider) ? o.manual : undefined;
-  const base = choose(task, providers, priority, { cap: o.cap, manual });
+  // Auto stops short of the highest effort. It's for whoever asks for the best result, and for work that has failed.
+  const top = o.choice === "quality";
+  const base = choose(task, providers, priority, { cap: o.cap, manual, top, warm: o.warm });
   const max = o.agents ?? settings.get("maxAgents", 5);
-  const options = crews(task, o.agents ?? size.parts, providers, priority, { cap: o.agents ? undefined : o.cap, max, manual });
+  const options = crews(task, o.agents ?? size.parts, providers, priority, { cap: o.agents ? undefined : o.cap, max, manual, top, warm: o.warm });
   const best = o.agents ? options.at(-1) : options.toSorted((a, b) => a.score - b.score)[0];
   const agents = o.agents ?? best?.agents ?? 1;
   const [solo, pair] = [options[0], options.find((c) => c.agents === (agents > 1 ? agents : 2))];
   // With a team, the lead is the model that matters most, so that's the one shown.
-  const lead = agents > 1 ? choose(shares(task, agents).lead, providers, priority, { cap: o.cap, manual }) : base;
+  const lead = agents > 1 ? choose(shares(task, agents).lead, providers, priority, { cap: o.cap, manual, top }) : base;
   let reason: string;
   if (agents > 1) {
     const odds = `${Math.round((pair?.success ?? base.chosen.success) * 100)}% likely to finish in one go`;
@@ -103,6 +105,14 @@ export function staff(prompt: string, mode: Mode, size: Size, repoTokens: number
   const held = manual ? "" : limitNotes(providers);
   if (held) reason += ` ${held}`;
   return { task, route: { ...base, chosen: lead.chosen, ranked: base.ranked, reason, priority, priorityWhy: why, agents, crews: options } };
+}
+/** One conversation is kept per chat. */
+const chatOf = (repo: Pick<Repo, "id">, thread?: string) => `${repo.id}:${thread ?? ""}`;
+const asWarm = (k: Kept): Warm => ({ provider: k.route.provider, model: k.route.model, effort: k.route.effort, tokens: holds(k.session) });
+/** What the next request in a chat could go on with, for showing the choice before it's sent. */
+export function warmFor(repo: Repo, thread: string | undefined, mode: Mode): Warm | undefined {
+  const k = keptFor(chatOf(repo, thread), mode === "ask", systemFor(repo, mode, false, false, false, ""));
+  return k ? asWarm(k) : undefined;
 }
 const mins = (m: number) => (m < 1 ? "a minute" : `${Math.round(m)} minutes`);
 
@@ -392,7 +402,7 @@ class Job {
     await commitAll(repo, "Start from the Launchpad template");
     placeFiles(dir, this.files());
 
-    await this.build(repo, plan, 6000, providers, createPrompt(this.request, plan, practicesFor(this.request, repo)));
+    await this.build(repo, plan, 6000, providers, createPrompt(this.request, plan));
     repos.update(repo.id, { analysis: await analyze(dir) });
     await this.ship(repo.id, `Build ${plan.name}`);
   }
@@ -412,8 +422,11 @@ class Job {
     // A review is small by design, so nobody is paid to size it.
     const { size, cost } = this.req.auto === "review" ? { size: { level: 3, size: 2, parts: 1 }, cost: 0 } : await sizeEdit(this.req.prompt, files, repoTokens, providers, this.signal);
     this.spend({ cost, input: 0, output: 0 });
-    const prompt = [editPrompt(this.request, history, practicesFor(this.request, repo)), repo.self && ABOUT, repo.self && lastRelease(), this.req.about].filter(Boolean).join("\n\n");
+    const besides = [repo.self && lastRelease(), this.req.about];
+    const prompt = [editPrompt(this.request, history), repo.self && ABOUT, ...besides].filter(Boolean).join("\n\n");
+    this.last = await this.lastTalk(repo, history, besides);
     placeFiles(repo.path, this.files());
+    if (this.req.mode === "ask" && !this.look) lend(repo);
 
     if (this.req.mode === "ask") {
       const { task, ...first } = await this.begin(repo, size, repoTokens, providers, prompt);
@@ -421,7 +434,8 @@ class Job {
       for (let pool = providers; ; ) {
         this.stage("build", candidate.label);
         try {
-          return void runs.update(this.id, { summary: redact(await session.send(message)) });
+          runs.update(this.id, { summary: redact(await session.send(message)) });
+          return await this.hold(repo, session, candidate);
         } catch (e) {
           this.signal.throwIfAborted();
           await noteFailure(candidate.provider, e as Error);
@@ -434,15 +448,43 @@ class Job {
         }
       }
     }
+    const opened = this.settleAccess(repo);
     const wasDirty = (await git(repo.path, ["status", "--porcelain"])).trim() !== "";
     const passed = await this.build(repo, size, repoTokens, providers, prompt);
-    if (!this.run.changed.length) return this.notice("No files changed.");
+    if (!this.run.changed.length && !(opened && repo.autoShip)) return this.notice("No files changed.");
     if (repo.self) return await this.propose(repo, passed);
     if (!repo.autoShip) return;
     if (repo.paused?.length) return this.notice("This app is paused, so the change stays on this computer. Press Resume on its page, then Ship.", "warn");
     if (!passed) return this.notice("The check is failing, so nothing was committed or shipped.", "warn");
     if (wasDirty && repo.origin === "imported") return this.notice("This repo had uncommitted changes before the run, so I didn't commit. Review the changes, then press Ship.", "warn");
     await this.ship(repo.id, subject(this.run.prompt));
+  }
+
+  /** Who can create an account is a setting here, so when the person's own words ask to change it, that's done here. The next Ship puts it online. */
+  private settleAccess(repo: Repo): boolean {
+    const access = repo.template === "fullstack" && !this.req.auto ? askedAccess(this.run.prompt) : null;
+    if (!access || access === (repo.access ?? "invite")) return false;
+    repos.update(repo.id, { access });
+    this.notice(`${access === "open" ? "Anyone can create an account" : "Only people with the invite code can create an account"} in ${repo.name} once this is online, as you asked. You can change it under Options.`);
+    return true;
+  }
+
+  /** The conversation from the last request in this chat, if this one can go on with it, and what to say to it. */
+  private last: { kept: Kept; message: string } | null = null;
+  private rules = (repo: Repo) => systemFor(repo, this.req.mode, this.req.plan, false, this.debugging, "");
+  private async lastTalk(repo: Repo, history: Run[], besides: (string | false | undefined)[]) {
+    const kept = this.req.auto || !isRepo(repo.path) ? null : keptFor(chatOf(repo, this.run.thread), this.req.mode === "ask", this.rules(repo));
+    if (!kept) return null;
+    const { files } = await changedSince(repo.path, kept.after, `${this.id}-since`);
+    // With this much changed, what it remembers would mislead it more than it saves.
+    if (files.length > 60) return null;
+    return { kept, message: [nextPrompt(this.request, history.filter((r) => r.startedAt > kept.at), files), ...besides].filter(Boolean).join("\n\n") };
+  }
+  /** Keeps the conversation for the next request in this chat. */
+  private async hold(repo: Repo, session: Session, route: Candidate) {
+    if (this.req.auto || !isRepo(repo.path)) return;
+    const after = this.run.after ?? (await snapshot(repo.path, `${this.id}-after`));
+    keep(chatOf(repo, this.run.thread), { session, route, readOnly: this.req.mode === "ask", told: this.rules(repo), after });
   }
 
   /** A fix to Launchpad itself. It reaches every installed copy once released, so that's left to the person. */
@@ -487,6 +529,7 @@ class Job {
     const before = (await this.resumed(repo)) ?? (await snapshot(repo.path, this.id));
     runs.update(this.id, { snapshot: before });
     const began = await this.useLibrary(repo);
+    lend(repo);
     let { task, candidate, session, message, team } = await this.begin(repo, size, repoTokens, providers, prompt);
     let repairs = 0;
     let handovers = 0;
@@ -526,7 +569,9 @@ class Job {
             const after = await changedSince(repo.path, before, `${this.id}-after`);
             runs.update(this.id, { after: after.now, changed: after.files });
           }
-          return await this.shareBack(repo, began), true;
+          await this.shareBack(repo, began);
+          if (!team) await this.hold(repo, session, candidate);
+          return true;
         }
         message = "The check passes. The person added something while it ran."; // the session picks it up
         repairs = 0;
@@ -584,12 +629,19 @@ class Job {
 
   /** Staffs the task. For a team this also does the split, the parallel work and the merge. */
   private async begin(repo: Repo, size: Size, repoTokens: number, providers: Provider[], prompt: string): Promise<{ task: Task; candidate: Candidate; session: Session; message: string; team: number }> {
-    const { task, route } = staff(this.req.prompt, this.req.plan ? "edit" : this.req.mode, size, repoTokens, providers, { choice: this.req.priority ?? settings.get<Choice>("priority", "auto"), agents: this.req.plan ? 1 : this.req.agents, manual: this.req.manual, cap: this.cap() ?? undefined });
+    const { task, route } = staff(this.req.prompt, this.req.plan ? "edit" : this.req.mode, size, repoTokens, providers, { choice: this.req.priority ?? settings.get<Choice>("priority", "auto"), agents: this.req.plan ? 1 : this.req.agents, manual: this.req.manual, cap: this.cap() ?? undefined, warm: this.last ? asWarm(this.last.kept) : undefined });
     if (this.look) route.reason = "A model that didn't build the app looks it over, on a plan you already pay for if there is one.";
     this.chosen = route.priority!;
     runs.update(this.id, { route });
     this.emit("route", route);
     const candidate = route.chosen;
+    const { last } = this;
+    // It's this run's from here on: if it breaks off half-way, nobody should go on with it.
+    forget(chatOf(repo, this.run.thread));
+    if (last && route.agents! < 2 && candidate.provider === last.kept.route.provider && candidate.model === last.kept.route.model && candidate.effort === last.kept.route.effort) {
+      this.notice("It goes on from the last request in this chat, so it needn't read the app again.");
+      return { task, candidate, session: goOn(last.kept, this.opening(repo)), message: last.message, team: 0 };
+    }
     const session = this.session(repo, candidate);
     if (route.agents! < 2) return { task, candidate, session, message: prompt, team: 0 };
     try {
@@ -646,6 +698,7 @@ class Job {
           if (modules) cloneDir(path.join(repo.path, "node_modules"), path.join(dir, "node_modules"));
           placeFiles(dir, this.files());
           if (!repo.self) shelve(dir);
+          lend(repo, dir);
         }
       }
       const results = await Promise.all(members.map(async (m, i) => {
@@ -1219,9 +1272,9 @@ ${log}
     return route.chosen;
   }
 
-  private spend = (s: { cost: number; input: number; output: number }) => {
+  private spend = (s: { cost: number; input: number; cached?: number; output: number }) => {
     const r = this.run;
-    runs.update(this.id, { cost: r.cost + s.cost, tokensIn: r.tokensIn + s.input, tokensOut: r.tokensOut + s.output });
+    runs.update(this.id, { cost: r.cost + s.cost, tokensIn: r.tokensIn + s.input, tokensCached: (r.tokensCached ?? 0) + (s.cached ?? 0), tokensOut: r.tokensOut + s.output });
     // Checked here, not per agent, so a whole team shares one limit.
     if (s.cost && this.overCap()) throw new AgentError(this.capMessage());
   };
@@ -1233,8 +1286,11 @@ ${log}
   }
 
   private session(repo: Repo, c: Candidate, agent?: string): Session {
+    return openSession(c, this.opening(repo, agent));
+  }
+  private opening(repo: Repo, agent?: string): Parameters<typeof openSession>[1] {
     if (this.overCap()) throw new AgentError(this.capMessage());
-    return openSession(c, {
+    return {
       repo,
       system: systemFor(repo, this.req.mode, this.req.plan, this.look, this.debugging),
       readOnly: this.req.mode === "ask",
@@ -1250,7 +1306,7 @@ ${log}
         this.midway = true;
         this.emit("tool", agent ? { ...e, agent } : e);
       },
-    });
+    };
   }
 
   /** "It's still broken" right after a run is a verdict on that run's model. */

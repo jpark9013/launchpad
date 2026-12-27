@@ -21,7 +21,7 @@ export function chatsWith(id?: string) {
 export function Chats({ ids, repos, connections, onChange }: { ids: string[]; repos: LiveRepo[]; connections: Connections; onChange: () => void }) {
   const open = [...new Set(ids)].filter((id) => repos.some((r) => r.id === id)).slice(0, MOST);
   const now = open.join(",");
-  useEffect(() => localStorage.setItem(KEY, now), [now]);
+  useEffect(() => void localStorage.setItem(KEY, now), [now]);
   const others = repos.filter((r) => !open.includes(r.id));
   return (
     <div className="flex h-dvh flex-col max-md:h-[85dvh]">

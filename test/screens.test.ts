@@ -139,6 +139,46 @@ test("a run's bar and the progress above it stay in place while the work scrolls
   expect(wrong).toEqual([]);
 });
 
+test("a chat has tabs, and the model can be picked by hand and stays picked", { timeout: patient(60_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const page = await open(1280);
+  await page.goto(`${app.base}/#/repo/${id}`);
+  const how = page.getByLabel("How to choose the model and agents");
+  await page.getByRole("button", { name: "Build", exact: true }).locator("svg").waitFor({ state: "attached" });
+  await how.locator("option", { hasText: "Claude Opus 5.6" }).waitFor({ state: "attached" });
+  expect(await how.locator("optgroup").evaluateAll((g) => g.map((x) => (x as HTMLOptGroupElement).label))).toEqual(["Launchpad picks the model", "Pick it yourself"]);
+  expect(await page.getByLabel("How hard it thinks").count()).toBe(0);
+  await how.selectOption({ label: "Claude Opus 5.6" });
+  await page.getByText("one agent, Claude Opus 5.6").waitFor();
+  await page.getByLabel("How hard it thinks").selectOption("low");
+  await page.getByText(/Claude Opus 5\.6, low effort/).waitFor();
+  // Wide enough to read what's picked, also beside the preview.
+  expect((await how.boundingBox())!.width).toBeGreaterThan(120);
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "model.png") });
+  // A second chat in the same app, with the same model, and back again.
+  await page.getByRole("button", { name: "New chat", exact: true }).first().click();
+  const tabs = page.getByRole("group", { name: "Chats in this app" }).getByRole("button", { pressed: true });
+  expect(await tabs.innerText()).toContain("New chat");
+  expect(await how.inputValue()).toBe("claude|claude-opus-5-6");
+  await page.reload();
+  await page.getByText(/Claude Opus 5\.6, low effort/).waitFor();
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "tabs.png") });
+  await how.selectOption("auto");
+  await page.getByText(/^Will likely use/).waitFor();
+  // Leaving an app's page used to take all of Launchpad down with it.
+  await page.goto(`${app.base}/#/settings`);
+  await page.getByText("Instructions for every app").first().waitFor();
+  const phone = await open(390);
+  await phone.goto(`${app.base}/#/repo/${id}`);
+  await phone.getByLabel("How to choose the model and agents").selectOption({ label: "Claude Sonnet 5.6" });
+  await phone.getByLabel("How hard it thinks").waitFor();
+  expect((await phone.getByLabel("How to choose the model and agents").boundingBox())!.width).toBeGreaterThan(120);
+  expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  if (process.env.SHOTS) await phone.screenshot({ path: path.join(process.env.SHOTS, "model-phone.png") });
+  await Promise.all([page.context().close(), phone.context().close()]);
+  expect(wrong).toEqual([]);
+});
+
 test("the owner switches free uses on by approving a key", { timeout: patient(60_000) }, async ({ skip }) => {
   if (!browser) return skip("There's no browser here.");
   const other = repos.all().find((r) => r.id !== id)!; // the server under test keeps its data in this test's folder
@@ -188,7 +228,7 @@ test("non-AI apps skip AI settings and the owner sees what the apps share", { ti
   expect(await page.getByRole("tab", { name: "Services" }).count()).toBe(0);
   expect(await page.getByRole("tab", { name: "AI", exact: true }).count()).toBe(0);
   await page.goto(`${app.base}/#/settings`);
-  const library = page.getByText("No app uses it yet");
+  const library = page.getByText("No app uses it yet").first();
   await library.waitFor();
   if (process.env.SHOTS) (await library.scrollIntoViewIfNeeded(), await page.screenshot({ path: path.join(process.env.SHOTS, "library.png") }));
   await page.context().close();
@@ -221,6 +261,16 @@ test("Launchpad can be edited from inside it, and a stopped request has a Contin
   page.on("dialog", (d) => void d.accept());
   if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "own.png") });
   if (process.platform === "darwin") {
+    // Something asked for in another chat broke off: there's no button to release with until that's settled.
+    await page.getByRole("button", { name: "Release it" }).waitFor();
+    const self = repos.all().find((r) => r.self)!;
+    const broke = runs.insert({ ...kept("build", "failed"), id: randomUUID().slice(0, 12), repoId: self.id, thread: randomUUID(), prompt: "Add a sidebar", error: "Claude is at its limit.", stages: ["plan", "build", "check", "commit"], services: undefined });
+    await page.getByText("This request isn't finished").waitFor();
+    expect(await page.getByRole("button", { name: "Release it" }).count()).toBe(0);
+    if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "own-unfinished.png") });
+    await page.getByRole("button", { name: "Leave it out" }).click();
+    await page.getByRole("button", { name: "Release it" }).waitFor();
+    runs.update(broke.id, { thread: undefined, startedAt: 0 });
     await page.getByRole("button", { name: "Release it" }).click();
     await page.getByText("Merging").waitFor();
     await page.getByText("Released.").waitFor();
