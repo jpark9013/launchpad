@@ -330,5 +330,19 @@ export type FreeAi = { waiting: boolean; error: string | null } & ({ on: false }
   monthly: boolean;
 });
 
+/** The endpoint that signs people in with Google for every app. */
+export interface GoogleSignIn {
+  /** The address Google has to be told. */
+  callback: string;
+  /** The Google client in use, once there is one. */
+  client: string | null;
+  /** Opens a sign-in with no app behind it. */
+  tryIt: string | null;
+  /** The apps online with the button. */
+  apps: string[];
+  /** Apps with accounts, made before the button came with them. */
+  without: string[];
+}
+
 /** Something in the common library. */
 export interface Piece { name: string; about: string; usedBy: string[] }

@@ -33,6 +33,8 @@ In **Settings**. Each sign-in opens the service's own page in your browser; if t
 
 **Claude and Google plans** work through those companies' own programs, Claude Code and Antigravity. Launchpad downloads a fixed version of each when you first sign in, and you sign in to that program on its maker's page. Launchpad never sees the sign-in. Each program runs in an empty folder with its own tools for files and commands switched off or refused, and works on your app only through Launchpad's, which are sandboxed and can't open `.env` files. If you already use Claude Code here, that sign-in is found and shared. Which Gemini models you get depends on your Google plan.
 
+**Google sign-in** puts "Continue with Google" in your apps with accounts. Google lets nobody make the credentials for that by program, so Launchpad has you do it once instead of for every app. It puts a small endpoint on your Vercel ([templates/google-sign-in](templates/google-sign-in)), you make a Google client for its address, and all your apps sign people in through it. You can switch to another client in Settings without shipping anything. An app gets the button the next time you ship it. One made before this came with new apps needs a request on its page first.
+
 **Google Chrome or Microsoft Edge**, if installed, is what Launchpad tries your live apps out with. Without either, it can still tell when an app goes down, but not when a button in it stops working.
 
 **Appearance**, at the top of Settings, has light and dark themes, text size and the button color.
@@ -199,6 +201,7 @@ What isn't there: importing a folder, opening files in an editor, updating itsel
 - **On Windows** the sandbox works by changing folder permissions, so runs in different repos take turns. The first run asks an administrator to approve setting it up.
 - **Sign-ins** go through each service's own command-line tool, downloaded at a fixed version and checked against a known hash if you don't have it. Launchpad never sees a password.
 - **Generated apps** share the same sign-in code but not data: each has its own users, database and keys. They come with security headers, rate-limited sign-in and sign-up, a honeypot, and invite-only sign-up by default.
+- **Google sign-in** stores nothing at the endpoint the apps share. Each app has credentials that only work for its own address, and what it gets back about a person can't be used by another. An invite-only app still asks newcomers for the code. Google's client secret is kept only on your Vercel. When you turn it off, Launchpad keeps the address until no app sends people there, because whoever took it over could sign in as anyone.
 
 Limits: there's no email service, so generated apps can't verify addresses or reset passwords. Sandboxed commands can reach other servers on your computer and local network.
 

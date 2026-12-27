@@ -10,7 +10,7 @@ export interface Turn {
 export type Script = (turn: { provider: string; model: string; body: any; n: number }) => Turn | Promise<Turn>;
 
 export async function fakes(script: Script, plan: () => object) {
-  const seen = { requests: [] as { path: string; method: string; body: any }[], uploads: new Map<string, string>(), env: {} as Record<string, string>, fly: { apps: ["taken"], secrets: {} as Record<string, string | null>, state: "started", events: [] as object[], image: () => undefined as string | undefined, auth: new Set<string>() }, gone: [] as string[], power: [] as string[], limits: {} as Record<string, string>, siteHeaders: { "content-type": "text/html" } as Record<string, string>, site: {} as Record<string, [number, string]>, envTargets: [] as any[], deploys: [] as any[], online: "", promoted: [] as string[], models: [] as string[], openrouter: { limit: 5 as number | null, left: 5 } };
+  const seen = { requests: [] as { path: string; method: string; body: any }[], uploads: new Map<string, string>(), env: {} as Record<string, string>, fly: { apps: ["taken"], secrets: {} as Record<string, string | null>, state: "started", events: [] as object[], image: () => undefined as string | undefined, auth: new Set<string>() }, gone: [] as string[], power: [] as string[], limits: {} as Record<string, string>, siteHeaders: { "content-type": "text/html" } as Record<string, string>, site: {} as Record<string, [number, string]>, envTargets: [] as any[], deploys: [] as any[], online: "", named: true, promoted: [] as string[], models: [] as string[], openrouter: { limit: 5 as number | null, left: 5 } };
   let n = 0;
   let failBuilds = 0;
   const read = async (q: IncomingMessage) => {
@@ -103,22 +103,25 @@ export async function fakes(script: Script, plan: () => object) {
     if (p === "/vercel/v9/projects/prj_1") return json({ id: "prj_1", name: "app", lastAliasRequest: seen.promoted.length ? { jobStatus: "succeeded", toDeploymentId: seen.promoted.at(-1) } : null });
     if (/^\/vercel\/v10\/projects\/prj_1\/promote\//.test(p)) return seen.promoted.push((seen.online = p.split("/").at(-1)!)), json({}, 201);
     if (p.startsWith("/vercel/v13/deployments/127.0.0.1")) return seen.online ? json({ id: seen.online, readyState: "READY", createdAt: 1, meta: seen.deploys[Number(seen.online.slice(4)) - 1]?.meta }) : json({ error: { message: "not found" } }, 404);
-    if (p === "/vercel/v9/projects/prj_1/domains") return json({ domains: [{ name: `127.0.0.1:${(server.address() as any).port}`, verified: true }] });
+    if (p === "/vercel/v9/projects/prj_1/domains") return json({ domains: seen.named ? [{ name: `127.0.0.1:${(server.address() as any).port}`, verified: true }] : [] });
     if (p === "/vercel/v10/projects/prj_1/env") {
       if (q.method === "GET") return json({ envs: Object.keys(seen.env).map((key) => ({ id: key, key, target: ["production"] })) });
       seen.envTargets.push(...body.map((e: any) => [e.key, e.type, e.target]));
       for (const e of body) seen.env[e.key] = e.value;
       return json({ created: [], failed: [] }, 201);
     }
+    if (p.startsWith("/vercel/v9/projects/prj_1/env/") && q.method === "DELETE") return delete seen.env[p.split("/").at(-1)!], json({});
     if (p === "/vercel/v2/files") {
       if (createHash("sha1").update(raw).digest("hex") !== q.headers["x-vercel-digest"]) return json({ error: { message: "bad digest" } }, 400);
       seen.uploads.set(q.headers["x-vercel-digest"] as string, raw.toString("latin1"));
       return json({ urls: [] });
     }
-    if (p === "/vercel/v13/deployments") return seen.deploys.push(body), json({ id: `dpl_${seen.deploys.length}`, url: "x.vercel.app", readyState: "QUEUED" });
+    if (p === "/vercel/v13/deployments") return (seen.named = true), seen.deploys.push(body), json({ id: `dpl_${seen.deploys.length}`, url: "x.vercel.app", readyState: "QUEUED" });
     if (/^\/vercel\/v13\/deployments\/dpl_/.test(p)) return failBuilds > 0 ? (failBuilds--, json({ readyState: "ERROR", errorMessage: "Build failed: module not found" })) : ((seen.online = p.split("/").at(-1)!), json({ readyState: "READY", alias: [] }));
     if (/events$/.test(p)) return json([{ created: 1, type: "stdout", text: "Installing…" }]);
     if (p === "/vercel/v6/deployments") return json({ deployments: seen.deploys.map((_, i) => ({ uid: `dpl_${i + 1}`, url: "x.vercel.app", readyState: "READY", target: "production", created: Date.now() })) });
+    if (p === "/google/token") return json({ error: new URLSearchParams(raw.toString()).get("client_secret") === "right-secret" ? "invalid_grant" : "invalid_client" }, 400);
+    if (p === "/api/authorize") return s.writeHead(302, { location: `https://accounts.google.com/?client_id=${seen.env.GOOGLE_CLIENT_ID}` }).end();
     // The "live site"
     if (seen.site[p]) return s.writeHead(seen.site[p][0], seen.site[p][1].startsWith("<") ? seen.siteHeaders : { "content-type": "application/json" }).end(seen.site[p][1]);
     if (p === "/") return s.writeHead(200, seen.siteHeaders).end("ok");

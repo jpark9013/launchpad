@@ -4,6 +4,7 @@ import type { Service, SignIn } from "../server/types.ts";
 import { Appearance } from "./Appearance.tsx";
 import { api, useAction, WEB, type Choice, type Connections } from "./api.ts";
 import { Devices } from "./Devices.tsx";
+import { Google } from "./Google.tsx";
 import { hasModel } from "./Home.tsx";
 import { anchor, Dot, Err, Page, Section } from "./bits.tsx";
 import { Library } from "./Library.tsx";
@@ -53,6 +54,7 @@ export function SettingsPage({ connections: c, reload }: { connections: Connecti
         {list(["github", "vercel", "neon", "fly"])}
         {keyed.length > 0 && <Fold title="Use a key instead" note="If a sign-in doesn't work for you">{list(keyed, true)}</Fold>}
       </Section>
+      <Google c={c} />
       {WEB && <Appearance />}
       {WEB && <Devices />}
       <Always />
@@ -70,7 +72,7 @@ export function SettingsPage({ connections: c, reload }: { connections: Connecti
 }
 
 const SECTIONS = [
-  ...(WEB ? [] : ["Appearance"]), "AI models", "Getting online", ...(WEB ? ["Appearance", "Sign-in and devices"] : []),
+  ...(WEB ? [] : ["Appearance"]), "AI models", "Getting online", "Google sign-in", ...(WEB ? ["Appearance", "Sign-in and devices"] : []),
   "Instructions for every app", "Common library", "Working by itself", "Local checks", "Tools for every AI", "How each run is set up", "Launchpad itself", ...(WEB ? [] : ["Updates"]),
 ];
 /** Titles too long for a list. */

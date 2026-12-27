@@ -19,6 +19,7 @@ import { noteFault } from "./faults.ts";
 import { forEveryApp, inWords } from "./instructions.ts";
 import { addCopy, changedSince, commitAll, createPrivateRemote, gh, git, githubAccount, goTo, initRepo, isIgnored, isRepo, mergeCopies, removeCopy, remoteOf, restore, snapshot, trackedAndNew, assertNoLeaks } from "./git.ts";
 import { aiParts, isAiKey, ownerAi, refusal, repair, WHY } from "./guardrail.ts";
+import { getsGoogle, signInVars } from "./google.ts";
 import { cloneDir } from "./platform.ts";
 import { createPrompt, editPrompt, joinPrompt, repairPrompt, splitPrompt, systemFor, takeoverPrompt, withPlan, workerPrompt } from "./prompts.ts";
 import { type Began, putBack, shelve, takeOut } from "./library.ts";
@@ -799,8 +800,14 @@ class Job {
       if (!vault.has(scope, "INVITE_CODE")) vault.set(scope, "INVITE_CODE", randomBytes(9).toString("base64url"));
       vault.set(scope, "ACCESS_MODE", repo.access ?? "invite");
       const domain = await vercel.productionDomain(project.id);
-      if (domain) vault.set(scope, "BETTER_AUTH_URL", `${endpoints.liveScheme}://${domain}`);
+      const origin = domain && `${endpoints.liveScheme}://${domain}`;
+      if (origin) vault.set(scope, "BETTER_AUTH_URL", origin);
+      for (const [name, value] of Object.entries(signInVars(repo, origin))) {
+        if (value) vault.set(scope, name, value);
+        else if (vault.has(scope, name)) (await vercel.removeEnv(project.id, name), vault.delete(scope, name));
+      }
     }
+    const nameless = repo.template === "fullstack" && !vault.has(scope, "BETTER_AUTH_URL");
     // Vercel keeps this one so that nobody can read it back, and no copy stays here: with it, the owner could decrypt visitors' AI keys.
     if (isWeb(repo)) {
       if (vault.has(scope, "AI_COOKIE_SECRET")) vault.delete(scope, "AI_COOKIE_SECRET");
@@ -822,6 +829,8 @@ class Job {
       }
       return { ...result, live: { host: "vercel" as const, ref: (d.id ?? d.uid)! } };
     });
+    // Vercel may give out the address only with the first deploy, and Google sign-in goes with the address.
+    if (nameless && getsGoogle(repo) && (await vercel.productionDomain(project.id))) await this.deploy(repos.get(repo.id)!, framework, rootDirectory, github);
   }
 
   /** For programs that have to keep running: one small machine on Fly.io, with the repo's own secrets and nothing else. */

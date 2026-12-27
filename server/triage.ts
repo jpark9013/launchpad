@@ -149,7 +149,7 @@ export async function planApp(prompt: string, providers: Provider[], signal?: Ab
   const r = await askJson(
     Plan,
     `Plan an app from this request.${kind ? ` The person has settled that kind is "${kind}".` : ""}
-kind web: a Next.js app on Vercel, used mostly from a phone. If backend is true it gets Postgres plus ready-made email and password accounts.
+kind web: a Next.js app on Vercel, used mostly from a phone. If backend is true it gets Postgres plus ready-made accounts, with email and password and with Google.
 kind service: one always-on Node program on Fly.io with a small disk for SQLite and a public page showing whether it works. backend is false. List the account keys it can't work without, such as a bot token, under secrets.
 Prefer no backend when the app works from public data or can keep its state in the browser on one device. "View it from my phone" alone does not need a backend.
 Prefer free data sources that need no key.

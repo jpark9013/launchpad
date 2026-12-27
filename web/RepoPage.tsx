@@ -189,7 +189,7 @@ function Turn({ run: r, repo, last, again }: { run: Run; repo: LiveRepo; last: b
   );
 }
 
-const MANAGED = new Set(["DATABASE_URL", "DATABASE_URL_UNPOOLED", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "ACCESS_MODE", "INVITE_CODE", "AI_COOKIE_SECRET", "AI_FREE_KEY", "AI_FREE_DAILY"]);
+const MANAGED = new Set(["DATABASE_URL", "DATABASE_URL_UNPOOLED", "BETTER_AUTH_SECRET", "BETTER_AUTH_URL", "ACCESS_MODE", "INVITE_CODE", "SIGN_IN_URL", "SIGN_IN_ID", "SIGN_IN_SECRET", "AI_COOKIE_SECRET", "AI_FREE_KEY", "AI_FREE_DAILY"]);
 
 function Secrets({ repo, names, again }: { repo: LiveRepo; names: string[]; again: () => Promise<void> }) {
   const [name, setName] = useState("");

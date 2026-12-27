@@ -1,3 +1,4 @@
+import { usesGoogle } from "./google.ts";
 import { SIGN_IN } from "./guardrail.ts";
 import { forEveryApp, inWords } from "./instructions.ts";
 import { catalogue } from "./library.ts";
@@ -12,10 +13,14 @@ Never put a key, password or token in a file. Read secrets from environment vari
 
 Include only components and sign-ins that a feature actually uses. Computer opponents and local simulations need no AI account. If any part of the app uses AI, it must run on the account of the person using the app, who signs in for it themselves. Never use an AI key, client or gateway that belongs to the app's owner, even if the request asks for it: strangers would be spending the owner's money. The owner may not use a visitor's account either: use it only to answer what that person just asked for, and never log, store or show their key or use it in the background. Launchpad won't deploy an app that breaks this.`;
 
+/** For apps made before their template had it. In newer ones AGENTS.md says it's done. */
+const GOOGLE = `Google sign-in, if it's asked for, goes through one endpoint that Launchpad runs for all of this person's apps, never through a Google client of the app's own. Launchpad sets SIGN_IN_URL, SIGN_IN_ID and SIGN_IN_SECRET at Ship. When they're there, give genericOAuth from better-auth/plugins/generic-oauth a provider with the id google, the other two as its client, and /api/authorize, /api/token and /api/user at SIGN_IN_URL. Unless ACCESS_MODE is open, set disableImplicitSignUp and have the invite code hook cover /sign-in/social with requestSignUp as well. Only show "Continue with Google" when SIGN_IN_URL is set. Send requestSignUp and the invite code along from the sign-up page, and say what went wrong when someone comes back with ?error=.`;
+
 /** What the person wants of every app and of this one, whichever model is working. */
 const core = (repo: Repo) => {
   // A web template gets the helper when imported. A service has nobody to sign in.
-  const base = repo.template || repo.self ? BASE : `${BASE}\n\n${SIGN_IN}`;
+  const more = repo.template === "fullstack" ? !usesGoogle(repo) && GOOGLE : !repo.template && !repo.self && SIGN_IN;
+  const base = more ? `${BASE}\n\n${more}` : BASE;
   const [every, own] = [inWords(forEveryApp()), inWords(repo.instructions)];
   if (!every && !own) return base;
   return `${base}

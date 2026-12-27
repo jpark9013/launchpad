@@ -3,6 +3,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
+import { createServer as createEndpoint } from "node:http";
 import { createServer } from "node:net";
 
 const fullstack = existsSync("db/schema.ts");
@@ -14,6 +15,9 @@ const port = await new Promise((resolve) => {
 });
 const base = `http://localhost:${port}`;
 const invite = randomBytes(6).toString("hex");
+// Stands in for the endpoint the apps share for Google sign-in, and answers with someone nobody invited.
+const endpoint = createEndpoint((q, s) => s.setHeader("content-type", "application/json").end(JSON.stringify(q.url === "/api/token" ? { access_token: "check", token_type: "Bearer" } : { id: "check", name: "Check", email: "google@example.com", email_verified: true })));
+await new Promise((resolve) => endpoint.listen(0, "127.0.0.1", resolve));
 // Never touch a real database from the check.
 const { DATABASE_URL: _ignored, AI_FREE_DAILY: _off, ...clean } = process.env;
 const env = {
@@ -26,6 +30,9 @@ const env = {
   ACCESS_MODE: "invite",
   INVITE_CODE: invite,
   CHATGPT_CLIENT_ID: "oaiapp_check",
+  SIGN_IN_URL: `http://127.0.0.1:${endpoint.address().port}`,
+  SIGN_IN_ID: "check",
+  SIGN_IN_SECRET: "check",
 };
 
 function step(name, args) {
@@ -96,6 +103,26 @@ try {
     if (signedIn.status >= 400) throw new Error(`GET / while signed in returned ${signedIn.status}`);
     const session = await (await get("/api/auth/get-session", { headers: { cookie } })).json();
     if (!session?.user) throw new Error("no session after sign-up");
+
+    /** Where someone ends up after Google, or the status if the app doesn't send them there. */
+    const google = async (requestSignUp, code = "") => {
+      const start = await get("/api/auth/sign-in/social", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: base, "x-invite-code": code },
+        body: JSON.stringify({ provider: "google", requestSignUp, callbackURL: "/", errorCallbackURL: "/sign-in" }),
+      });
+      const { url } = start.ok ? await start.json() : {};
+      if (!url?.startsWith(env.SIGN_IN_URL)) return start.status;
+      const cookie = start.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+      return (await get(`/api/auth/callback/google?code=check&state=${new URL(url).searchParams.get("state")}`, { headers: { cookie } })).headers.get("location");
+    };
+    const uninvited = await google(false);
+    // A status means the app has no Google sign-in, or a Google client of its own.
+    if (typeof uninvited !== "number") {
+      if (!uninvited.includes("signup_disabled") || (await google(true, "wrong-code")) !== 403) throw new Error("Google sign-in makes accounts without the invite code. In lib/auth.ts, set disableImplicitSignUp and have the invite code hook cover /sign-in/social with requestSignUp.");
+      const invited = await google(true, invite);
+      if (invited !== "/") throw new Error(`Google sign-up with an invite ended at ${invited}`);
+    }
   }
   console.log("\nCHECK PASSED");
 } catch (e) {
@@ -103,5 +130,6 @@ try {
   console.error(log.slice(-4000));
 } finally {
   server.kill();
+  endpoint.close();
   rmSync(".data/check", { recursive: true, force: true });
 }
