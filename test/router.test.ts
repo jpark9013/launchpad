@@ -5,9 +5,10 @@ import { allFull, limitNotes, pressure, recordSpending, setBudget, setWindows } 
 import { MODELS, priceOf, findModel } from "../server/models.ts";
 import { choose, difficultyOf, escalate, rank, recordOutcome, secondOpinion, type Task } from "../server/router.ts";
 import { sizeByRules, toTask } from "../server/triage.ts";
-import type { Provider } from "../server/types.ts";
+import type { Provider, Run, Stage } from "../server/types.ts";
 import type { LiveRepo } from "../web/api.ts";
 import { change, chatKey, read, remember, sentBefore } from "../web/drafts.ts";
+import { addedTo, lineOf, outcomeOf, passedOf, stepsOf, stripRun } from "../web/steps.ts";
 
 const all: Provider[] = ["claude", "openai", "gemini"];
 const ability = (c: { model: string; provider: Provider; effort: string }) => findModel(c.provider, c.model).ability[c.effort as "high"]!;
@@ -164,4 +165,46 @@ test("a folder's + lists every app, ticks its own and says which folder others a
   for (const other of [exchange, loose, orphan]) expect(other).not.toContain("checked");
   expect(exchange).toContain("in Simulators");
   expect(orphan).not.toContain("in Removed");
+});
+
+const EDIT: Stage[] = ["plan", "build", "check"];
+const SHIP: Stage[] = ["commit", "hosting", "deploy", "live"];
+const made = (id: string, mode: Run["mode"], state: Run["state"], over: Partial<Run> = {}) => ({ id, mode, state, stages: mode === "ask" ? ["plan", "build"] : mode === "ship" ? SHIP : EDIT, stage: null, changed: [], needs: [], ...over }) as unknown as Run;
+
+test("the strip over an app shows a question only while it's being answered", () => {
+  const ship = made("ship", "ship", "succeeded", { stage: "live" });
+  const ask = made("ask", "ask", "running", { stage: "build" });
+  const answered = { ...ask, state: "succeeded" as const };
+  const edit = made("edit", "edit", "succeeded", { stage: "check" });
+  expect(stripRun([ask, ship])).toBe(ask);
+  expect(stripRun([ask, ship], ask)).toBe(ask);
+  for (const shown of [stripRun([answered, ship]), stripRun([answered, ship], answered), stripRun([ask, ship], ask, answered), stripRun([edit, ship])]) expect(shown).toBe(ship);
+  expect(stripRun([ask, edit, ship], edit)).toBe(edit); // the one being looked at
+  expect(stripRun([answered])).toBeUndefined();
+
+  const steps = (run: Run) => stepsOf(run, passedOf(run)).map((s) => `${s.name} ${s.state}`);
+  expect(steps(ask)).toEqual(["Size it up done", "Answer now"]);
+  expect(steps({ ...ask, plan: true })).toEqual(["Size it up done", "Write the plan now"]);
+  expect(lineOf(ask) || outcomeOf(ask).said).toBe("Working");
+});
+
+test("what was added to a run stays with it when it ends", () => {
+  const note = (id: string, kind: "add" | "edit", read = true) => ({ id, kind, text: id, at: 0, read });
+  const run = made("run", "edit", "running", { notes: [note("one", "add"), note("reworded", "edit"), note("two", "add", false)] });
+  expect(addedTo(run)).toEqual([]); // its own view shows them
+  for (const state of ["succeeded", "failed", "cancelled"] as const) expect(addedTo({ ...run, state }).map((n) => n.id)).toEqual(["one", "two"]);
+  expect(addedTo(made("old", "edit", "succeeded"))).toEqual([]);
+});
+
+test("Flow shows an icon inside each step circle while keeping state colours", async () => {
+  const { Flow } = await import("../web/Flow.tsx");
+  const run = made("flow", "edit", "running", { stages: ["plan", "build", "check", "commit", "live"], stage: "check", passed: ["plan", "build", "check"], services: ["github", "vercel"] });
+  const html = renderToStaticMarkup(createElement(Flow, { run }));
+  expect(html).toContain("border-ok text-ok"); // done
+  expect(html).toContain("border-go bg-go text-go-ink pulsing"); // now
+  expect(html).toContain("border-line text-soft"); // todo
+  // One icon SVG per step circle, without the curved-edge vector-effect marker that screens.test.ts checks.
+  const icons = html.match(/<span aria-hidden="true" class="grid size-7[^"]*"><svg/g) ?? [];
+  expect(icons).toHaveLength(5);
+  expect(renderToStaticMarkup(createElement(Flow, { run: { ...run, state: "failed" } }))).toContain("border-bad bg-bad text-panel");
 });

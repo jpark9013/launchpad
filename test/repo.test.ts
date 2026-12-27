@@ -1,7 +1,8 @@
 import { settings } from "../server/db.ts";
 import { AI_BUTTON, AI_FILES, aiParts } from "../server/guardrail.ts";
 import { restoreGate, writeTemplate } from "../server/scaffold.ts";
-import { forEveryApp } from "../server/instructions.ts";
+import { forEveryApp, inWords } from "../server/instructions.ts";
+import { PRESETS } from "../server/presets.ts";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, utimesSync } from "node:fs";
 import path from "node:path";
@@ -10,9 +11,11 @@ import { analyze } from "../server/analyze.ts";
 import { bringIn, changedSince, parseGithub, restore, snapshot, trackedAndNew } from "../server/git.ts";
 import { nearestRegion, recipe, tooBig } from "../server/deploy/recipe.ts";
 import { signInVars } from "../server/google.ts";
-import { systemFor } from "../server/prompts.ts";
+import { editPrompt, systemFor } from "../server/prompts.ts";
+import { practicesFor } from "../server/practices.ts";
 import { scanFiles } from "../server/scan.ts";
 import { slugify } from "../server/triage.ts";
+import type { Instruction, Run } from "../server/types.ts";
 import { vault } from "../server/vault.ts";
 import endpoint from "../templates/google-sign-in/api/[step].mjs";
 import { kept, split, USUAL } from "../web/split.ts";
@@ -120,12 +123,40 @@ test("a generated program can't ask for an expensive machine", () => {
   for (const [a, b] of [["256mb", "8gb"], ["256mb", "4096"], ['cpu_kind = "shared"', 'cpu_kind = "performance"'], ["cpus = 1", 'size = "performance-2x"'], ["cpus = 1", "cpus = 8"], ["1gb", "500gb"], ["min_machines_running = 1", "min_machines_running = 5"]]) expect(tooBig(template.replace(a, b)), b).not.toBeNull();
   expect([480, 300, 0, -60, -330, -540, -600].map(nearestRegion)).toEqual(["sjc", "iad", "lhr", "fra", "sin", "nrt", "sin"]);
 });
-test("instructions written as one text before blocks existed become the first block", () => {
-  expect(forEveryApp()).toEqual([]);
+test("instructions start with a set of their own, and ones written before blocks existed become the first block", () => {
+  expect(forEveryApp()).toEqual(PRESETS);
+  expect(inWords(PRESETS)).not.toContain("## Debugging");
+  expect(inWords(PRESETS, "debug")).toMatch(/## Games and simulations[\s\S]*## Debugging/);
+  expect(inWords([{ id: "a", title: "", text: "New work only", on: true, for: "build" }], "debug")).toBe("");
   settings.set("instructions", "Use British spelling.\n");
   expect(forEveryApp()).toEqual([{ id: "first", title: "General", text: "Use British spelling.", on: true }]);
   settings.set("instructionBlocks", []);
   expect(forEveryApp()).toEqual([]); // removed means removed
+});
+
+test("a block can be for building or debugging only, for every app and for one", () => {
+  const block = (text: string, work?: Instruction["for"]): Instruction => ({ id: text, title: "", text, on: true, for: work });
+  settings.set("instructionBlocks", [block("every both"), block("every build", "build"), block("every debug", "debug")]);
+  onTestFinished(() => settings.set("instructionBlocks", []));
+  const r = repo("/x", { instructions: [block("own both"), block("own build", "build"), block("own debug", "debug")] });
+  const told = (debugging?: boolean) => systemFor(r, "edit", false, false, debugging).match(/\b(every|own) (both|build|debug)$/gm);
+  expect(told()).toEqual(["every both", "every build", "own both", "own build"]);
+  expect(told(true)).toEqual(["every both", "every debug", "own both", "own debug"]);
+});
+test("later models hear of everything the person asked, also what was added on the way or stopped", () => {
+  const run = (prompt: string, over: Partial<Run> = {}) => ({ prompt, mode: "edit", state: "succeeded", summary: `did ${prompt}`, error: null, ...over }) as Run;
+  const note = (kind: "add" | "edit", text: string) => ({ id: text, kind, text, at: 0, read: true });
+  const newest = [
+    run("stopped one", { state: "cancelled", summary: null }), run("failed one", { state: "failed", summary: null, error: "no model left" }),
+    ...Array.from({ length: 6 }, () => [run("ship it", { mode: "ship" }), run("look it over", { mode: "ask", auto: "review" })]).flat(),
+    run("a menu", { summary: "m".repeat(9000), notes: [note("add", `make it blue ${"x".repeat(500)}`), note("edit", "reworded")] }), run("a title"), run("too long ago"),
+  ];
+  const said = editPrompt("next", newest);
+  expect(said.match(/(?<=- Asked: )(a \w+|\w+ \w+)/g)).toEqual(["a title", "a menu", "look it", "failed one", "stopped one"]);
+  expect(said).toMatch(/Asked: a menu Added while it ran: make it blue x{387}\n/);
+  expect(said).not.toMatch(/reworded|ship it/);
+  expect(said).toContain("Asked: failed one\n  Outcome: no model left\n- Asked: stopped one\n  Outcome: stopped before it finished\n");
+  expect(editPrompt("next", newest.slice(-3))).toContain("m".repeat(8000)); // the last answer, in full
 });
 
 test("a game gets no AI sign-in, and only an AI feature brings in the managed files", () => {
@@ -249,4 +280,19 @@ test("work done while its pull request was merged goes on from the new main", as
 test("nothing in Launchpad's own source stops an edit to it from being sent", async () => {
   const root = path.resolve(import.meta.dirname, "..");
   expect(scanFiles(root, await trackedAndNew(root)).map((f) => `${f.file}:${f.line} ${f.what}`)).toEqual([]);
+});
+
+test("local best practices match the request topic and debugging preset checks security", () => {
+  const game = practicesFor("Build a 3D shooter game");
+  expect(game).toContain("3D games and simulations");
+  expect(game).toContain("rapier3d-compat");
+  expect(editPrompt("Build a 3D shooter game", [], game)).toContain("<best_practices>");
+  expect(practicesFor("Fix a typo in the footer")).toBe("");
+  expect(practicesFor("Build a 3D shooter game", { template: null, self: true })).toBe("");
+  const auth = practicesFor("Add a form", { template: "fullstack", self: false });
+  expect(auth).toContain("Accounts, auth and security");
+  const debug = PRESETS.find((p) => p.id === "debugging")!;
+  expect(debug.for).toBe("debug");
+  expect(debug.text).toMatch(/cybersecurity|secret leaks/i);
+  expect(debug.text).toMatch(/npm audit/);
 });

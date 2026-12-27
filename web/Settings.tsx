@@ -118,8 +118,8 @@ function Always() {
   const save = (patch: Partial<Habits>) => void act(async () => setP(await api<Habits>("PUT", "/api/prefs", patch)));
   return (
     <>
-      <Section title="Instructions for every app" note="Every model follows these, in apps you have now and ones you make later. Give each subject a block of its own, and switch off what you don't need for now. A request wins where the two conflict. Each app can have more of its own, under Instructions on its page.">
-        {p ? <Instructions style value={p.instructions} save={(instructions) => api("PUT", "/api/prefs", { instructions })} /> : wait}
+      <Section title="Instructions for every app" note="Agents that build and agents that debug both follow these, in apps you have now and ones you make later. Give each subject a block of its own. You can keep a block to building or to debugging, make it about one kind of app, such as games, or switch it off for now. A request wins over them where they conflict. Each app can have more of its own, under Instructions on its page.">
+        {p ? <Instructions presets value={p.instructions} save={(instructions) => api("PUT", "/api/prefs", { instructions })} /> : wait}
       </Section>
       <Library />
       <Section title="Working by itself">

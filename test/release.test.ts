@@ -5,14 +5,17 @@ import { expect, test, vi } from "vitest";
 import { nextVersion, notes, wellFormed } from "../scripts/release.mjs";
 import { repos, runs } from "../server/db.ts";
 import { carriesOn, going, recoverInterrupted, start, stopAll } from "../server/pipeline.ts";
-import { ABOUT, progressOf, releasing, stopTesting, testing, testPushed } from "../server/source.ts";
+import { shipAll } from "../server/shipall.ts";
+import { ABOUT, combine, others, progressOf, releasing, stopTesting, testing, testPushed } from "../server/source.ts";
 import { newer } from "../server/platform.ts";
-import type { Run, Stage } from "../server/types.ts";
+import type { Repo, Run, Stage } from "../server/types.ts";
 import { lineOf, outcomeOf, passedOf, servicesOf, stageName, stepsOf, triesToShip } from "../web/steps.ts";
 import { gitRepo, put, repo, sh, tmp } from "./helpers.ts";
 
 /** Every run waits here first, and then ends without asking a model or the network for anything. */
 const door = vi.hoisted(() => ({ open: () => {}, shut: Promise.resolve() }));
+/** Stands in for GitHub's tool. The test that needs it writes the file, and until then every question fails. */
+const GH = vi.hoisted(() => (process.env.LAUNCHPAD_GH = `${process.env.LAUNCHPAD_DATA}/gh.mjs`));
 vi.mock("../server/sandbox.ts", async (real) => ({ ...(await real<object>()), sandboxProblem: () => door.shut.then(() => "Not in this test.") }));
 
 test("versions follow the commit messages", () => {
@@ -240,4 +243,94 @@ test.skipIf(process.platform !== "darwin")("a change is tested together with wha
   const fixed = commit(own, { "a.txt": "both\n" });
   expect(sh(own, "merge-base", fixed, theirs).trim()).toBe(theirs);
   expect(go(fixed)).toMatch(/== Tested\n$/);
+});
+
+test("everything ready is shipped side by side, and what can't go says why without holding up the rest", async () => {
+  door.shut = new Promise((r) => (door.open = r));
+  const add = (id: string, over: Partial<Repo> = {}) => repos.insert(repo(gitRepo({ "a.txt": "1" }), { id, name: id, ...over })).id;
+  const fine = [add("one"), add("two"), add("three")];
+  start({ mode: "ask", repoId: add("working"), prompt: "Look", agents: 1 });
+  add("resting", { paused: ["vercel"] });
+  add("plain", { path: tmp() });
+  add("Launchpad", { self: true });
+  const { started, failed } = await shipAll(["working", ...fine, "resting", "one", "plain", "Launchpad", "gone"]);
+  expect(started).toEqual(fine);
+  expect(going()).toBe(4);
+  for (const id of fine) expect(runs.forRepo(id)).toMatchObject([{ mode: "ship", state: "running" }]);
+  expect(Object.fromEntries(failed.map((f) => [f.name, f.error]))).toEqual({
+    working: expect.stringMatching(/already has a run/), resting: expect.stringMatching(/is paused/), plain: expect.stringMatching(/isn't a git repo/),
+    Launchpad: expect.stringMatching(/Sign in to GitHub/), "An app": expect.stringMatching(/no longer tracked/),
+  });
+  door.open();
+  await vi.waitFor(() => expect(going()).toBe(0));
+});
+
+test("other pull requests are joined into one that has all their commits, and what clashes or isn't one's own stays out", { timeout: 60_000 }, async () => {
+  const remote = gitRepo({ "app.js": "old\n", ".gitignore": "node_modules\n", "scripts/publish.mjs": 'console.log("== Testing"); setInterval(() => {}, 1000);' });
+  const file = path.join(path.dirname(GH), "pulls.json");
+  put(path.dirname(GH), { "gh.mjs": `import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+const a = process.argv.slice(2), what = a.slice(0, 2).join(" "), made = ${JSON.stringify(`${file}.made`)};
+if (what === "api user") console.log("tester");
+else if (what === "pr list") console.log(readFileSync(${JSON.stringify(file)}, "utf8"));
+else if (what === "pr create") { writeFileSync(made, JSON.stringify(a), { flag: "wx" }); console.log("https://github.com/x/pull/9"); }
+else if (what === "pr view" && existsSync(made)) console.log(JSON.stringify({ state: "OPEN", url: "https://github.com/x/pull/9", title: "t", headRefOid: execFileSync("git", ["-C", ${JSON.stringify(remote)}, "rev-parse", a[2]], { encoding: "utf8" }).trim() }));
+else { console.error("no pull requests found"); process.exit(1); }
+` });
+  const pull = (number: number, title: string, files: Record<string, string>, over = {}) => {
+    sh(remote, "checkout", "-q", "-b", `b${number}`, "main");
+    put(remote, files);
+    sh(remote, "add", "-A");
+    sh(remote, "commit", "-qm", title);
+    const headRefOid = sh(remote, "rev-parse", "HEAD").trim();
+    sh(remote, "checkout", "-q", "main");
+    return { number, title, url: `https://github.com/x/pull/${number}`, headRefName: `b${number}`, headRefOid, isCrossRepository: false, author: { login: "tester" }, ...over };
+  };
+  const [a, b] = [pull(1, "fix: header", { "a.txt": "a" }), pull(2, "feat: footer", { "b.txt": "b" })];
+  const clash = pull(3, "fix: old line", { "app.js": "theirs\n" });
+  const flow = pull(4, "ci: more", { ".github/workflows/x.yml": "x" });
+  const strangers = [pull(5, "feat: gift", { "c.txt": "c" }, { author: { login: "stranger" } }), pull(6, "feat: fork", { "d.txt": "d" }, { isCrossRepository: true })];
+  put(remote, { "later.txt": "main went on" });
+  sh(remote, "add", "-A");
+  sh(remote, "commit", "-qm", "docs: later");
+
+  const dir = tmp();
+  sh(dir, "clone", "-q", "--depth", "1", "-b", "main", `file://${remote}`, "."); // as Launchpad makes it
+  sh(dir, "checkout", "-q", "-b", "launchpad/now");
+  put(dir, { "app.js": "mine\n", "node_modules/x": "" });
+  sh(dir, "commit", "-qam", "feat: mine");
+  const own = repo(dir, { self: true });
+  const say = (list: object[]) => put(path.dirname(file), { "pulls.json": JSON.stringify(list) });
+  say([...strangers, flow, clash, b, a]);
+  expect((await others(own)).map((p) => p.number)).toEqual([1, 2, 3, 4]);
+
+  put(dir, { "app.js": "half-done\n" });
+  await expect(combine(own)).rejects.toThrow(/aren't in a pull request yet/);
+  put(dir, { "app.js": "mine\n" });
+
+  const head = () => sh(dir, "rev-parse", "HEAD").trim();
+  const skipped = [{ title: clash.title, why: expect.stringMatching(/same lines as the rest in app\.js/) }, { title: flow.title, why: expect.stringMatching(/\.github\/workflows\/x\.yml/) }];
+  expect(await combine(own)).toEqual({ joined: [a.title, b.title], skipped });
+  expect(sh(dir, "rev-list", "--parents", "-n", "1", "HEAD").trim().split(" ").slice(1)).toEqual([expect.any(String), b.headRefOid]);
+  for (const p of [a, b]) sh(dir, "merge-base", "--is-ancestor", p.headRefOid, "HEAD"); // throws if it isn't
+  expect([sh(dir, "status", "--porcelain"), existsSync(path.join(dir, ".git/MERGE_HEAD")), readFileSync(path.join(dir, "app.js"), "utf8")]).toEqual(["", false, "mine\n"]);
+  expect(sh(remote, "rev-parse", "launchpad/now").trim()).toBe(head());
+  const args = JSON.parse(readFileSync(`${file}.made`, "utf8")) as string[];
+  expect(args[args.indexOf("--title") + 1]).toBe("feat: header, footer");
+
+  // They stay open until the release, so they aren't offered again. The next one joins the same pull request.
+  const now = { ...a, number: 9, title: "feat: header, footer", headRefName: "launchpad/now", headRefOid: head() };
+  const more = pull(7, "fix: more", { "e.txt": "e" });
+  say([now, more, flow, clash, b, a]);
+  expect((await others(own)).map((p) => p.number)).toEqual([3, 4, 7]);
+  expect(await combine(own)).toEqual({ joined: [more.title], skipped });
+  expect(sh(remote, "rev-parse", "launchpad/now").trim()).toBe(head());
+
+  // With nothing to join, the folder and the pull request stay as they are.
+  const was = head();
+  say([now, flow]);
+  expect(await combine(own)).toEqual({ joined: [], skipped: [skipped[1]] });
+  expect(head()).toBe(was);
+  if (process.platform === "darwin") expect(testing()).toBe(true); // it was being tested, so it is again
+  await stopTesting();
 });

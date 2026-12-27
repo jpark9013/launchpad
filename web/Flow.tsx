@@ -1,15 +1,31 @@
-import { Check, Square, X } from "lucide-react";
+import { ClipboardList, Database, GitBranch, GitFork, GitPullRequest, Hammer, MessageSquare, Rocket, ShieldCheck, Users } from "lucide-react";
 import type { Repo, Run } from "../server/types.ts";
 import { lineOf, passedOf, servicesOf, stepsOf, type StepState } from "./steps.ts";
 
 const LOOK: Record<StepState, string> = {
   done: "border-ok text-ok",
-  now: "border-go bg-go text-go-ink",
+  now: "border-go bg-go text-go-ink pulsing",
   failed: "border-bad bg-bad text-panel",
   stopped: "border-soft text-soft",
   todo: "border-line text-soft",
 };
 const SAID: Record<StepState, string> = { done: "done", now: "in progress", failed: "failed", stopped: "not finished", todo: "to do" };
+const ICONS = {
+  Plan: ClipboardList,
+  "Size it up": ClipboardList,
+  "Write the plan": ClipboardList,
+  Build: Hammer,
+  Answer: MessageSquare,
+  Divide: GitFork,
+  Team: Users,
+  Check: ShieldCheck,
+  GitHub: GitBranch,
+  "Pull request": GitPullRequest,
+  Neon: Database,
+  Vercel: Rocket,
+  "Fly.io": Rocket,
+  Deploy: Rocket,
+} as const;
 
 /** From one service to the next one down, in rem: a row and the gap under it. */
 const PITCH = 3.75;
@@ -45,7 +61,10 @@ export function Flow({ run, repo, line = true }: { run: Run; /** For kept runs t
               style={fans ? { gridColumn: path + 1, gridRow: i - path + 1 } : { gridColumn: i + 1, gridRow: `1 / span ${rows}`, marginTop: `${middle}rem` }}>
               {(fans ? path : i) > 0 && <Edge state={state} down={fans ? (i - path) * PITCH - middle : 0} />}
               <span aria-hidden className={`grid size-7 place-items-center rounded-full border-2 ${LOOK[state]}`}>
-                {state === "done" ? <Check className="size-4" /> : state === "failed" ? <X className="size-4" /> : state === "stopped" ? <Square className="size-3" /> : state === "now" ? <span className="pulsing size-2.5 rounded-full bg-go-ink" /> : null}
+                {(() => {
+                  const Icon = ICONS[name as keyof typeof ICONS] ?? Rocket;
+                  return <Icon className="size-3.5" />;
+                })()}
               </span>
               <span className={`text-center text-sm leading-tight ${state === "now" ? "font-semibold" : state === "failed" ? "font-semibold text-bad" : state === "done" ? "font-medium" : "text-soft"}`}>{name}<span className="sr-only">, {SAID[state]}</span></span>
             </li>

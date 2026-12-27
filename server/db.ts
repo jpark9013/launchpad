@@ -68,10 +68,18 @@ export const parentDir = () => {
   return process.env.LAUNCHPAD_PARENT ?? settings.get<string | null>("parent", null) ?? (last ? path.dirname(last.path) : DEFAULT_PARENT);
 };
 
+// Pure deploys have a history of their own. See onlyShips on the page.
+const inChat = `(data ->> 'mode' != 'ship' or data ->> 'auto' is not null or json_array_length(data, '$.changed') > 0)`;
 export const runs = {
+  chats: (id: string) =>
+    db.prepare(`select coalesce(data ->> 'thread', '') as thread, substr(data ->> 'prompt', 1, 60) as title, count(*) as total, min(started_at) as first
+      from runs where repo_id = ? and ${inChat} group by thread order by first`).all(id),
+  inChat: (id: string, thread = "", limit = 50, offset = 0) =>
+    db.prepare(`select data from runs where repo_id = ? and coalesce(data ->> 'thread', '') = ? and ${inChat}
+      order by started_at desc, rowid desc limit ? offset ?`).all(id, thread, limit, offset).map((r) => parse<Run>(r)!),
   get: (id: string) => parse<Run>(db.prepare("select data from runs where id = ?").get(id)),
   forRepo: (repoId: string, limit = 50) =>
-    db.prepare("select data from runs where repo_id = ? order by started_at desc limit ?").all(repoId, limit).map((r) => parse<Run>(r)!),
+    db.prepare("select data from runs where repo_id = ? order by started_at desc, rowid desc limit ?").all(repoId, limit).map((r) => parse<Run>(r)!),
   /** Those that tried to put the app online, newest first. A pull request to Launchpad never goes live, so it isn't one. Kept runs from before `passed` have only the stage they ended at. */
   deploys: (repoId: string, before = Number.MAX_SAFE_INTEGER, limit = 20) =>
     db.prepare(`select data from runs where repo_id = ? and started_at < ? and exists (select 1 from json_each(data, '$.stages') where value = 'live')

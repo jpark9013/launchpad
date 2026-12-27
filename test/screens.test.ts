@@ -74,19 +74,22 @@ test("instructions come in blocks, for every app and for one, and are saved whil
   if (!browser) return skip("There's no browser here.");
   const page = await open(1280);
   page.on("dialog", (d) => void d.accept());
-  const saved = async () => (await app.call("GET", "/api/prefs")).json.instructions as { title: string; text: string; on: boolean }[];
+  const saved = async () => (await app.call("GET", "/api/prefs")).json.instructions as { title: string; text: string; on: boolean; for?: string }[];
+  expect((await saved()).map((i) => i.title)).toContain("Debugging"); // set from the start
+  await app.call("PUT", "/api/prefs", { instructions: [] });
   await page.goto(`${app.base}/#/settings`);
-  await page.getByRole("button", { name: /no generic AI look/ }).click();
+  await page.getByRole("button", { name: 'Add "No generic AI look"' }).click();
   await page.getByRole("button", { name: "Add instructions" }).click();
   await page.getByLabel("Name of block 2").fill("Spelling");
   await page.getByLabel("Text of Spelling").fill("Use British spelling.");
+  await page.getByLabel("Who follows Spelling").selectOption("debug");
   // Nothing is cut off: a block is as tall as its text.
   expect(await page.getByLabel("Text of No generic AI look").evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(1);
   await page.getByLabel("Use No generic AI look").uncheck();
   if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "blocks.png") });
   await page.goto(`${app.base}/#/repo/${id}`); // straight away: leaving saves it
   await page.getByRole("tab", { name: "Instructions" }).click();
-  expect(await saved()).toMatchObject([{ title: "No generic AI look", on: false }, { title: "Spelling", text: "Use British spelling.", on: true }]);
+  expect(await saved()).toMatchObject([{ title: "No generic AI look", on: false }, { title: "Spelling", text: "Use British spelling.", on: true, for: "debug" }]);
   await page.getByRole("button", { name: "Add instructions" }).click();
   await page.getByLabel("Text of block 1").fill("Prices are in euros.");
   await page.getByText("Saved", { exact: true }).waitFor();
@@ -113,7 +116,8 @@ test("a run's bar and the progress above it stay in place while the work scrolls
       await page.goto(`${app.base}/#${to}`);
       await page.getByText("Line 79 of").waitFor();
       const gap = await page.evaluate(async () => {
-        const bar = [...document.querySelectorAll<HTMLElement>("[data-scroll] .sticky")].find((e) => [...e.querySelectorAll("button")].some((b) => b.textContent!.includes("Stop")))!;
+        const bar = document.querySelector<HTMLElement>("[data-scroll] [aria-label='Run details']")!;
+        const stops = [...document.querySelectorAll("button")].filter((b) => b.textContent!.trim() === "Stop").map((b) => Boolean(b.closest("[aria-label=Deployment]")));
         const inner = bar.closest<HTMLElement>("[data-scroll]");
         const progress = document.querySelector("[aria-label=Deployment] [aria-label=Progress]")!;
         const box = inner && inner.scrollHeight > inner.clientHeight + 100 && getComputedStyle(inner).overflowY === "auto" ? inner : document.scrollingElement!;
@@ -122,9 +126,9 @@ test("a run's bar and the progress above it stay in place while the work scrolls
         const top = box === inner ? inner.getBoundingClientRect().top + inner.clientTop : 0;
         const at = progress.getBoundingClientRect();
         // On a narrow screen the whole page scrolls, and the progress with it.
-        return { scrolled: box.scrollTop, gap: Math.round(bar.getBoundingClientRect().top - top), outside: !progress.closest("[data-scroll]"), seen: box !== inner || (at.top >= 0 && at.bottom <= top) };
+        return { stops, scrolled: box.scrollTop, gap: Math.round(bar.getBoundingClientRect().top - top), outside: !progress.closest("[data-scroll]"), seen: box !== inner || (at.top >= 0 && at.bottom <= top) };
       });
-      expect(gap, `${to} at ${width}`).toEqual({ scrolled: 600, gap: 0, outside: true, seen: true });
+      expect(gap, `${to} at ${width}`).toEqual({ stops: [true], scrolled: 600, gap: 0, outside: true, seen: true });
       if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `gap-${width}-${to.split("/")[1]}.png`) });
       await page.context().close();
     }

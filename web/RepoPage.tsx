@@ -1,6 +1,7 @@
-import { Bug, Code2, Columns2, ExternalLink, FolderOpen, RefreshCw, Rocket, Undo2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Bug, Code2, Columns2, ExternalLink, FolderOpen, Plus, RefreshCw, Rocket, Undo2, X } from "lucide-react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Markdown from "react-markdown";
+import type { Attached } from "../server/types.ts";
 import { ago, api, host, minutes, money, useAction, usePoll, type Connections, type LiveRepo, type Repo, type Run, WEB } from "./api.ts";
 import { go } from "./App.tsx";
 import { Dot, Err, gitLine, repoState } from "./bits.tsx";
@@ -8,6 +9,7 @@ import { chatsWith } from "./Chats.tsx";
 import { Composer } from "./Composer.tsx";
 import { Deploy } from "./Deploy.tsx";
 import { DeployStrip } from "./DeployStrip.tsx";
+import { chatKey, read, watch } from "./drafts.ts";
 import { hasModel } from "./Home.tsx";
 import { Instructions } from "./Instructions.tsx";
 import { AppIcon, IconChoice } from "./AppIcon.tsx";
@@ -20,9 +22,10 @@ import { Reviewer } from "./Reviews.tsx";
 import { hasServices, PowerButtons, Services } from "./Services.tsx";
 import { Split } from "./Split.tsx";
 import { Steer } from "./Steer.tsx";
-import { onlyShips } from "./steps.ts";
+import { addedTo, onlyShips } from "./steps.ts";
 
-export interface Data { repo: LiveRepo; runs: Run[]; secrets: string[] }
+interface Conversation { thread: string; title: string; total: number }
+export interface Data { chats: Conversation[]; repo: LiveRepo; runs: Run[]; secrets: string[] }
 const TABS = ["Chat", "Preview", "Deploy", "Instructions", "Reviewer", "Secrets", "AI", "Services", "Options"] as const;
 type Tab = (typeof TABS)[number];
 const available = (repo: LiveRepo, tab: Tab) => (tab !== "AI" || repo.status?.usesAi) && (tab !== "Services" || hasServices(repo));
@@ -92,7 +95,7 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
       <Split
         chat={<section aria-label="Chat" className={`pane max-lg:flex-1 max-lg:[&>[data-scroll]]:overflow-visible lg:w-(--chat) lg:shrink-0 ${tab === "Chat" ? "" : "max-lg:hidden"}`}>
           {runId ? <div data-scroll className="scroller"><div className="measure"><RunView key={runId} id={runId} repo={repo} onChange={() => void again()} /></div></div>
-            : <Chat repo={repo} runs={runs} connections={connections} again={again} />}
+            : <Chat chats={data.chats} repo={repo} runs={runs} connections={connections} again={again} />}
         </section>}
         app={<section aria-label="App" className={`flex min-w-0 flex-1 flex-col lg:min-h-0 ${tab === "Chat" ? "max-lg:hidden" : ""}`}>
           <Tabs className="px-5 max-lg:hidden" tabs={tabs.filter((t) => t !== "Chat")} tab={side} set={setTab} />
@@ -117,17 +120,77 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
   );
 }
 
-/** Everything asked of an app, oldest first, with the prompt box always in reach below. What only went online is in the deploy history instead. */
-export function Chat({ repo, runs, connections, again }: { repo: LiveRepo; runs: Run[]; connections: Connections; again: () => Promise<void> }) {
-  const [all, setAll] = useState(false);
-  const { error, act } = useAction();
+type ChatProps = Pick<Data, "repo" | "runs" | "chats"> & { connections: Connections; again: () => Promise<void> };
+
+/** Closing a tab only hides it on this device. Its runs still belong to the app. */
+export function Chat(props: ChatProps) {
+  const { repo, chats, runs } = props;
+  const key = `launchpad-tabs:${repo.id}`;
+  const [tabs, setTabs] = useState(() => {
+    const [current = "", ...open] = (localStorage.getItem(key) ?? "").split(",");
+    return { current, open: [...new Set(["", ...open, current])] };
+  });
+  const choose = (current: string, open = tabs.open) => {
+    const ids = [...new Set([...open, current])];
+    setTabs({ current, open: ids });
+    localStorage.setItem(key, [current, ...ids].join(","));
+  };
+  const title = (id: string) => !id ? "Main" : chats.find((c) => c.thread === id)?.title || "New chat";
+  const hidden = chats.filter((c) => !tabs.open.includes(c.thread));
+  const active = runs.find((r) => r.state === "running" && r.mode !== "ship");
+  const selected = useRef<HTMLButtonElement>(null);
+  useEffect(() => selected.current?.scrollIntoView({ inline: "nearest", block: "nearest" }), [tabs.current]);
+  return (
+    <>
+      <div className="flex shrink-0 items-center gap-1 border-b border-line px-3">
+        <div className="flex min-w-0 overflow-x-auto" role="group" aria-label="Chats in this app">
+          {tabs.open.map((id) => (
+            <div key={id} className={`flex shrink-0 items-center border-b-2 ${id === tabs.current ? "border-ink font-medium" : "border-transparent text-soft"}`}>
+              <button ref={id === tabs.current ? selected : undefined} aria-pressed={id === tabs.current} className="flex min-h-10 items-center gap-2 px-2 hover:text-ink" title={title(id)} onClick={() => choose(id)}>
+                {active && (active.thread ?? "") === id && <Dot state="busy" />}
+                <span className="max-w-36 truncate">{title(id)}</span>
+                <DraftMark id={chatKey(repo.id, id)} />
+              </button>
+              {id && <button className="tool" aria-label={`Close ${title(id)}`} title="Close tab and keep this chat" onClick={() => choose(id === tabs.current ? "" : tabs.current, tabs.open.filter((v) => v !== id))}><X className="size-3.5" /></button>}
+            </div>
+          ))}
+        </div>
+        <button className="tool shrink-0" title="New chat" aria-label="New chat" onClick={() => choose(crypto.randomUUID())}><Plus className="size-4" /></button>
+        {hidden.length > 0 && <select className="pick ml-auto max-w-24" aria-label="Reopen chat" value="" onChange={(e) => choose(e.target.value)}>
+          <option value="" disabled>History</option>
+          {hidden.map((c) => <option key={c.thread} value={c.thread}>{c.title}</option>)}
+        </select>}
+      </div>
+      <Thread key={tabs.current} {...props} thread={tabs.current || undefined} />
+    </>
+  );
+}
+
+function DraftMark({ id }: { id: string }) {
+  const draft = useSyncExternalStore(watch, () => read(id));
+  return draft.text || draft.files.length ? <span className="text-xs text-soft">Draft</span> : null;
+}
+
+function Thread({ repo, runs, chats, thread, connections, again }: ChatProps & { thread?: string }) {
+  const [older, setOlder] = useState<Run[]>([]);
+  const [limit, setLimit] = useState(12);
+  const { busy, error, act } = useAction();
   const { inner, toEnd } = useFollow(true, true);
-  const newest = runs[0];
-  const asked = runs.filter((r) => !onlyShips(r));
+  const total = chats.find((c) => c.thread === (thread ?? ""))?.total ?? 0;
+  const recent = runs.filter((r) => (r.thread ?? "") === (thread ?? "") && !onlyShips(r));
+  const asked = [...recent, ...older.filter((r) => !runs.some((n) => n.id === r.id))];
   const last = asked[0];
-  const shown = (all ? asked : asked.slice(0, 12)).toReversed();
-  const running = newest?.state === "running";
-  const steer = running && newest.mode !== "ship";
+  const shown = asked.slice(0, limit).toReversed();
+  const load = () => void act(async () => {
+    const page = await api<Run[]>("GET", `/api/repos/${repo.id}/chat?offset=${asked.length}${thread ? "&thread=" + thread : ""}`);
+    setOlder([...older, ...page]);
+  });
+  useEffect(() => {
+    if (asked.length < Math.min(limit, total)) load();
+  }, [limit, total, asked.length]);
+  const activeRun = runs.find((r) => r.state === "running" && (r.thread ?? "") === (thread ?? ""));
+  const running = Boolean(activeRun);
+  const steer = activeRun && activeRun.mode !== "ship";
   const planned = last?.plan && last.summary && last.state === "succeeded";
   const wait = running ? "It's being shipped. You can send the next request when that finishes." : repo.busy ? "Something else is running here. You can send the next request when it finishes." : undefined;
   return (
@@ -139,17 +202,17 @@ export function Chat({ repo, runs, connections, again }: { repo: LiveRepo; runs:
               This folder isn't a git repo. Setting up git lets Launchpad show and undo every change. <button className="link font-medium" onClick={() => void act(async () => (await api("POST", `/api/repos/${repo.id}/git-init`), await again()))}>Set up git</button>
             </p>
           )}
-          {asked.length > shown.length && <button className="link text-soft" onClick={() => setAll(true)}>Show {asked.length - shown.length} earlier</button>}
-          {!asked.length && <div className="max-w-prose space-y-1">{repo.description && <p>{repo.description}</p>}<p className="text-soft">Ask for a change, a plan, or a question about the code. Everything you ask stays here, and you can go back to any point.</p></div>}
-          {shown.map((r) => <Turn key={r.id} run={r} repo={repo} last={r === last} again={again} />)}
+          {total > shown.length && <button className="link text-soft" disabled={busy} onClick={() => error ? load() : setLimit(limit + 50)}>{busy ? "Loading…" : "Show earlier requests"}</button>}
+          {!total && <div className="max-w-prose space-y-1">{repo.description && <p>{repo.description}</p>}<p className="text-soft">Ask for a change, a plan, or a question about the code. Everything you ask stays here, and you can go back to any point.</p></div>}
+          {shown.map((r) => <Turn key={r.id} run={r} repo={repo} last={r === last} latest={r === runs.find((n) => !onlyShips(n))} again={again} />)}
           <Err>{error}</Err>
         </div>
       </div>
       {/* The box is at the bottom, so its suggestions open upward. With the model details open it's too tall for that, and scrolls. */}
       <div className="shrink-0 border-t border-line bg-bg py-4 has-[button[aria-expanded=true]]:max-h-[60dvh] has-[button[aria-expanded=true]]:overflow-y-auto max-lg:sticky max-lg:bottom-0 max-lg:z-10 [&_[role=listbox]]:top-auto [&_[role=listbox]]:bottom-full [&_[role=listbox]]:mb-1">
         <div className="measure">
-          {steer ? <Steer run={newest} onChange={again} /> : (
-            <Composer key={planned ? last.id : ""} mode="edit" repoId={repo.id} first={planned ? "plan" : "change"} follows={planned ? last.id : undefined} placeholder={planned ? "Change something in the plan" : undefined} disabled={hasModel(connections) ? wait : "Connect an AI model in Settings first."} onRun={() => (toEnd(), void again())} />
+          {steer ? <Steer run={activeRun} onChange={again} /> : (
+            <Composer thread={thread} key={planned ? last.id : ""} mode="edit" repoId={repo.id} first={planned ? "plan" : "change"} follows={planned ? last.id : undefined} placeholder={planned ? "Change something in the plan" : undefined} disabled={hasModel(connections) ? wait : "Connect an AI model in Settings first."} onRun={() => (toEnd(), void again())} />
           )}
         </div>
       </div>
@@ -157,8 +220,18 @@ export function Chat({ repo, runs, connections, again }: { repo: LiveRepo; runs:
   );
 }
 
+/** Something asked for: by the person on the right, by Launchpad itself on the left. */
+const Bubble = ({ own, label, text, files = [], end }: { own: boolean; label?: string; text: string; files?: Attached[]; end?: string | false }) => (
+  <div className={`w-fit max-w-[90%] space-y-1.5 rounded-lg px-4 py-2.5 not-first:mt-2 ${own ? "ml-auto bg-sunk" : "border border-line"}`}>
+    {label && <p className="text-sm font-medium text-soft">{label}</p>}
+    {text && <p className="line-clamp-6 break-words whitespace-pre-wrap">{text}</p>}
+    <Files files={files} />
+    {end && <p className="text-sm font-medium">{end}</p>}
+  </div>
+);
+
 /** One request and what came of it. Finished work folds down to its result and a checkpoint. */
-function Turn({ run: r, repo, last, again }: { run: Run; repo: LiveRepo; last: boolean; again: () => Promise<void> }) {
+function Turn({ run: r, repo, last, latest, again }: { run: Run; repo: LiveRepo; last: boolean; latest: boolean; again: () => Promise<void> }) {
   const { busy, error, act } = useAction();
   const running = r.state === "running";
   const who = r.auto === "review" ? "Reviewer" : r.auto === "debug" ? "Auto-debug" : "";
@@ -166,11 +239,8 @@ function Turn({ run: r, repo, last, again }: { run: Run; repo: LiveRepo; last: b
   const back = () => confirm(`Put the files in ${repo.name} back to how they were after this step?\n\nEverything changed since then is taken out, your own edits included. You can undo this afterwards. The database isn't affected.${repo.autoShip ? "\n\nThe older version then goes online." : ""}`) && void act(async () => (await api("POST", `/api/runs/${r.id}/rollback`), await again()));
   return (
     <article aria-label={r.prompt.split("\n")[0] || "Ship"}>
-      <div className={`ml-auto w-fit max-w-[90%] rounded-lg px-4 py-2.5 ${who ? "mr-auto ml-0 border border-line" : "bg-sunk"}`}>
-        {(who || r.resumes) && <p className="mb-1 text-sm font-medium text-soft">{who || "Continued"}</p>}
-        <p className="line-clamp-6 break-words whitespace-pre-wrap">{who === "Reviewer" ? r.prompt.split("\n")[0] : r.prompt || "Ship the current version"}</p>
-        {r.files && r.files.length > 0 && <div className="mt-2"><Files files={r.files} /></div>}
-      </div>
+      <Bubble own={!who} label={who || (r.resumes && "Continued")} text={who === "Reviewer" ? r.prompt.split("\n")[0] : r.prompt || "Ship the current version"} files={r.files} />
+      {addedTo(r).map((n) => <Bubble key={n.id} own label="Added while it worked" text={n.text} files={n.files} end={!n.read && !r.next && "Not read before it ended"} />)}
       {running ? <div className="mt-4"><RunView id={r.id} repo={repo} onChange={() => void again()} inThread /></div> : (
         <div className="mt-4">
           {r.error ? <p className={`break-words whitespace-pre-wrap ${r.state === "failed" ? "text-bad" : "text-soft"} ${last ? "" : "line-clamp-3"}`}>{r.error}</p> : r.summary ? <div className={`prose-run ${last ? "" : "line-clamp-5"}`}><Markdown>{r.summary}</Markdown></div> : <p>{r.mode === "ship" ? (r.url ? `Live at ${host(r.url)}` : "Shipped.") : "Done."}</p>}
@@ -178,8 +248,8 @@ function Turn({ run: r, repo, last, again }: { run: Run; repo: LiveRepo; last: b
             <Dot state={r.state === "succeeded" ? "ok" : r.state === "failed" ? "bad" : "idle"} />
             <span>{[ago(r.startedAt), r.finishedAt && minutes((r.finishedAt - r.startedAt) / 60_000), r.cost > 0 && money(r.cost), files > 0 && `${files} ${files === 1 ? "file" : "files"} changed`, r.undone && "undone"].filter(Boolean).join(", ")}</span>
             <a className="link" href={`#/run/${r.id}`}>Show the work</a>
-            {!last && !repo.self && r.after && files > 0 && <button className="link" disabled={busy || repo.busy} onClick={back}>Go back to here</button>}
-            {last && r.mode === "edit" && files > 0 && !r.undone && <button className="link" disabled={busy || repo.busy} onClick={() => void act(async () => (await api("POST", `/api/runs/${r.id}/undo`), await again()))}>Undo</button>}
+            {!latest && !repo.self && r.after && files > 0 && <button className="link" disabled={busy || repo.busy} onClick={back}>Go back to here</button>}
+            {latest && r.mode === "edit" && files > 0 && !r.undone && <button className="link" disabled={busy || repo.busy} onClick={() => void act(async () => (await api("POST", `/api/runs/${r.id}/undo`), await again()))}>Undo</button>}
           </div>
           {last && <Then run={r} repo={repo} onChange={() => void again()} />}
           <Err>{error}</Err>

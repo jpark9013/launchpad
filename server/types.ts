@@ -132,8 +132,12 @@ export interface OwnFault {
 /** A change to Launchpad made from inside it, waiting to be released. */
 export interface OwnChange { state: "open" | "merged" | "closed"; url: string; title: string; head: string; /** What testing or releasing it is doing now. */ step: string | null; /** This commit is tested and built with main as it is now, so releasing it only changes GitHub. */ tested: boolean; problem: string | null; version: string | null; done: boolean }
 
+/** Another pull request to Launchpad that's open beside that one, and what became of those when they were joined. */
+export interface OtherChange { title: string; url: string }
+export interface Joined { joined: string[]; skipped: { title: string; why: string }[] }
+
 /** One block of standing instructions. Models only see it while it's on. */
-export interface Instruction { id: string; title: string; text: string; on: boolean }
+export interface Instruction { id: string; title: string; text: string; on: boolean; /** Only for agents that build, or only for ones that look into what's broken. Left out, for both. */ for?: "build" | "debug" }
 
 /** How often another model looks an app over, and whether it may change things. 0 hours is off. */
 export interface Review { every: number; does: "suggest" | "change"; paused?: boolean }
@@ -230,6 +234,8 @@ export type RunState = "running" | "succeeded" | "failed" | "cancelled";
 export type Stage = "plan" | "scaffold" | "split" | "team" | "build" | "check" | "commit" | "database" | "hosting" | "deploy" | "live";
 
 export interface Run {
+  /** A conversation within the repo. Older requests belong to the main chat. */
+  thread?: string;
   id: string;
   repoId: string | null;
   mode: Mode;

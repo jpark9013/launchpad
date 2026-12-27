@@ -1,22 +1,35 @@
 import { Code2, ExternalLink, Rocket } from "lucide-react";
-import type { OwnChange } from "../server/types.ts";
+import { useState } from "react";
+import type { Joined, OtherChange, OwnChange } from "../server/types.ts";
 import { api, useAction, usePoll, type Connections, WEB } from "./api.ts";
 import { Dot, Err } from "./bits.tsx";
 import { DeployStrip } from "./DeployStrip.tsx";
 import { Chat, type Data } from "./RepoPage.tsx";
-import { RunView } from "./RunView.tsx";
+import { Reviewer } from "./Reviews.tsx";
+import { RunView, Tabs } from "./RunView.tsx";
+
+const OWN_TABS = ["Chat", "Reviewer"] as const;
+type OwnTab = (typeof OWN_TABS)[number];
 
 /** Launchpad itself, changed by asking like any app. The copy that's running only changes when a release arrives. */
 export function OwnPage({ id, runId, connections, onChange }: { id: string; runId?: string; connections: Connections; onChange: () => void }) {
   const { data, error: loadError, reload } = usePoll<Data>(`/api/repos/${id}`, 4000);
-  const { data: on, error: offline, reload: look } = usePoll<{ change: OwnChange | null }>("/api/self/change", 5000);
+  const { data: on, error: offline, reload: look } = usePoll<{ change: OwnChange | null; others: OtherChange[] }>("/api/self/change", 5000);
   const { busy, error, act } = useAction();
+  const joining = useAction();
+  const [skipped, setSkipped] = useState<Joined["skipped"]>([]);
+  const [tab, setTab] = useState<OwnTab>("Chat");
   if (!data) return <p className="p-5 text-soft">{loadError || "Loading…"}</p>;
   const { repo, runs } = data;
   const again = async () => (await Promise.all([reload(), look()]), onChange());
   const c = on?.change;
-  const progress = c?.step && c.version && !c.step.includes(c.version) ? `${c.step} · Launchpad ${c.version}` : c?.step;
+  const progress = c?.step && c.version && !c.step.includes(c.version) ? `${c.step}, Launchpad ${c.version}` : c?.step;
   const send = (what: "test" | "release") => void act(async () => (await api("POST", `/api/self/${what}`), await look()));
+  const join = () => void joining.act(async () => {
+    setSkipped([]);
+    setSkipped((await api<Joined>("POST", "/api/self/combine")).skipped);
+    await again();
+  });
   const name = c?.version ? `Launchpad ${c.version}` : "This change";
   const said = !c ? "" : c.step ? `${progress}…`
     : c.problem && c.state === "merged" ? "Merged, but publishing failed. Check Releases on GitHub before retrying."
@@ -45,12 +58,34 @@ export function OwnPage({ id, runId, connections, onChange }: { id: string; runI
           {c.state === "open" && <button className="btn-go" disabled={busy || repo.busy || !c.tested} title={c.tested ? "Merges it and publishes the version on GitHub" : "Available once it's tested and built"} onClick={() => send("release")}><Rocket className="size-4" /> Release it</button>}
         </section>
       )}
+      {on && on.others.length > 0 && (
+        <section aria-label="Other changes waiting" className="flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-line bg-panel px-5 py-4">
+          <div className="min-w-0 flex-1 basis-72 space-y-1.5">
+            <ul className="space-y-1">
+              {on.others.map((o) => <li key={o.url}><a className="link inline-flex max-w-full items-center gap-1 font-medium" href={o.url} target="_blank" rel="noreferrer"><span className="truncate">{o.title}</span> <ExternalLink className="size-3.5 shrink-0" /></a></li>)}
+            </ul>
+            <p>These are open too. Join them to release everything at once.</p>
+          </div>
+          <button className="btn" disabled={busy || joining.busy || repo.busy} title="Puts them in one pull request, which is then tested and built. This can take a few minutes." onClick={join}>{joining.busy ? "Joining them…" : "Join them into one"}</button>
+        </section>
+      )}
+      {skipped.length > 0 && (
+        <div role="status" className="border-b border-line px-5 py-3">
+          <p className="font-medium">Not joined</p>
+          <ul className="mt-1 space-y-1">{skipped.map((s) => <li key={s.title} className="break-words">{s.title}: <span className="text-soft">{s.why}</span></li>)}</ul>
+        </div>
+      )}
       {c?.done && <p role="status" className="border-b border-line bg-panel px-5 py-3">{c.version ? <>Released. <a className="link" href={`https://github.com/${repo.github}/releases/tag/v${c.version}`} target="_blank" rel="noreferrer">Launchpad {c.version}</a> is on GitHub. <strong className="font-semibold">Restart to update</strong> appears when the download finishes.</> : "Merged. This change didn't need a new version."}</p>}
-      {(error || offline) && <div className="border-b border-line px-5 py-2"><Err>{error || offline}</Err></div>}
-      <section aria-label="Chat" className="pane flex-1 max-lg:[&>[data-scroll]]:overflow-visible">
-        {runId ? <div data-scroll className="scroller"><div className="measure"><RunView key={runId} id={runId} repo={repo} onChange={() => void again()} /></div></div>
-          : <Chat repo={repo} runs={runs} connections={connections} again={again} />}
-      </section>
+      {(error || joining.error || offline) && <div className="border-b border-line px-5 py-2"><Err>{error || joining.error || offline}</Err></div>}
+      <Tabs className="px-5" tabs={OWN_TABS} tab={runId ? "Chat" : tab} set={(t) => (runId && t !== "Chat" ? undefined : setTab(t))} />
+      {!runId && tab === "Reviewer" ? (
+        <section aria-label="Reviewer" className="scroller"><div className="p-5"><Reviewer repo={repo} again={again} /></div></section>
+      ) : (
+        <section aria-label="Chat" className="pane flex-1 max-lg:[&>[data-scroll]]:overflow-visible">
+          {runId ? <div data-scroll className="scroller"><div className="measure"><RunView key={runId} id={runId} repo={repo} onChange={() => void again()} /></div></div>
+            : <Chat chats={data.chats} repo={repo} runs={runs} connections={connections} again={again} />}
+        </section>
+      )}
     </div>
   );
 }

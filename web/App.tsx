@@ -11,6 +11,7 @@ import { Running } from "./Running.tsx";
 import { RunView } from "./RunView.tsx";
 import { UpdateButton, useAbout } from "./Update.tsx";
 import { SettingsPage } from "./Settings.tsx";
+import { ShipAll } from "./ShipAll.tsx";
 
 export const go = (to: string) => (window.location.hash = to);
 
@@ -89,7 +90,10 @@ export function App() {
             <Settings2 className="size-4.5" />
           </a>
         </div>
-        <div className="px-3 pb-3"><a href="#/new" className="btn-go w-full"><Plus className="size-4" /> New app</a></div>
+        <div className="space-y-2 px-3 pb-3">
+          <a href="#/new" className="btn-go w-full"><Plus className="size-4" /> New app</a>
+          <ShipAll repos={all} onChange={state.reload} />
+        </div>
         <ul className="min-h-0 flex-1 overflow-y-auto px-2 max-md:flex max-md:gap-1 max-md:pb-3">
           <li className="shrink-0">
             <a href="#/running" aria-current={page === "running" ? "page" : undefined} className="flex min-h-9 items-center gap-2 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
@@ -133,7 +137,7 @@ export function App() {
         ) : page === "settings" || (WEB && !hasModel(c) && !run) ? (
           <SettingsPage connections={c} reload={() => void links.reload()} />
         ) : page === "running" ? (
-          <Running repos={s.repos} />
+          <Running repos={all} />
         ) : page === "import" ? (
           <Import parent={s.parent} onDone={reload} />
         ) : (

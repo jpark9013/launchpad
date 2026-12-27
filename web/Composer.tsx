@@ -27,8 +27,8 @@ const COMMANDS: BuiltIn[] = [
 const REVIEW = "Review the changes in this repo that aren't committed yet, or the latest ones if everything is. Look for bugs, security problems and anything left unfinished. List what you find, worst first, with file and line. If it's sound, say so.";
 
 /** `follows` is the plan this continues; `first` is what it starts out set to. */
-export function Composer({ mode, repoId, disabled, onRun, first = "change", follows, placeholder, ideas, templates, autoFocus }: { mode: "create" | "edit"; repoId?: string; disabled?: string; onRun: (r: Run) => void; first?: Doing; follows?: string; placeholder?: string; ideas?: string[]; templates?: ReactNode; autoFocus?: boolean }) {
-  const draft = useDraft(repoId ? chatKey(repoId) : "new", first === "change" ? {} : { doing: first });
+export function Composer({ mode, repoId, thread, disabled, onRun, first = "change", follows, placeholder, ideas, templates, autoFocus }: { mode: "create" | "edit"; repoId?: string; thread?: string; disabled?: string; onRun: (r: Run) => void; first?: Doing; follows?: string; placeholder?: string; ideas?: string[]; templates?: ReactNode; autoFocus?: boolean }) {
+  const draft = useDraft(repoId ? chatKey(repoId, thread) : "new", first === "change" ? {} : { doing: first });
   const prompt = draft.text;
   const doing = Object.hasOwn(DOING, draft.picks.doing ?? "") ? (draft.picks.doing as Doing) : first;
   const sending = useRef(false);
@@ -69,20 +69,24 @@ export function Composer({ mode, repoId, disabled, onRun, first = "change", foll
   const send = async () => {
     if (!ready || sending.current) return;
     sending.current = true; // a second Enter before the first one is answered
-    await act(async () => {
-      // A command typed out in full works the same as the buttons.
-      const [, name, rest = ""] = (mode === "edit" && /^\/(change|plan|ask|review|ship)(?:\s+([\s\S]*))?$/.exec(prompt.trim())) || [];
-      const now: Doing = name === "review" ? "ask" : name && name !== "ship" ? (name as Doing) : doing;
-      const words = name === "review" ? [REVIEW, rest].filter(Boolean).join("\n\n") : name ? rest : prompt;
-      if (name && name !== "review" && name !== "ship" && !rest.trim() && !draft.files.length) return draft.pick({ doing: now }), draft.setText("");
-      const { run } = await api<{ run: Run }>("POST", "/api/runs", name === "ship" ? { mode: "ship", repoId, prompt: "" } : {
-        mode: mode === "create" ? "create" : now === "change" ? "edit" : "ask", repoId, prompt: words, files: draft.ids, ...(now === "plan" && mode === "edit" ? { plan: true } : {}), ...(follows && now === "plan" ? { follows } : {}),
-        ...chosen(), ...(mode === "create" && kind ? { kind } : {}), ...(mode === "create" && access && kind !== "service" ? { access } : {}),
+    try {
+      await act(async () => {
+        // A command typed out in full works the same as the buttons.
+        const [, name, rest = ""] = (mode === "edit" && /^\/(change|plan|ask|review|ship)(?:\s+([\s\S]*))?$/.exec(prompt.trim())) || [];
+        const now: Doing = name === "review" ? "ask" : name && name !== "ship" ? (name as Doing) : doing;
+        const words = name === "review" ? [REVIEW, rest].filter(Boolean).join("\n\n") : name ? rest : prompt;
+        if (name && name !== "review" && name !== "ship" && !rest.trim() && !draft.files.length) return draft.pick({ doing: now }), draft.setText("");
+        if (name === "ship" && (rest.trim() || draft.ids.length)) throw new Error("Send /ship on its own. Send your changes first.");
+        const { run } = await api<{ run: Run }>("POST", "/api/runs", name === "ship" ? { mode: "ship", repoId, thread, prompt: "" } : {
+          mode: mode === "create" ? "create" : now === "change" ? "edit" : "ask", repoId, thread, prompt: words, files: draft.ids, ...(now === "plan" && mode === "edit" ? { plan: true } : {}), ...(follows && now === "plan" ? { follows } : {}),
+          ...chosen(), ...(mode === "create" && kind ? { kind } : {}), ...(mode === "create" && access && kind !== "service" ? { access } : {}),
+        });
+        draft.clear();
+        onRun(run);
       });
-      draft.clear();
-      onRun(run);
-    });
-    sending.current = false;
+    } finally {
+      sending.current = false;
+    }
   };
 
   const route = pick.route;

@@ -1,0 +1,5 @@
+{
+  "about": "Game loop with fixed steps for engines without their own, such as three.js with Rapier: pauses in a hidden tab and lowers detail when frames get slow. Phaser has its own loop and doesn't need it.",
+  "exports": ["startLoop({ step, draw, hz = 60, onQuality }), which returns a function that stops it", "advance(timing, seconds, hz): Timing", "START: Timing"],
+  "packages": {}
+}

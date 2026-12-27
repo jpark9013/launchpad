@@ -59,7 +59,7 @@ function Column({ id, connections, onChange, onClose }: { id: string; connection
       </div>
       {data && <DeployStrip repo={data.repo} runs={data.runs} again={again} />}
       <div className="pane row-start-3">
-        {data ? <Chat repo={data.repo} runs={data.runs} connections={connections} again={again} /> : <p className="p-5 text-soft">{error || "Loading…"}</p>}
+        {data ? <Chat chats={data.chats} repo={data.repo} runs={data.runs} connections={connections} again={again} /> : <p className="p-5 text-soft">{error || "Loading…"}</p>}
       </div>
     </section>
   );

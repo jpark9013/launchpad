@@ -9,6 +9,7 @@ import { busy, going, LOOK, noteFaults, start, UNWATCHED } from "./pipeline.ts";
 import { secondOpinion } from "./router.ts";
 import { redact } from "./scan.ts";
 import { mendSelf } from "./self.ts";
+import { source } from "./source.ts";
 import { refresh } from "./tracker.ts";
 import { inShort, tryOut } from "./tryout.ts";
 import type { Repo, Review } from "./types.ts";
@@ -90,7 +91,9 @@ const NOTHING = /^\W*nothing worth changing/i;
 
 async function review() {
   if (settings.get("reviewPaused", false) || going() >= 2) return;
+  const ownId = source()?.id;
   const on = repos.all().filter((r) => {
+    if (r.self && r.id !== ownId) return false;
     const { every, paused } = reviewOf(r);
     return every && !paused && !busy(r.id) && existsSync(r.path) && isRepo(r.path);
   });

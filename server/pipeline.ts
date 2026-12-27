@@ -22,13 +22,14 @@ import { aiParts, isAiKey, ownerAi, refusal, repair, WHY } from "./guardrail.ts"
 import { getsGoogle, signInVars } from "./google.ts";
 import { cloneDir } from "./platform.ts";
 import { createPrompt, editPrompt, joinPrompt, repairPrompt, splitPrompt, systemFor, takeoverPrompt, withPlan, workerPrompt } from "./prompts.ts";
+import { practicesFor } from "./practices.ts";
 import { type Began, putBack, shelve, takeOut } from "./library.ts";
 import { clearFiles, describe, expand, findFiles, mediaOf, placeFiles } from "./files.ts";
 import { limitNotes, noteFailure, readPlan } from "./limits.ts";
 import { choose, crews, escalate, recordOutcome, shares, type Manual, type Task } from "./router.ts";
 import { runSandboxed, sandboxProblem } from "./sandbox.ts";
 import { installTemplate, restoreGate, writeTemplate } from "./scaffold.ts";
-import { redact } from "./scan.ts";
+import { redact, scanFiles } from "./scan.ts";
 import { ABOUT, afterRelease, change, lastRelease, ready, releasing, stopTesting, testPushed } from "./source.ts";
 import { refresh } from "./tracker.ts";
 import { inFull, inShort, tryOut } from "./tryout.ts";
@@ -41,6 +42,7 @@ export const bus = new EventEmitter().setMaxListeners(0);
 const active = new Map<string, { abort: AbortController; repoId: string | null }>();
 
 export interface RunRequest {
+  thread?: string;
   mode: Run["mode"];
   repoId?: string;
   prompt: string;
@@ -122,7 +124,7 @@ export async function recoverInterrupted() {
     try {
       const repo = r.repoId ? repos.get(r.repoId) : undefined;
       if (repo && r.snapshot && !r.after) await changedSince(repo.path, r.snapshot, `${r.id}-after`).then((c) => runs.update(r.id, { after: c.now, changed: c.files }));
-      const next = r.mode === "ship" ? start({ ...r.asked, mode: "ship", repoId: r.repoId!, prompt: r.prompt }) : resume(r.id);
+      const next = r.mode === "ship" ? start({ ...r.asked, thread: r.thread, mode: "ship", repoId: r.repoId!, prompt: r.prompt }) : resume(r.id);
       runs.update(r.id, { state: "cancelled", next: next.id, error: "Launchpad closed during this, so it carried on when Launchpad opened again." });
     } catch (e) {
       console.warn(`Couldn't carry on with run ${r.id}:`, redact((e as Error).message));
@@ -207,9 +209,10 @@ export function start(req: RunRequest): Run {
   const files = findFiles(req.files);
   const planned = req.follows ? runs.get(req.follows) : undefined;
   if (req.follows && (!planned?.plan || !planned.summary || planned.repoId !== repo?.id)) throw new Error("That plan isn't there any more.");
+  if (planned && req.thread && req.thread !== planned.thread) throw new Error("Open the chat with that plan first.");
   const stages = req.back ? BACK : req.outage ? RECOVER : repo?.self && req.mode === "edit" ? [...PLAN.edit, "commit" as const] : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : req.mode === "ship" && repo?.checkCommand ? ["check" as const, ...PLAN.ship] : PLAN[req.mode];
   const run = runs.insert({
-    ...blank(), repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, auto: req.auto, plan: req.plan, follows: req.follows, resumes: req.resumes,
+    ...blank(), thread: planned?.thread ?? req.thread, repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, auto: req.auto, plan: req.plan, follows: req.follows, resumes: req.resumes,
     asked: { priority: req.priority, agents: req.agents, manual: req.manual, cap: req.cap, access: req.access, kind: req.kind, debug: req.debug },
     stages, services: req.back ? [req.back.host] : repo && stages.includes("live") ? servicesOf(repo) : undefined,
   });
@@ -354,7 +357,7 @@ class Job {
     if (state !== "succeeded" || !late.length || !this.run.repoId) return;
     const prompt = late.map((n) => (n.kind === "edit" ? `The last request should have been: ${n.text}` : n.text)).filter(Boolean).join("\n\n");
     try {
-      const next = start({ mode: this.req.mode === "ask" ? "ask" : "edit", repoId: this.run.repoId, prompt, files: late.flatMap((n) => n.files ?? []).map((f) => f.id), ...(this.req.plan ? { plan: true, follows: this.id } : {}), priority: this.req.priority, manual: this.req.manual, cap: this.req.cap });
+      const next = start({ thread: this.run.thread, agents: this.req.agents, debug: this.req.debug, mode: this.req.mode === "ask" ? "ask" : "edit", repoId: this.run.repoId, prompt, files: late.flatMap((n) => n.files ?? []).map((f) => f.id), ...(this.req.plan ? { plan: true, follows: this.id } : {}), priority: this.req.priority, manual: this.req.manual, cap: this.req.cap });
       runs.update(this.id, { next: next.id, notes: this.run.notes!.map((n) => ({ ...n, read: true })) });
     } catch (e) {
       console.warn(`Couldn't carry on from run ${this.id}:`, (e as Error).message);
@@ -389,7 +392,7 @@ class Job {
     await commitAll(repo, "Start from the Launchpad template");
     placeFiles(dir, this.files());
 
-    await this.build(repo, plan, 6000, providers, createPrompt(this.request, plan));
+    await this.build(repo, plan, 6000, providers, createPrompt(this.request, plan, practicesFor(this.request, repo)));
     repos.update(repo.id, { analysis: await analyze(dir) });
     await this.ship(repo.id, `Build ${plan.name}`);
   }
@@ -402,14 +405,14 @@ class Job {
       await ready(repo, this.signal);
     }
     this.stage("plan", "Sizing the request");
-    const history = runs.forRepo(repo.id, 8).filter((r) => r.id !== this.id);
+    const history = runs.inChat(repo.id, this.run.thread).filter((r) => r.id !== this.id);
     this.learnFromComplaint(history[0]);
     const files = isRepo(repo.path) ? await trackedAndNew(repo.path) : [];
     const repoTokens = await estimateTokens(repo.path, files);
     // A review is small by design, so nobody is paid to size it.
     const { size, cost } = this.req.auto === "review" ? { size: { level: 3, size: 2, parts: 1 }, cost: 0 } : await sizeEdit(this.req.prompt, files, repoTokens, providers, this.signal);
     this.spend({ cost, input: 0, output: 0 });
-    const prompt = [editPrompt(this.request, history), repo.self && ABOUT, repo.self && lastRelease(), this.req.about].filter(Boolean).join("\n\n");
+    const prompt = [editPrompt(this.request, history, practicesFor(this.request, repo)), repo.self && ABOUT, repo.self && lastRelease(), this.req.about].filter(Boolean).join("\n\n");
     placeFiles(repo.path, this.files());
 
     if (this.req.mode === "ask") {
@@ -657,7 +660,7 @@ class Job {
           const pick = choose(own, pool, this.chosen, { cap: this.cap() ?? undefined, manual }).chosen;
           save(m, { model: `${pick.label}, ${pick.effort}` });
           try {
-            const reply = await this.session(mine, pick, m.id).send(workerPrompt(this.request, part, readOnly));
+            const reply = await this.session(mine, pick, m.id).send(workerPrompt(this.sofar(this.request), part, readOnly));
             const change = readOnly ? null : await changedSince(mine.path, base, `${this.id}-${m.id}`);
             save(m, { state: "done", summary: redact(reply), files: change?.files ?? [] });
             return change?.now ?? null;
@@ -696,6 +699,12 @@ class Job {
     if (uses.length) {
       this.emit("tool", { name: "check", detail: "AI runs on the visitor's account", ok: false, output: uses.map((u) => `${u.file}:${u.line} ${u.what}`).join("\n") });
       return { ok: false, output: repair(uses, repo.template !== "service") };
+    }
+    const leaks = repo.self ? [] : scanFiles(repo.path, files).filter((f) => f.kind === "vault" || !repo.acceptedFindings.includes(f.fingerprint));
+    if (leaks.length) {
+      const detail = leaks.slice(0, 6).map((f) => `${f.file}${f.line ? `:${f.line}` : ""} ${f.what}`).join("\n");
+      this.emit("tool", { name: "check", detail: "No leaked secrets", ok: false, output: detail });
+      return { ok: false, output: `Possible leaked secret(s) found. Remove them from files and read secrets from environment variables on the server instead:\n${detail}` };
     }
     if (repo.template) {
       const problem = restoreGate(repo.path, repo, files);
@@ -1218,11 +1227,16 @@ ${log}
   };
   private capMessage = () => `This run reached your $${this.cap()!.toFixed(2)} spending limit. The work so far is kept.`;
 
+  /** Looking into something broken, by request or because a deploy just failed. */
+  private get debugging() {
+    return this.req.auto === "debug" || Boolean(this.req.debug || this.req.outage) || this.mended > 0;
+  }
+
   private session(repo: Repo, c: Candidate, agent?: string): Session {
     if (this.overCap()) throw new AgentError(this.capMessage());
     return openSession(c, {
       repo,
-      system: systemFor(repo, this.req.mode, this.req.plan, this.look),
+      system: systemFor(repo, this.req.mode, this.req.plan, this.look, this.debugging),
       readOnly: this.req.mode === "ask",
       signal: this.signal,
       onSpend: this.spend,
@@ -1354,7 +1368,7 @@ export function resume(runId: string): Run {
   if (!was || was.auto || was.mode === "ship" || (was.state !== "cancelled" && was.state !== "failed")) throw new Error("There's nothing to continue there.");
   const repo = was.repoId ? repos.get(was.repoId) : undefined;
   if (was.repoId && !repo) throw new Error("That repo is no longer tracked.");
-  if (repo && runs.forRepo(repo.id, 1)[0].id !== was.id) throw new Error("Something else was asked after that. Send it as a new request instead.");
+  if (repo && runs.inChat(repo.id, was.thread, 1)[0]?.id !== was.id) throw new Error("Something else was asked after that. Send it as a new request instead.");
   const added = (was.notes ?? []).filter((n) => n.kind === "add");
   const said = events.after(was.id, 0).flatMap((e) => (e.type === "text" && !e.data.agent ? [e.data.text] : [])).join("").trim().slice(-6000);
   const about = [
@@ -1366,7 +1380,7 @@ export function resume(runId: string): Run {
     "Look at what's in the files before you begin, keep what's sound and finish the rest rather than starting over.",
   ].filter(Boolean).join("\n\n");
   return start({
-    ...was.asked, mode: !repo ? "create" : was.mode === "create" ? "edit" : was.mode, repoId: repo?.id, prompt: [was.prompt, ...(repo ? [] : added.map((n) => n.text))].filter(Boolean).join("\n\n"),
+    ...was.asked, thread: was.thread, mode: !repo ? "create" : was.mode === "create" ? "edit" : was.mode, repoId: repo?.id, prompt: [was.prompt, ...(repo ? [] : added.map((n) => n.text))].filter(Boolean).join("\n\n"),
     files: [...(was.files ?? []), ...added.flatMap((n) => n.files ?? [])].map((f) => f.id), plan: was.plan, follows: was.follows, resumes: was.id, about,
   });
 }
@@ -1384,7 +1398,7 @@ export async function rollback(runId: string) {
   const changed = await goTo(repo.path, before, to.after);
   if (!changed.length) throw new Error("The folder is already as it was then.");
   const { now } = await changedSince(repo.path, before, `${run.id}-after`);
-  runs.insert({ ...run, repoId: repo.id, prompt: `Go back to: ${subject(to.prompt) || "an earlier version"}`, state: "succeeded", finishedAt: Date.now(), snapshot: before, after: now, changed, summary: `${changed.length} ${changed.length === 1 ? "file is" : "files are"} back to how ${changed.length === 1 ? "it was" : "they were"} then. The database isn't changed by this.` });
+  runs.insert({ ...run, thread: to.thread, repoId: repo.id, prompt: `Go back to: ${subject(to.prompt) || "an earlier version"}`, state: "succeeded", finishedAt: Date.now(), snapshot: before, after: now, changed, summary: `${changed.length} ${changed.length === 1 ? "file is" : "files are"} back to how ${changed.length === 1 ? "it was" : "they were"} then. The database isn't changed by this.` });
   return { run: repo.autoShip && !repo.paused?.length ? start({ mode: "ship", repoId: repo.id, prompt: `Go back to: ${subject(to.prompt)}` }) : null };
 }
 
