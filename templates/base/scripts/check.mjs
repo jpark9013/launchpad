@@ -54,10 +54,27 @@ if (readFileSync("app/page.tsx", "utf8").includes("LAUNCHPAD_PLACEHOLDER")) {
   process.exit(1);
 }
 if (existsSync("test/difficulty.mjs") && existsSync("common/difficulty/index.ts")) {
+  // Every attempt has a seed of its own, so several processes can share them out and count the same.
+  const share = `
+    import { levels, play } from "./test/difficulty.mjs";
+    const [n, of] = process.env.SHARE.split("/").map(Number);
+    let i = 0;
+    for (const level of levels) for (let seed = 1; seed <= 12; seed++) for (const player of ["idle", "casual", "regular", "expert"]) if (i++ % of === n) process.send([level.id, player, seed, await play(level, player, seed)]);
+    process.disconnect();
+    process.exit(0);`;
   step("first-attempt clears by skill level", ["--input-type=module", "-e", `
+    import { spawn } from "node:child_process";
+    import { availableParallelism } from "node:os";
     import { checkDifficulty } from "./common/difficulty/index.ts";
     import { levels, play } from "./test/difficulty.mjs";
-    console.table(await checkDifficulty(levels, play));
+    const of = Math.max(1, Math.min(8, Math.floor(availableParallelism() / 2))), won = new Map();
+    await Promise.all(Array.from({ length: of }, (_, n) => new Promise((done, fail) => {
+      const p = spawn(process.execPath, ["--input-type=module", "-e", ${JSON.stringify(share)}], { env: { ...process.env, SHARE: n + "/" + of }, stdio: ["ignore", "inherit", "inherit", "ipc"] });
+      p.on("message", ([level, player, seed, result]) => won.set([level, player, seed].join(), result));
+      p.on("error", fail).on("close", (code) => (code ? fail(new Error("Playing the levels stopped with an error.")) : done()));
+    })));
+    console.table(await checkDifficulty(levels, (level, player, seed) => won.get([level.id, player, seed].join()) ?? play(level, player, seed)));
+    process.exit(0);
   `]);
 }
 // Through Node, because Windows can't start the shims in node_modules/.bin directly.
@@ -140,6 +157,36 @@ try {
       expect(mine.items[0]?.title === "Edited" && mine.items[0].done && mine.settings.compact && mine.settings.model === "gemini", "Saved data was missing.");
       expect(!theirs.items.length && !theirs.settings.compact && theirs.settings.model !== "gemini", "Private data crossed accounts.");
       expect((await workspace(cookie, drop)).ok && !(await (await workspace(cookie)).json()).items.length, "Delete did not persist.");
+    }
+
+    if (existsSync("app/api/groups/[id]/sync/route.ts")) {
+      if (!readFileSync("app/api/groups/[id]/sync/route.ts", "utf8").includes("Launchpad groups v1")) throw new Error("Keep app/api/groups and lib/groups.ts as they came. What the app keeps goes into data/kinds.ts.");
+      const expect = (ok, message) => { if (!ok) throw new Error("Sharing check failed. " + message); };
+      const say = async (who, method, url, body, from = base) => { const r = await get(url, { method, headers: { cookie: who, origin: from, "content-type": "application/json" }, body: body && JSON.stringify(body) }); return { status: r.status, cookie: r.headers.getSetCookie().map((c) => c.split(";")[0]).join("; "), ...(await r.json().catch(() => ({}))) }; };
+      const other = await signUp(invite), outsider = other.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+      const mine = (await say(cookie, "GET", "/api/groups")).groups?.[0], theirs = (await say(outsider, "GET", "/api/groups")).groups?.[0];
+      expect(mine && theirs && mine.id !== theirs.id, "Each new account should begin with a group of its own.");
+      const sync = (who, changes = [], since = 0, group = mine.id, from) => say(who, "POST", `/api/groups/${group}/sync`, { since, changes }, from);
+      const put = (id, set, more) => ({ key: randomBytes(6).toString("hex"), id, kind: "check", set, at: Date.now(), ...more });
+      expect((await sync(cookie, [put("check-one", { text: "First", other: "kept" })])).rows?.length, "Something added didn't come back.");
+      for (const [what, r] of [["read or change", await sync(outsider, [put("check-one", { text: "Taken" })])], ["see the activity of", await say(outsider, "GET", `/api/groups/${mine.id}/activity`)], ["rename", await say(outsider, "PATCH", `/api/groups/${mine.id}`, { name: "Taken" })], ["delete", await say(outsider, "DELETE", `/api/groups/${mine.id}`)], ["see a picture of", await say(outsider, "GET", `/api/groups/${mine.id}/photos/${"x".repeat(24)}`)], ["take people out of", await say(outsider, "DELETE", `/api/groups/${mine.id}/people`, { who: "x" })]]) expect(r.status === 404, `Someone who wasn't invited could ${what} a group.`);
+      expect((await sync("")).status === 401, "A group could be read without signing in.");
+      expect((await sync(cookie, [], 0, mine.id, "https://other.invalid")).status === 403, "Another site could write to a group.");
+      expect((await sync(cookie, [put("check-two", { text: 5 }), put("check-six", { text: "x" }, { kind: "nothing" })])).refused?.length === 2, "Something that doesn't fit data/kinds.ts was kept.");
+      const guest = (code) => get("/api/auth/sign-in/anonymous", { method: "POST", headers: { "content-type": "application/json", origin: base, "x-invite-code": code, "x-name": "Guest" }, body: "{}" });
+      expect((await guest("x".repeat(22))).status === 403, "Someone got in with a link that doesn't exist.");
+      const came = await guest(mine.invite), link = came.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+      expect(came.ok && (await sync(link)).status === 404, "A guest was in the group before joining it.");
+      expect((await say(link, "POST", "/api/join", { link: mine.invite })).id === mine.id, "The invite link didn't let someone in.");
+      const seen = await sync(link, [put("check-one", { text: "Second" }), put("check-three", { text: "Guest's" })]);
+      expect(seen.people?.length === 2 && seen.rows.length === 2, "Someone who joined doesn't see what's there.");
+      const [one] = (await sync(cookie, [], 1)).rows.filter((r) => r.id === "check-one");
+      expect(one.data.text === "Second" && one.data.other === "kept", "A change to one field lost another.");
+      expect((await say(link, "PATCH", `/api/groups/${mine.id}`, { newLink: true })).status === 403 && (await say(link, "DELETE", `/api/groups/${mine.id}`)).status === 403, "Someone who isn't the owner could do what only the owner may.");
+      const { invite: fresh } = await say(cookie, "PATCH", `/api/groups/${mine.id}`, { newLink: true });
+      expect(fresh && fresh !== mine.invite && (await say(outsider, "POST", "/api/join", { link: mine.invite })).status === 404, "A replaced link still works.");
+      const who = (await say(link, "GET", "/api/groups")).me.id;
+      expect((await say(cookie, "DELETE", `/api/groups/${mine.id}/people`, { who })).status === 200 && (await sync(link)).status === 404, "Someone taken out can still get in.");
     }
 
     /** Where someone ends up after Google, or the status if the app doesn't send them there. */

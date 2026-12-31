@@ -6,6 +6,7 @@ import { skillList } from "./skills.ts";
 import { canLook } from "./look.ts";
 import type { Repo, Run, Trial } from "./types.ts";
 import type { Plan } from "./triage.ts";
+import type { Kit, Sample } from "./creation.ts";
 
 const BASE = `You are the engineer inside Launchpad, working alone in one repository. The person who asked won't answer questions while you work, so make sensible choices and say which ones mattered.
 
@@ -69,7 +70,13 @@ export function systemFor(repo: Repo, mode: Run["mode"], plan = false, review = 
   return `${[told, made, skills, shelf, seeing, gate].filter(Boolean).join("\n\n")}\n\nEnd with two to four plain sentences: what now works, any choice the person should know about, and anything you couldn't do or verify.`;
 }
 
-export function createPrompt(request: string, plan: Plan, points: string[] = []) {
+const SAMPLES: Record<Sample, string> = { walk: "a first-person shooter in a few city blocks", drive: "a car race with drifting, rivals and a ghost", fly: "a small plane that delivers, races and rescues over endless islands" };
+/** A game that begins from one that plays should end up as another game, not as a second engine beside it. */
+const EXTEND = Object.fromEntries(Object.entries(SAMPLES).map(([k, what]) => [k, `It isn't empty: it already holds a small game that plays well, ${what}. Look at it first, then turn it into the game that was asked for. Keep the engine, the controls, the menus and how well it feels to move, and extend them. Replace what the player does, where it happens, how it looks and what it's called until nothing would remind anyone of the sample, unless the request is for that very kind of game; then go further than the sample does, in levels, variety and surprises. Take models and sounds from the kit with find_art before making any in code. AGENTS.md says how the parts fit.`])) as Record<Sample, string>;
+
+const EVERYDAY = (kit: Kit, shared: boolean) => `It isn't empty: it already holds a small finished app, a list in sections that keeps everything, undoes anything and works without a connection${shared ? `, with accounts and ${kit.solo ? "the same things on every device of the one person using it" : `${kit.groups} that people join through a link and change together`}` : ", all on the device and with no backend"}. Run it and look at it first, then turn it into the app that was asked for. What it keeps goes into data/kinds.ts, and its screens are made from ui/. Keep how well those work and build no others beside them. The list is only a sample: this app needs the screens, words and look of its own subject, until nothing would remind anyone of a to-do list. The look it starts with is themes/${kit.theme}.css. AGENTS.md says how the parts fit.`;
+
+export function createPrompt(request: string, plan: Plan, points: string[] = [], flows: string[] = [], sample: Sample | null = null, kit: Kit | null = null) {
   return `Build this app, complete and ready to use. The template is installed; start with AGENTS.md.
 
 <request>
@@ -77,8 +84,8 @@ ${request}
 </request>
 
 Name: ${plan.name}
-${plan.kind === "service" ? "It's an always-on program with no screens beyond its status page. Replace the placeholder job in src/main.ts." : plan.backend ? "It has accounts and a Postgres database, both already wired up. Adapt the working private list in components/workspace.tsx and app/api/workspace/route.ts to the requested domain. Keep real create, read, update, delete and preferences where relevant. Remove unused examples, add migrations, and match the auth pages to the app. Test loading, empty, invalid, saved, signed-out and second-account isolation states." : "It has no backend. Keep any state in the browser."}${plan.kind === "web" ? " Any AI goes through lib/ai.ts, on the visitor's own account." : ""}
-${plan.secrets.length ? `Keys that will exist at run time: ${plan.secrets.map((s) => `${s.name} (${s.why})`).join("; ")}. ${plan.kind === "service" ? "It must start without them and say on its status page which is missing" : "The app must build without them and explain on screen when one is missing"}.\n` : ""}${plan.brief.length ? `\nDetails settled during planning. Where they conflict with the request, the request wins:\n${plan.brief.map((b) => `- ${b}`).join("\n")}` : ""}${plan.kind === "web" && points.length ? `\n\nWhen you're done, someone else uses it on a phone and a desktop and goes by these points:\n${points.map((p) => `- ${p}`).join("\n")}` : ""}`;
+${plan.kind === "service" ? "It's an always-on program with no screens beyond its status page. Replace the placeholder job in src/main.ts." : kit ? EVERYDAY(kit, plan.backend) : plan.backend ? "It has accounts and a Postgres database, both already wired up. Adapt the working private list in components/workspace.tsx and app/api/workspace/route.ts to the requested domain. Keep real create, read, update, delete and preferences where relevant. Remove unused examples, add migrations, and match the auth pages to the app. Test loading, empty, invalid, saved, signed-out and second-account isolation states." : "It has no backend. Keep any state in the browser."}${sample ? `${plan.backend ? " The game is the first page and can be played without signing in. An account is only for what's kept online or shared." : ""} ${EXTEND[sample]}` : ""}${plan.kind === "web" ? " Any AI goes through lib/ai.ts, on the visitor's own account." : ""}
+${plan.secrets.length ? `Keys that will exist at run time: ${plan.secrets.map((s) => `${s.name} (${s.why})`).join("; ")}. ${plan.kind === "service" ? "It must start without them and say on its status page which is missing" : "The app must build without them and explain on screen when one is missing"}.\n` : ""}${plan.brief.length ? `\nDetails settled during planning. Where they conflict with the request, the request wins:\n${plan.brief.map((b) => `- ${b}`).join("\n")}` : ""}${plan.kind === "web" && points.length ? `\n\nWhen you're done, someone else uses it on a phone and a desktop and goes by these points:\n${points.map((p) => `- ${p}`).join("\n")}${flows.length ? `\n\nThey'll do this with it, so do it yourself first:\n${flows.map((f) => `- ${f}`).join("\n")}` : ""}` : ""}`;
 }
 
 /* ---------- Trying it out ---------- */
@@ -89,7 +96,7 @@ score is out of ten: 3 is a demo, 5 works but nobody would come back to it, 8 is
 broken is for what you saw go wrong with your own eyes: something the app is for can't be done, an error shows, or something needed can't be read or reached. Try it a second time before you list it.
 taste is for everything else worth changing: unclear, dull, ugly, empty, too hard or too easy. At most five of each, worst first. Each says where, what you did, what you saw and what should happen instead, so that someone who wasn't there can find it. Leave a list empty rather than fill it up.`;
 
-export const judgePrompt = (request: string, points: string[], game: boolean, found: string) => `An app has just been built for the request below. Its maker says it's finished. Use it with the look tool, as the person who asked for it would on the first day, and say what you find.
+export const judgePrompt = (request: string, points: string[], flows: string[], game: boolean, found: string) => `An app has just been built for the request below. Its maker says it's finished. Use it with the look tool, as the person who asked for it would on the first day, and say what you find.
 
 <request>
 ${request}
@@ -99,7 +106,7 @@ Start on a phone. ${game ? "Start a game and really play it: use the controls fo
 
 What it should live up to:
 ${points.map((p) => `- ${p}`).join("\n")}
-${found ? `\nAutomatic tests already found this, so don't list it again:\n${found}\n` : ""}
+${flows.length ? `\nDo at least this with it:\n${flows.map((f) => `- ${f}`).join("\n")}\n` : ""}${found ? `\nAutomatic tests already found this, so don't list it again:\n${found}\n` : ""}
 ${VERDICT}`;
 
 export const judgeAgain = (found: string) => `Its maker has worked on what you found, and it's running again with fresh data. Look at each of those points first, then go through the main thing once more, since a fix can break something else. List only what's wrong now.${found ? `\nAutomatic tests still find this, so don't list it again:\n${found}` : ""}\n\n${VERDICT}`;

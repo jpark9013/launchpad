@@ -1,0 +1,23 @@
+@import "@fontsource-variable/hanken-grotesk";
+
+:root {
+  --bg: light-dark(#e6eef0, #0f191d);
+  --surface: light-dark(#fbfdfd, #17252a);
+  --raised: light-dark(#ffffff, #1f3138);
+  --ink: light-dark(#10282f, #e6f0f2);
+  --soft: light-dark(#456069, #9db4bb);
+  --line: light-dark(#c5d5d9, #2b4047);
+  --accent: light-dark(#a8380a, #ff9361);
+  --on-accent: light-dark(#ffffff, #2a0e02);
+  --tint: light-dark(#fbe0d2, #4a2716);
+  --mark: light-dark(#2f7d5b, #6cc9a1);
+  --font: "Hanken Grotesk Variable", system-ui, sans-serif;
+  --display: "Hanken Grotesk Variable", system-ui, sans-serif;
+  --display-weight: 800;
+  --display-tracking: -0.035em;
+  --radius: .9rem;
+  --radius-s: .6rem;
+  --border: 1px;
+  --shadow: 0 1px 2px rgb(16 40 47 / .08);
+  --row: 3.5rem;
+}

@@ -66,6 +66,13 @@ You can also choose a session when you write your own prompt. **Memory only** st
 
 Try the **Personal workspace** template for a working account flow, a paged task list and per-user preferences. Development uses embedded Postgres. Publishing uses Neon. **Include personal AI settings** adds a page where visitors connect their own provider and choose an OpenRouter model. Credentials belong to the browser session. After signing out and back in, reconnect the provider to use it again. The saved model preference survives. Launchpad's desktop AI sign-ins stay on the builder's machine.
 
+Some templates begin from a small finished app instead of an empty page, which is why they come out better and sooner:
+
+- **3D games** ([templates/starters/game-3d](templates/starters/game-3d)): an engine on three.js and Rapier with menus, touch, gamepad, sound and saving, and one of three small games that already play well: on foot, driving or flying. Models and sounds come from a kit of about 1,300 CC0 pieces. The first game downloads it (24 MB) to `~/.launchpad/assets`, and each app gets copies of only what it uses. `scripts/assets.mjs` builds the kit and says where every piece is from.
+- **Everyday apps** ([templates/starters/everyday](templates/starters/everyday)): a phone-first kit with seven looks, and records that show at once, can be undone and work offline. With accounts, people join a group through a link by giving a name, and changes reach everyone within a few seconds. What an app keeps is one shape in `data/kinds.ts`, so there are no tables or routes to write.
+
+What makes each of these good, and what to try with it, is in [server/checklists.ts](server/checklists.ts). Whoever builds the app and whoever tries it out both get that list.
+
 Computer opponents are ordinary code in the game, never an AI model, so nobody has to sign in to play. The templates are in [web/templates.ts](web/templates.ts).
 
 ## Your list of apps
@@ -79,9 +86,9 @@ Computer opponents are ordinary code in the game, never an AI model, so nobody h
 Review the suggested services and MCP tools. Green means set up, red means setup is missing, and unknown means the status could not be loaded. The review uses your prompt, explicit choices and stored connection state. The planner may discover additional requirements. Open any row to configure it and return to your draft. A model is required to start. Publishing can wait, and tools are optional.
 
 1. **Plan.** A small model names the app and decides whether it needs a backend and who may sign up.
-2. **Set up.** Copies `templates/base` (Next.js), plus `templates/fullstack` (accounts, Postgres, rate limits) when there's a backend. A program that runs by itself, such as a chess bot or a scraper, gets `templates/service` instead.
+2. **Set up.** Copies `templates/base` (Next.js), plus `templates/fullstack` (accounts, Postgres, rate limits) when there's a backend. 3D games and everyday apps get a starter from `templates/starters` on top (`sampleFor` and `kitFor` in `server/creation.ts` decide). A program that runs by itself, such as a chess bot or a scraper, gets `templates/service` instead.
 3. **Build.** The chosen model writes the app, and can open it in a browser as it goes: every model gets a `look` tool that taps, types and plays at phone and desktop size and sees the picture (`server/look.ts`).
-4. **Check.** Production build, types, a real boot, and for apps with accounts a refused and an accepted sign-up. The workspace starter also tests two accounts for data isolation. New games asking for challenging levels run seeded simulations against the actual rules using the shared difficulty checker. Failures go back to the model twice, then to a stronger one. Nothing ships until this passes.
+4. **Check.** Production build, types, a real boot, and for apps with accounts a refused and an accepted sign-up. The workspace starter also tests two accounts for data isolation, and shared everyday apps test groups with an owner, a guest and an outsider. New games asking for challenging levels run seeded simulations against the actual rules using the shared difficulty checker. Failures go back to the model twice, then to a stronger one. Nothing ships until this passes.
 5. **Try it.** For new apps and larger changes. A browser goes through the finished app on a phone and a desktop, and finds pages that scroll sideways and buttons something else covers. Then a model that didn't build it uses it, scores it and says what's broken and what could be better. What's broken goes back to the builder, twice at most. If something still is, the app isn't put online unless you press **Ship anyway**.
 6. **Ship.** Secret scan, private GitHub repo, its own Neon database, Vercel. Always-on programs go to one small machine on Fly.io, about $2 a month. A failed deploy goes back to be fixed (see below).
 7. **Live.** Opens the public address the way a stranger's phone would before calling it done, then goes through it in a hidden browser to find what doesn't work.

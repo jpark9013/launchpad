@@ -576,7 +576,7 @@ app.post("/api/runs", async (c) => {
   const req = await body(c, z.object({
     mode: z.enum(["create", "edit", "ask", "ship"]), thread: Thread.optional(), repoId: z.string().optional(), prompt: z.string().trim().max(100_000), files: Files.optional(), plan: z.boolean().optional(), follows: z.string().optional(),
     priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional(), access: z.enum(["open", "invite"]).optional(), kind: z.enum(["web", "service"]).optional(),
-    session: z.enum(["memory", "device", "persistent"]).optional(), passwordOnly: z.boolean().optional(), visitorAi: z.boolean().optional(), debug: z.boolean().optional(),
+    session: z.enum(["memory", "device", "persistent"]).optional(), passwordOnly: z.boolean().optional(), visitorAi: z.boolean().optional(), from: z.string().regex(/^[a-z-]{1,40}$/).optional(), debug: z.boolean().optional(),
   }));
   if ((req.session || req.passwordOnly || req.visitorAi) && (req.mode !== "create" || req.kind === "service")) throw new Error("Session choices apply to new web apps only.");
   if ((req.passwordOnly || req.visitorAi || (req.session && req.access)) && req.session !== "persistent") throw new Error("Choose persistent sessions for account settings.");

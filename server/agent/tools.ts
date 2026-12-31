@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { FindArt, findArt, UseArt, useArt, usesArt } from "../assets.ts";
 import { git, trackedAndNew } from "../git.ts";
 import type { Picture } from "../files.ts";
 import { canLook, detailOf, look, LookAt } from "../look.ts";
@@ -145,7 +146,27 @@ export const TOOLS: Tool[] = [
     run: (i, { repo, signal }) => look(i, repo, signal),
     suits: canLook,
   }),
+  tool({
+    name: "find_art",
+    description: "Find free 3D models and sounds for a game, from a kit of about 1,300 that go together. Shows what the models look like, with their sizes and animations.",
+    schema: FindArt,
+    writes: false,
+    detail: (i) => `${i.kind === "sound" ? "sounds: " : ""}${i.words}`,
+    run: (i, { signal }) => findArt(i, signal),
+    suits: usesArt,
+  }),
+  tool({
+    name: "use_art",
+    description: "Copy models and sounds from the kit into the app's public folder, with everything they need.",
+    schema: UseArt,
+    writes: true,
+    detail: (i) => i.names.join(", "),
+    run: (i, { repo, signal }) => useArt(i, repo, signal),
+    suits: usesArt,
+  }),
 ];
+/** What a program with tools of its own still lacks. */
+export const LENT = ["look", "find_art", "use_art"];
 
 const has = (t: Tool, { repo, readOnly }: Pick<ToolContext, "repo" | "readOnly">) => (!readOnly || !t.writes) && (t.suits?.(repo) ?? true);
 export const toolsFor = (o: Pick<ToolContext, "repo" | "readOnly">) => [

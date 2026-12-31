@@ -48,7 +48,11 @@ export function Composer({ mode, repoId, thread, disabled, onRun, first = "chang
   const [agents, setAgents] = useState("");
   const [review, setReview] = useState(false);
   const { access = "", kind = "", session = "", login = "", visitorAi = "" } = draft.picks;
-  const setup: Setup = kind === "service" ? { kind } : {
+  const { template, from } = draft.picks; // what one wrote: replacing it unchanged loses nothing
+  // It's still that kind of app as long as it opens the way the template did.
+  const made = template && from && prompt.trimStart().startsWith(template.slice(0, 24)) ? from : undefined;
+  const setup: Setup = kind === "service" ? { kind, from: made } : {
+    from: made,
     kind: kind === "web" ? kind : undefined,
     session: session === "memory" || session === "persistent" || session === "device" ? session : undefined,
     ...(session === "persistent" ? {
@@ -58,10 +62,9 @@ export function Composer({ mode, repoId, thread, disabled, onRun, first = "chang
     } : {}),
   };
   const top = useRef<HTMLDivElement>(null);
-  const { template } = draft.picks; // what one wrote: replacing it unchanged loses nothing
   const begin = (s: Start) => {
     if (!draft.empty && prompt !== template && !confirm("Replace what you've written so far?")) return false;
-    draft.pick({ kind: s.kind, access: s.access, session: s.session, login: "", visitorAi: s.visitorAi ? "yes" : "", template: s.text });
+    draft.pick({ kind: s.kind, access: s.access, session: s.session, login: "", visitorAi: s.visitorAi ? "yes" : "", template: s.text, from: s.id });
     draft.setText(s.text);
     top.current?.scrollIntoView({ block: "center" });
     top.current?.querySelector("textarea")?.focus({ preventScroll: true });

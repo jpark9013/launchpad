@@ -1,0 +1,25 @@
+@import "@fontsource-variable/figtree";
+
+:root {
+  --bg: light-dark(#f5f0f5, #1a1420);
+  --surface: light-dark(#ffffff, #251d2d);
+  --raised: light-dark(#ffffff, #32283c);
+  --ink: light-dark(#2a1c33, #f4ecf6);
+  --soft: light-dark(#6b5a75, #b8a8c2);
+  --line: light-dark(#e2d6e5, #3b3046);
+  --accent: light-dark(#a83a1f, #ffa27e);
+  --on-accent: light-dark(#ffffff, #2c0f05);
+  --tint: light-dark(#fbdfd5, #4b2a2b);
+  --mark: light-dark(#7a4fc0, #c4a4ff);
+  --font: "Figtree Variable", system-ui, sans-serif;
+  --display: "Figtree Variable", system-ui, sans-serif;
+  --display-weight: 800;
+  --display-tracking: -0.025em;
+  --radius: 1.1rem;
+  --radius-s: .7rem;
+  --border: 0px;
+  --shadow: 0 8px 24px rgb(26 20 32 / .08);
+  --row: 3.5rem;
+}
+/* This one is at home in the dark, so it starts there. */
+@layer base { :root { color-scheme: dark; } }

@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import { type Session } from "../agent/index.ts";
-import { pointsFor } from "../checklists.ts";
+import { flowsFor, pointsFor } from "../checklists.ts";
 import { DATA_DIR } from "../config.ts";
 import { repos, runs } from "../db.ts";
 import { isGame } from "../instructions.ts";
@@ -94,7 +94,7 @@ export abstract class Trier extends Team {
       }) };
       const { session } = this.judge;
       try {
-        const reply = await session.send(again ? judgeAgain(found) : judgePrompt(this.sofar(this.request), pointsFor(repo), isGame(repo), found));
+        const reply = await session.send(again ? judgeAgain(found) : judgePrompt(this.sofar(this.request), pointsFor(repo), flowsFor(repo), isGame(repo), found));
         const verdict = readVerdict(reply) ?? readVerdict(await session.send("I couldn't read that. Reply with only the json block described earlier."));
         if (verdict) return verdict;
         throw new Error("its answer couldn't be read");

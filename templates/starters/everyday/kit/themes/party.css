@@ -1,0 +1,23 @@
+@import "@fontsource-variable/nunito";
+
+:root {
+  --bg: light-dark(#fff3f6, #1f1018);
+  --surface: light-dark(#ffffff, #2d1a25);
+  --raised: light-dark(#ffffff, #3b2431);
+  --ink: light-dark(#3a1027, #ffeaf2);
+  --soft: light-dark(#7c4d64, #d0a5b9);
+  --line: light-dark(#f8d5e0, #4a2d3c);
+  --accent: light-dark(#bb1852, #ff8fb3);
+  --on-accent: light-dark(#ffffff, #3d0419);
+  --tint: light-dark(#ffdce7, #5a2238);
+  --mark: light-dark(#ffc21f, #ffc21f);
+  --font: "Nunito Variable", system-ui, sans-serif;
+  --display: "Nunito Variable", system-ui, sans-serif;
+  --display-weight: 900;
+  --display-tracking: -0.02em;
+  --radius: 1.75rem;
+  --radius-s: 1.1rem;
+  --border: 0px;
+  --shadow: 0 2px 0 rgb(204 31 92 / .1);
+  --row: 3.75rem;
+}

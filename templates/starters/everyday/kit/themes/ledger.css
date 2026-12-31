@@ -1,0 +1,23 @@
+@import "@fontsource-variable/geist";
+
+:root {
+  --bg: light-dark(#ffffff, #101112);
+  --surface: light-dark(#ffffff, #101112);
+  --raised: light-dark(#ffffff, #1b1d1f);
+  --ink: light-dark(#141618, #eceef0);
+  --soft: light-dark(#5a6167, #9ba3aa);
+  --line: light-dark(#dcdfe2, #2b2f32);
+  --accent: light-dark(#0a5bd3, #7db2ff);
+  --on-accent: light-dark(#ffffff, #061a38);
+  --tint: light-dark(#e3edfc, #1b2f4d);
+  --mark: light-dark(#b26a00, #f0b254);
+  --font: "Geist Variable", system-ui, sans-serif;
+  --display: "Geist Variable", system-ui, sans-serif;
+  --display-weight: 650;
+  --display-tracking: -0.02em;
+  --radius: .3rem;
+  --radius-s: .25rem;
+  --border: 1px;
+  --shadow: none;
+  --row: 2.75rem;
+}

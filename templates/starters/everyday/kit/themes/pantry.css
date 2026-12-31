@@ -1,0 +1,23 @@
+@import "@fontsource-variable/bricolage-grotesque";
+
+:root {
+  --bg: light-dark(#edf3e6, #11180f);
+  --surface: light-dark(#ffffff, #1b2418);
+  --raised: light-dark(#ffffff, #253021);
+  --ink: light-dark(#16241a, #eaf2e4);
+  --soft: light-dark(#4d5f50, #a5b5a1);
+  --line: light-dark(#d5e0cd, #2f3c2b);
+  --accent: light-dark(#176c36, #7bd48f);
+  --on-accent: light-dark(#ffffff, #0c1e10);
+  --tint: light-dark(#d6ebcb, #25402a);
+  --mark: light-dark(#ffd23f, #ffd23f);
+  --font: "Bricolage Grotesque Variable", system-ui, sans-serif;
+  --display: "Bricolage Grotesque Variable", system-ui, sans-serif;
+  --display-weight: 750;
+  --display-tracking: -0.03em;
+  --radius: 1.25rem;
+  --radius-s: .8rem;
+  --border: 0px;
+  --shadow: 0 1px 0 rgb(22 36 26 / .05);
+  --row: 3.5rem;
+}

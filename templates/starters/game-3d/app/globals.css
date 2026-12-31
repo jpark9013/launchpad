@@ -1,0 +1,22 @@
+@import "tailwindcss";
+
+/* A phone held sideways: `short:` in front of a class applies it only there. */
+@custom-variant short (@media (max-height: 480px));
+
+/* The game's own colours: the button that matters, what's written on it, and what shows before the level does. */
+:root {
+  --accent: #ffb52e;
+  --on-accent: #1d1300;
+  --dark: #101722;
+  color-scheme: dark;
+}
+
+html, body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--dark);
+  font-family: ui-rounded, "SF Pro Rounded", "Nunito", "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}

@@ -555,5 +555,17 @@ test("creation reviews relevant integrations before starting, including from Ent
   await dialog.getByRole("button", { name: "Start build" }).click();
   await page.waitForURL("**/#/run/new-test");
   expect(sent).toMatchObject({ prompt: "A project notebook", kind: "web", mode: "create", session: "persistent", access: "open", passwordOnly: true, visitorAi: true });
+  expect(sent).not.toHaveProperty("from");
+  // The template is named while its opening words stay, whatever is added after them.
+  await page.goto(`${app.base}/#/new`);
+  await page.getByLabel("Search templates").fill("infinite 3d");
+  await page.getByRole("button", { name: /Block sandbox/ }).click();
+  await page.getByRole("button", { name: "Use this template" }).click();
+  await box.press("End");
+  await box.pressSequentially(" Add snow.");
+  await page.getByRole("button", { name: "Build and launch" }).click();
+  await dialog.getByRole("button", { name: "Start build" }).click();
+  await page.waitForURL("**/#/run/new-test");
+  expect(sent).toMatchObject({ from: "sandbox", prompt: expect.stringContaining("Add snow.") });
   await page.context().close();
 });

@@ -70,7 +70,7 @@ const GAME: Record<string, Question> = {
     none: ["Not saved", ""],
   } },
 };
-const GAME_ALWAYS = "It plays well with touch, and with keyboard and mouse. It has a start screen, pause, sound with a mute button, and explains itself while you play. Make all art and sound in code or use free (CC0) work, and don't copy the names, characters or art of existing games.";
+const GAME_ALWAYS = "It plays well with touch, and with keyboard and mouse. It has a start screen, pause, sound with a mute button, and explains itself while you play. Use finished free (CC0) models and sounds where some fit, make the rest in code, and don't copy the names, characters or art of existing games.";
 
 const WHO: Question = { ask: "Who it's for", options: {
   me: ["Just me, on one device", "It's just for me, and everything stays on my device."],
