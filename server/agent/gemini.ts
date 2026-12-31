@@ -31,7 +31,7 @@ export class GeminiSession implements Session {
         contents: this.contents,
         config: {
           systemInstruction: o.system,
-          tools: [{ functionDeclarations: toolsFor(o.readOnly).map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: t.parameters })) }],
+          tools: [{ functionDeclarations: toolsFor(o).map((t) => ({ name: t.name, description: t.description, parametersJsonSchema: t.parameters })) }],
           thinkingConfig: { thinkingLevel: LEVEL[o.effort], includeThoughts: true },
           maxOutputTokens: o.model.maxOutput,
           abortSignal: o.signal,
@@ -69,7 +69,7 @@ export class GeminiSession implements Session {
       const results: Part[] = [];
       for (const c of calls) {
         const r = await callTool(c.name ?? "", c.args, o);
-        results.push({ functionResponse: { id: c.id, name: c.name, response: r.ok ? { output: r.text } : { error: r.text } } });
+        results.push({ functionResponse: { id: c.id, name: c.name, response: r.ok ? { output: r.text } : { error: r.text }, ...(r.pictures?.length ? { parts: r.pictures.map((p) => ({ inlineData: { mimeType: p.type, data: p.data } })) } : {}) } });
       }
       const more = arrival(o);
       this.contents.push({ role: "user", parts: more ? [...results, ...forGemini(more)] : results });

@@ -118,6 +118,8 @@ export interface Repo {
   lives?: Live[];
   /** The last time a browser went through the live app, what broke, and which of that was already worked on. */
   tried?: { at: number; faults: Fault[]; known: string[]; /** No browser here to do it with. */ blind?: boolean };
+  /** It was found broken when it was last tried out before shipping. */
+  held?: boolean;
 }
 
 /** Where Launchpad's own update stands. */
@@ -245,7 +247,11 @@ export interface TeamMember {
 }
 
 export type RunState = "running" | "succeeded" | "failed" | "cancelled";
-export type Stage = "plan" | "scaffold" | "split" | "team" | "build" | "check" | "commit" | "database" | "hosting" | "deploy" | "live";
+export type Stage = "plan" | "scaffold" | "split" | "team" | "build" | "check" | "try" | "commit" | "database" | "hosting" | "deploy" | "live";
+
+/** What was found by using a finished app. Anything broken keeps it from going online by itself. */
+export interface Trial { broken: string[]; taste: string[]; /** Out of ten, from the model that tried it. */ score: number | null; by: string | null }
+export interface Waiting { why: string; until: number | null; /** What could go on right now, if anything can. */ weaker: { label: string; success: number } | null }
 
 export interface Run {
   /** A conversation within the repo. Older requests belong to the main chat. */
@@ -263,7 +269,7 @@ export interface Run {
   follows?: string;
   /** The run that stopped part-way and is carried on here, and what else was chosen when sending this one. */
   resumes?: string;
-  asked?: Setup & { priority?: Choice; agents?: number; manual?: { model: string; provider: Provider; effort?: Effort }; cap?: number | null; debug?: boolean };
+  asked?: Setup & { priority?: Choice; agents?: number; manual?: { model: string; provider: Provider; effort?: Effort }; cap?: number | null; debug?: boolean; /** Never wait for a better model. */ weaker?: boolean };
   /** Launchpad was closed in an orderly way while this was going. */
   closed?: boolean;
   state: RunState;
@@ -299,6 +305,10 @@ export interface Run {
   /** It ended part-way and the person decided to leave it at that. */
   dropped?: boolean;
   needs: string[];
+  /** What came of using the app before it ships. */
+  trial?: Trial;
+  /** It's standing still until an account refills, or until another team is done. A run that ended keeps it when the wait would have taken days. */
+  waiting?: Waiting | null;
   feedback: "good" | "bad" | null;
   url: string | null;
   /** The pull request with a fix to Launchpad itself. */

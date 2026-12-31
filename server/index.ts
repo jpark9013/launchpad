@@ -29,7 +29,7 @@ import { addMcp, mcpServers, pinAll, removeMcp, switchMcp } from "./mcp.ts";
 import { LIBRARY, pieces } from "./library.ts";
 import { modelsFor } from "./models.ts";
 import { readPlan, setBudget, usage } from "./limits.ts";
-import { addNote, bus, busy as running, cancel, editNote, estimateTokens, rate, goBackLive, going, isWeb, recoverInterrupted, resume, staff, start, stopAll, rollback, stopReviews, undo, warmFor } from "./pipeline.ts";
+import { addNote, bus, busy as running, cancel, editNote, estimateTokens, rate, goBackLive, going, isWeb, recoverInterrupted, resume, staff, start, stopAll, rollback, shotsDir, stopReviews, undo, useWeaker, warmFor } from "./pipeline.ts";
 import { isInside, OS, openEditor, openWith, pickFolder, real } from "./platform.ts";
 import { isEnv, prepareSandbox } from "./sandbox.ts";
 import { redact, scanFiles } from "./scan.ts";
@@ -589,6 +589,14 @@ app.post("/api/runs", async (c) => {
 app.post("/api/ship-all", async (c) => c.json(await shipAll((await body(c, z.object({ ids: z.array(z.string()).min(1).max(500) }))).ids)));
 app.get("/api/runs/:id", (c) => c.json({ run: runs.get(c.req.param("id")) ?? null }));
 app.post("/api/runs/:id/continue", (c) => (notJoining(runs.get(c.req.param("id"))?.repoId), c.json({ run: resume(c.req.param("id")) })));
+/** A weaker model now instead of the one it's waiting for. */
+app.post("/api/runs/:id/weaker", (c) => (notJoining(runs.get(c.req.param("id"))?.repoId), c.json({ run: useWeaker(c.req.param("id")) })));
+/** How the app looked when it was tried out. */
+app.get("/api/runs/:id/shots/:size", (c) => {
+  const size = z.enum(["phone", "desktop"]).parse(c.req.param("size"));
+  const file = runs.get(c.req.param("id")) && path.join(shotsDir(c.req.param("id")), `${size}.jpg`);
+  return file && existsSync(file) ? c.body(new Uint8Array(readFileSync(file)), 200, { "content-type": "image/jpeg", "cache-control": "no-cache" }) : c.json({ error: "There's no picture of that." }, 404);
+});
 app.post("/api/runs/:id/leave", (c) => c.json({ run: leaveOut(c.req.param("id")) }));
 app.post("/api/runs/:id/stop", (c) => (cancel(c.req.param("id")), c.json({ ok: true })));
 /** Adding to a run, or changing it, while it works. */

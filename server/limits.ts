@@ -29,7 +29,8 @@ export function setBudget(p: Provider, amount: number | null) {
 /* ---------- What the accounts report ---------- */
 
 const windows = new Map<Provider, LimitWindow[]>();
-const blocked = new Map<Provider, number>();
+/** Turned away until then. Money running out doesn't come back by waiting. */
+const blocked = new Map<Provider, { until: number; money: boolean }>();
 const current = (w: LimitWindow) => !w.resetsAt || w.resetsAt > Date.now();
 export const setWindows = (p: Provider, w: LimitWindow[]) => void windows.set(p, w);
 
@@ -65,13 +66,26 @@ export const watched = (p: "claude" | "openai"): typeof fetch => async (input, i
   return r;
 };
 
-/** Called when a run is turned away, so the next one doesn't walk into the same wall. */
-export async function noteFailure(p: Provider, e: Error & { status?: number }) {
+/** The time a refusal names: "resets 4:30am", "resets Jan 3, 4am", "try again at 9:15 PM". */
+export function readReset(said: string, now = new Date()): number | null {
+  const m = /(?:resets|try again)(?: at| on)?\s+(?:([A-Z][a-z]{2})[a-z]* (\d{1,2})(?:st|nd|rd|th)?,?(?: \d{4},?)?(?: at)? )?(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m/i.exec(said);
+  if (!m) return null;
+  const [, month, day, hour, minute = "0", half] = m;
+  const at = new Date(now);
+  at.setHours((Number(hour) % 12) + (half.toLowerCase() === "p" ? 12 : 0), Number(minute), 0, 0);
+  if (month) at.setMonth(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"].indexOf(month.toLowerCase()), Number(day));
+  if (at <= now) month ? at.setFullYear(at.getFullYear() + 1) : at.setDate(at.getDate() + 1);
+  return at.getTime();
+}
+
+/** Called when a run is turned away, so the next one doesn't walk into the same wall. Says whether it was a limit. */
+export async function noteFailure(p: Provider, e: Error & { status?: number }): Promise<boolean> {
   const money = /credit balance|insufficient_quota|billing|out of credit/i.test(e.message);
-  if (!money && e.status !== 429 && !/usage limit|(?:hit|reached) your (?!\S* ?spending).{0,30}limit|rate.?limit|too many requests|quota|RESOURCE_EXHAUSTED/i.test(e.message)) return;
+  if (!money && e.status !== 429 && !/usage limit|(?:hit|reached) your (?!\S* ?spending).{0,30}limit|rate.?limit|too many requests|quota|RESOURCE_EXHAUSTED/i.test(e.message)) return false;
   if (p === "chatgpt") await readPlan(0);
   const full = windows.get(p)?.filter((w) => w.used >= 90 && w.resetsAt && (w.minutes ?? 0) > 5).map((w) => w.resetsAt!) ?? [];
-  blocked.set(p, full.length ? Math.max(...full) : Date.now() + (money ? 60 : 10) * 60_000);
+  blocked.set(p, { money, until: full.length ? Math.max(...full) : ((!money && readReset(e.message)) || Date.now() + (money ? 60 : 10) * 60_000) });
+  return true;
 }
 
 /* ---------- What that means for choosing ---------- */
@@ -91,7 +105,7 @@ function allowances(p: Provider): LimitWindow[] {
  * steeply in the last fifth. Used slower it goes down, since what's left over is lost anyway.
  */
 export function pressure(p: Provider): { factor: number; full: LimitWindow | null } {
-  const until = blocked.get(p) ?? 0;
+  const until = blocked.get(p)?.until ?? 0;
   if (until > Date.now()) return { factor: 1, full: { name: "limit", used: 100, minutes: null, resetsAt: until } };
   let factor = onPlan(p) ? 0.5 : 1;
   for (const w of allowances(p)) {
@@ -103,7 +117,13 @@ export function pressure(p: Provider): { factor: number; full: LimitWindow | nul
   return { factor: Math.min(factor, 30), full: null };
 }
 
-const when = (t: number | null) => {
+/** When an account that's out comes back by itself. Null when it isn't out, or when that takes money or a bigger budget. */
+export function refills(p: Provider): number | null {
+  const { full } = pressure(p);
+  return full && full.name !== "monthly budget" && !blocked.get(p)?.money ? full.resetsAt : null;
+}
+
+export const when = (t: number | null) => {
   if (!t) return "";
   const far = t - Date.now() > 20 * 3_600_000;
   return new Date(t).toLocaleString("en-US", far ? { month: "short", day: "numeric" } : { hour: "numeric", minute: "2-digit" });

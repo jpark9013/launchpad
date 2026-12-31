@@ -5,11 +5,11 @@ export type StepState = "done" | "now" | "failed" | "stopped" | "todo";
 export interface Step { name: string; state: StepState; /** A service that gets the code from GitHub. These share the last column. */ fans?: boolean }
 
 export const SERVICES: Record<HostedService, string> = { github: "GitHub", vercel: "Vercel", neon: "Neon", fly: "Fly.io" };
-const NAMES: Partial<Record<Stage, string>> = { plan: "Plan", scaffold: "Build", split: "Build", team: "Build", build: "Build", check: "Check" };
+const NAMES: Partial<Record<Stage, string>> = { plan: "Plan", scaffold: "Build", split: "Build", team: "Build", build: "Build", check: "Check", try: "Try it" };
 const ASKED: Partial<Record<Stage, string>> = { plan: "Size it up", split: "Divide", team: "Team", build: "Answer" };
 /** What goes on between finished code and a working address. */
 export const PARTS: Partial<Record<Stage, string>> = { commit: "Saving to GitHub", database: "Setting up the database", hosting: "Getting the hosting ready", deploy: "Uploading and building", live: "Checking that it works" };
-const WORK: Partial<Record<Stage, string>> = { plan: "Planning", scaffold: "Setting up the app", split: "Dividing the work", team: "Agents are working side by side", build: "Writing the code", check: "Running the check" };
+const WORK: Partial<Record<Stage, string>> = { plan: "Planning", scaffold: "Setting up the app", split: "Dividing the work", team: "Agents are working side by side", build: "Writing the code", check: "Running the check", try: "Trying it out" };
 /** The part of it that happens at the services. */
 const OUT = new Set<Stage>(["database", "hosting", "deploy", "live"]);
 
@@ -60,7 +60,7 @@ const ENDS = { running: "now", failed: "failed", cancelled: "stopped", succeeded
 /** The way from the plan to GitHub, and from there to each service. */
 export function stepsOf(run: Pick<Run, "mode" | "plan" | "stages" | "stage" | "state" | "services"> & { needs?: string[] }, passed: Set<Stage>): Step[] {
   // Pressing Ship starts with finished code. If that has to be fixed after all, it goes through these too.
-  const extra = (["build", "check"] as Stage[]).filter((s) => !run.stages.includes(s) && (s === run.stage || passed.has(s)));
+  const extra = (["build", "check", "try"] as Stage[]).filter((s) => !run.stages.includes(s) && (s === run.stage || passed.has(s)));
   const stages = [...extra, ...run.stages];
   const ships = stages.includes("live");
   const path = [...new Set(stages.filter((s) => !OUT.has(s)).map((s) => stageName(run, s)))];
@@ -85,14 +85,16 @@ export function stepsOf(run: Pick<Run, "mode" | "plan" | "stages" | "stage" | "s
   })];
 }
 
+const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 /** What a run is doing, or which part of deploying it failed at. */
-export function lineOf(run: Pick<Run, "mode" | "state" | "stage" | "doing">) {
+export function lineOf(run: Pick<Run, "mode" | "state" | "stage" | "doing" | "waiting">) {
   const { stage, doing = "" } = run;
   if (run.state === "failed" && stage && PARTS[stage]) {
     const part = partOf(stage, doing)!;
     return `Failed at: ${part[0].toLowerCase() + part.slice(1)}`;
   }
   if (run.state !== "running" || run.mode === "ask") return "";
+  if (run.waiting) return run.waiting.until ? `Waiting until ${clock(run.waiting.until)}` : "Waiting for its turn";
   if (!stage) return "Getting started…";
   // While setting up and building, the detail is only a name: the app's, then the model's.
   const bare = stage === "scaffold" || (stage === "build" && !/ is /.test(doing));
@@ -105,6 +107,7 @@ export function outcomeOf(run: Run, repo?: Pick<Repo, "flyApp" | "vercelProjectI
   const services = servicesOf(run, repo);
   const to = (services ?? []).filter((s) => s !== "github").toReversed().map((s) => SERVICES[s]).join(" and ");
   if (run.state === "running") return { tone: "busy", said: "Working", to };
+  if (run.state === "failed" && run.trial?.broken.length && run.stage === "try") return { tone: "bad", said: "Not online yet", to };
   if (run.state === "failed") return { tone: "bad", said: "Failed", to };
   if (run.state === "cancelled") return { tone: "idle", said: "Stopped", to };
   if (run.stages.includes("live") && passed.has("live")) return { tone: "ok", said: !run.stages.includes("commit") ? "Put back online" : passed.has("deploy") ? "Deployed" : "Restarted", to };

@@ -80,10 +80,11 @@ Review the suggested services and MCP tools. Green means set up, red means setup
 
 1. **Plan.** A small model names the app and decides whether it needs a backend and who may sign up.
 2. **Set up.** Copies `templates/base` (Next.js), plus `templates/fullstack` (accounts, Postgres, rate limits) when there's a backend. A program that runs by itself, such as a chess bot or a scraper, gets `templates/service` instead.
-3. **Build.** The chosen model writes the app.
+3. **Build.** The chosen model writes the app, and can open it in a browser as it goes: every model gets a `look` tool that taps, types and plays at phone and desktop size and sees the picture (`server/look.ts`).
 4. **Check.** Production build, types, a real boot, and for apps with accounts a refused and an accepted sign-up. The workspace starter also tests two accounts for data isolation. New games asking for challenging levels run seeded simulations against the actual rules using the shared difficulty checker. Failures go back to the model twice, then to a stronger one. Nothing ships until this passes.
-5. **Ship.** Secret scan, private GitHub repo, its own Neon database, Vercel. Always-on programs go to one small machine on Fly.io, about $2 a month. A failed deploy goes back to be fixed (see below).
-6. **Live.** Opens the public address the way a stranger's phone would before calling it done, then goes through it in a hidden browser to find what doesn't work.
+5. **Try it.** For new apps and larger changes. A browser goes through the finished app on a phone and a desktop, and finds pages that scroll sideways and buttons something else covers. Then a model that didn't build it uses it, scores it and says what's broken and what could be better. What's broken goes back to the builder, twice at most. If something still is, the app isn't put online unless you press **Ship anyway**.
+6. **Ship.** Secret scan, private GitHub repo, its own Neon database, Vercel. Always-on programs go to one small machine on Fly.io, about $2 a month. A failed deploy goes back to be fixed (see below).
+7. **Live.** Opens the public address the way a stranger's phone would before calling it done, then goes through it in a hidden browser to find what doesn't work.
 
 Imported repos behave differently: changes wait in the folder for you to review unless you turn on "Ship changes automatically".
 
@@ -93,7 +94,7 @@ Imported repos behave differently: changes wait in the folder for you to review 
 
 **New app** at the top left starts one. **Import a repo** at the bottom left adds code you already have.
 
-An app's page has the conversation on the left: each request, what came of it, and **Go back to here** to return the whole folder to that point. On the right is the live app, at phone or full width, with tabs for its deployment history, reviewer, secrets, services and options. Drag the line between them to resize, or double-click it to reset. Across the top is where the latest work stands: Plan, Build, Check, GitHub, then each service it goes to. Runs that only put the app online are listed there and under **Deploy**, not in the conversation.
+An app's page has the conversation on the left: each request, what came of it, and **Go back to here** to return the whole folder to that point. On the right is the live app, at phone or full width, with tabs for its deployment history, reviewer, secrets, services and options. Drag the line between them to resize, or double-click it to reset. Across the top is where the latest work stands: Plan, Build, Check, Try it, GitHub, then each service it goes to. Runs that only put the app online are listed there and under **Deploy**, not in the conversation.
 
 A message you haven't sent is kept for each app, on this computer, until you send or clear it. Unsent attachments are kept for a day.
 
@@ -194,11 +195,13 @@ It holds in the other direction too: you can't use a visitor's AI account for an
 score = (API dollars + minutes x value of a minute) / p  +  value of a follow-up x (1 - p) / p
 ```
 
-`p` is the chance of finishing in one run, from the model's ability against the task's difficulty. Balanced, Best result, Lowest cost and Fastest change only what a minute and a follow-up prompt are worth, and Auto picks among those four from the request: words like "quickly" or "carefully", whether it touches payments or sign-in, and how big it is. Results on your repos (checks passed, undo, thumbs, "it's still broken") update `p`. To choose for yourself, pick a model in the same menu and how hard it should think; each app remembers it. Auto never uses the highest thinking level unless you choose Best result, except when a model already failed at the task.
+`p` is the chance of finishing in one run, from the model's ability against the task's difficulty. Balanced, Best result, Lowest cost and Fastest change only what a minute and a follow-up prompt are worth, and Auto picks among those four from the request: words like "quickly" or "carefully", whether it touches payments or sign-in, and how big it is. Results on your repos (checked and tried out without anything broken, undo, thumbs, "it's still broken") update `p`. To choose for yourself, pick a model in the same menu and how hard it should think; each app remembers it. Auto never uses the highest thinking level unless you choose Best result, except when a model already failed at the task.
 
 **Going on from before.** A new request in the same chat carries on the last conversation while the provider still has it cached (under an hour on a Claude plan, 5 to 15 minutes elsewhere), so the model doesn't read the app again. Auto counts that as a saving, so it changes model only when that is worth starting over. A finished request shows how much of what it read came from the cache.
 
 **Limits.** An account that's being used up faster than it refills counts as dearer, steeply so in its last fifth, and one that has run out or turned a request away for its limits is left out until it refills. What's left on a plan about to refill counts as cheap. Choosing a model by hand ignores all this.
+
+**Waiting for a good model.** When a plan runs out in the middle of a request, another model takes over only if it's about as likely to manage. Otherwise the request waits until the plan refills and carries on by itself, also after a restart. **Use a weaker model now** goes on without waiting. If the plan needs more than six hours, the request stops and tells you, and **Continue** picks it up later. Only one team at a time works on each plan; others wait their turn.
 
 **Teams.** When work splits into independent parts, a lead lays the groundwork and divides it, up to six agents build their parts at the same time in private copies of the repo, and the lead merges and finishes the result. If two change the same lines, the lead resolves it; if one fails, the lead does its part. The whole team shares one spending limit. Small or step-by-step work stays with one agent, since a team costs more and only sometimes saves time.
 
@@ -246,7 +249,7 @@ npm run package     # installers for this system, in release/
 
 **Settings → Local checks → Turn off GitHub Actions** lists the tracked repos you own, including Launchpad for its owner. Confirming disables all their workflows, including any custom deployments. Launchpad also disables Actions before pushing to repos owned by that account, including new apps. Other owners and organizations are untouched. Check that any required workflows have local replacements before confirming.
 
-In a regular Launchpad checkout, `npm install` enables `.githooks`. Commits check for keys, types and quick tests. A push runs the build and full suite. Inside Launchpad, Git hooks are disabled so untrusted app code can't run outside the sandbox. `server/pipeline.ts` runs local checks on edits and before manual Ship. Templates use `npm run check`. For imports, set **Options → Check command**. Live checks run in `server/tracker.ts` and `server/keeper.ts`.
+In a regular Launchpad checkout, `npm install` enables `.githooks`. Commits check for keys, types and quick tests. A push runs the build and full suite. Inside Launchpad, Git hooks are disabled so untrusted app code can't run outside the sandbox. `server/run/build.ts` runs local checks on edits and before manual Ship. Templates use `npm run check`. For imports, set **Options → Check command**. Live checks run in `server/tracker.ts` and `server/keeper.ts`.
 
 Launchpad checks its own edits with `npm run quick` (types and the router, release, repo and token use tests) before updating a pull request. `server/source.ts` supplies this context to editing sessions. Commit messages start with a type. `scripts/release.mjs` uses `feat` for a minor release and `fix` or `perf` for a patch.
 

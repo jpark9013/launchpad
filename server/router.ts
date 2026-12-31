@@ -1,5 +1,5 @@
 import { db } from "./db.ts";
-import { allFull, pressure } from "./limits.ts";
+import { allFull, pressure, refills } from "./limits.ts";
 import { MODELS, modelsFor, priceOf, type Model } from "./models.ts";
 import { onPlan, PLANS } from "./plans.ts";
 import type { Candidate, Crew, Effort, Priority, Provider, Route } from "./types.ts";
@@ -58,13 +58,14 @@ export const prior = (ability: number, difficulty: number) => 0.98 / (1 + Math.e
 
 /** Prior worth 8 observations, updated with what actually happened here. */
 function learned(id: string, effort: string, difficulty: number, p0: number) {
-  const row = db.prepare("select wins, losses from outcomes where model = ? and effort = ? and bucket = ?").get(id, effort, bucketOf(difficulty)) as { wins: number; losses: number } | undefined;
+  const row = db.prepare("select wins, losses from results where model = ? and effort = ? and bucket = ?").get(id, effort, bucketOf(difficulty)) as { wins: number; losses: number } | undefined;
   return row ? (p0 * 8 + row.wins) / (8 + row.wins + row.losses) : p0;
 }
 
+/** A win is an app that worked when it was used, or somebody saying so. That it compiles isn't one. */
 export function recordOutcome(model: string, effort: string, difficulty: number, won: boolean, weight = 1) {
   db.prepare(
-    "insert into outcomes values (?, ?, ?, ?, ?) on conflict(model, effort, bucket) do update set wins = max(0, wins + excluded.wins), losses = max(0, losses + excluded.losses)",
+    "insert into results values (?, ?, ?, ?, ?) on conflict(model, effort, bucket) do update set wins = max(0, wins + excluded.wins), losses = max(0, losses + excluded.losses)",
   ).run(model, effort, bucketOf(difficulty), won ? weight : 0, won ? 0 : weight);
 }
 
@@ -176,6 +177,25 @@ export function secondOpinion(builder: { provider: Provider; model: string } | u
 export interface Manual { model: string; provider: Provider; effort?: Effort }
 /** With the effort left open, it's chosen as for any model, the highest one aside. */
 const manualOptions = (task: Task, m: Manual, warm?: Warm) => rank(task, [m.provider], "balanced", { ignoreLimits: true, top: m.effort === "max", warm }).filter((c) => c.model === m.model && (!m.effort || c.effort === m.effort));
+
+/**
+ * Whether to stand still until an account refills. Another model that's about as good takes over at
+ * once. But a long build handed to one that will probably fail costs more time than the wait, and
+ * the app is worse for it. `had` is the model that was at work when its account ran out.
+ */
+export function worthWaiting(task: Task, providers: Provider[], priority: Priority, o: { cap?: number; had?: Candidate; manual?: Manual } = {}): { until: number; provider: Provider; other: Candidate | null } | null {
+  const full = providers.filter((p) => refills(p));
+  if (!full.length) return null;
+  const { floor } = PRESETS[priority];
+  const best = (pool: Provider[]) => rank(task, pool, priority, { cap: o.cap, ignoreLimits: true })[0] as Candidate | undefined;
+  const wanted = o.manual ? manualOptions(task, o.manual)[0] : o.had && full.includes(o.had.provider) ? o.had : best(providers.filter((p) => full.includes(p) || !pressure(p).full));
+  if (!wanted || !full.includes(wanted.provider)) return null;
+  const good = (c?: Candidate) => c && c.success > wanted.success - 0.15 && (c.success >= floor || c.success > wanted.success - 0.05);
+  const other = o.manual ? null : (rank(task, providers, priority, { cap: o.cap })[0] ?? null);
+  if (other && good(other)) return null;
+  const [soonest] = full.filter((p) => p === wanted.provider || (!o.manual && good(best([p])))).map((provider) => ({ provider, until: refills(provider)! })).sort((a, b) => a.until - b.until);
+  return { ...soonest, other };
+}
 
 const money = (n: number) => (n < 0.01 ? "under 1¢" : n < 1 ? `${Math.round(n * 100)}¢` : `$${n.toFixed(2)}`);
 

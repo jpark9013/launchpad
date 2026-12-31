@@ -42,7 +42,7 @@ export class ClaudeSession implements Session {
           max_tokens: o.model.maxOutput,
           system: o.system,
           messages: this.messages,
-          tools: toolsFor(o.readOnly).map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters as Anthropic.Beta.Messages.BetaTool.InputSchema, eager_input_streaming: true })),
+          tools: toolsFor(o).map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters as Anthropic.Beta.Messages.BetaTool.InputSchema, eager_input_streaming: true })),
           thinking: { type: "adaptive", display: "summarized" },
           output_config: { effort: o.effort },
           cache_control: { type: "ephemeral" },
@@ -87,7 +87,7 @@ export class ClaudeSession implements Session {
       for (const b of message.content) {
         if (b.type !== "tool_use") continue;
         const r = await callTool(b.name, b.input, o);
-        results.push({ type: "tool_result", tool_use_id: b.id, content: r.text, is_error: !r.ok });
+        results.push({ type: "tool_result", tool_use_id: b.id, content: r.pictures?.length ? [{ type: "text", text: r.text }, ...r.pictures.map((p) => ({ type: "image" as const, source: { type: "base64" as const, media_type: p.type as "image/png", data: p.data } }))] : r.text, is_error: !r.ok });
       }
       const more = arrival(o);
       this.messages.push({ role: "user", content: more ? [...results, ...forClaude(more)] : results });

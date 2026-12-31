@@ -1,12 +1,11 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import type { Media, Message } from "../files.ts";
 import { killTree, OS } from "../platform.ts";
 import { redact } from "../scan.ts";
 import { AgentError, arrival, MAX_TURNS, opening, type Session, type SessionOptions } from "./index.ts";
+import { answered, type Door, listen, type Seat, seats, shown, type Tool } from "./door.ts";
 import { callTool, toolsFor } from "./tools.ts";
 
 /**
@@ -15,63 +14,7 @@ import { callTool, toolsFor } from "./tools.ts";
  * off, in an empty folder, and gets Launchpad's instead: the same ones, with the same limits,
  * that every other model has. It reaches them here, over MCP, with a secret made for that turn.
  */
-type Block = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string } | { type: "resource"; resource: { uri: string; mimeType: string; blob: string } };
-interface Tool { name: string; description: string; parameters: Record<string, unknown> }
-interface Seat { tools: Tool[]; call: (name: string, input: unknown) => Promise<{ content: Block[]; isError: boolean }> }
-
-const seats = new Map<string, Seat>();
 const LOOK = "view_attachments";
-
-const shown = (m: Media): Block => (m.type.startsWith("image/") ? { type: "image", data: m.data, mimeType: m.type } : { type: "resource", resource: { uri: `file:///${encodeURIComponent(m.name)}`, mimeType: m.type, blob: m.data } });
-
-async function answer(q: IncomingMessage, s: ServerResponse) {
-  const seat = seats.get(/^Bearer (\w+)$/.exec(q.headers.authorization ?? "")?.[1] ?? "");
-  // A web page can't know the secret, and has no business here either way.
-  if (!seat || q.headers.origin) return void s.writeHead(401).end();
-  if (q.method !== "POST") return void s.writeHead(405).end();
-  const parts: Buffer[] = [];
-  let size = 0;
-  for await (const c of q) {
-    if ((size += c.length) > 50e6) return void s.writeHead(413).end();
-    parts.push(c);
-  }
-  let m: { id?: number | string; method?: string; params?: { name?: string; arguments?: unknown; protocolVersion?: string } };
-  try {
-    m = JSON.parse(Buffer.concat(parts).toString("utf8"));
-  } catch {
-    return void s.writeHead(400).end();
-  }
-  if (m.id === undefined) return void s.writeHead(202).end();
-  const reply = (r: object) => JSON.stringify({ jsonrpc: "2.0", id: m.id, ...r });
-  const json = (r: object) => void s.writeHead(200, { "content-type": "application/json" }).end(reply(r));
-  if (m.method === "initialize") return json({ result: { protocolVersion: m.params?.protocolVersion ?? "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "launchpad", version: "1.0.0" } } });
-  if (m.method === "ping") return json({ result: {} });
-  if (m.method === "tools/list") return json({ result: { tools: seat.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.parameters })) } });
-  if (m.method !== "tools/call") return json({ error: { code: -32601, message: "Launchpad only offers tools." } });
-  // An install can take minutes, and a connection that says nothing for that long gets dropped.
-  s.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
-  const beat = setInterval(() => s.write(": working\n\n"), 10_000);
-  try {
-    const result = await seat.call(m.params?.name ?? "", m.params?.arguments);
-    s.write(`event: message\ndata: ${reply({ result })}\n\n`);
-  } catch (e) {
-    s.write(`event: message\ndata: ${reply({ error: { code: -32000, message: redact((e as Error).message) } })}\n\n`);
-  } finally {
-    clearInterval(beat);
-    s.end();
-  }
-}
-
-let listening: Promise<number> | undefined;
-const listen = () => (listening ??= new Promise<number>((resolve, reject) => {
-  const server = createServer((q, s) => void answer(q, s).catch(() => s.destroy()));
-  server.on("error", (e) => ((listening = undefined), reject(e)));
-  server.listen(0, "127.0.0.1", () => resolve((server.address() as AddressInfo).port));
-  server.unref();
-}));
-
-/** What a program needs to reach the tools. */
-export interface Door { url: string; token: string; tools: string[] }
 
 /** A model that works through another company's program. What differs between them is `turn`. */
 export abstract class ProgramSession implements Session {
@@ -97,18 +40,17 @@ export abstract class ProgramSession implements Session {
       o.signal.throwIfAborted();
       if (name === LOOK && show.length) return { content: show.map(shown), isError: false };
       if (++steps > MAX_TURNS * 2) return { content: [{ type: "text" as const, text: "That's more steps than one request gets, so no more tools run. Say what's done and what's left." }], isError: true };
-      const r = await callTool(name, input, o);
-      const content: Block[] = [{ type: "text", text: r.text }];
+      const { content, isError } = answered(await callTool(name, input, o));
       const more = arrival(o);
       if (more) {
         content.push({ type: "text", text: `The person added this while you were working:\n\n${more.text}` }, ...more.media.filter((m) => m.type.startsWith("image/")).map(shown));
         held.push(...more.media.filter((m) => !m.type.startsWith("image/")));
       }
-      return { content, isError: !r.ok };
+      return { content, isError };
     };
     const seat: Seat = {
       get tools() {
-        return [...toolsFor(o.readOnly), ...(show.length ? [look] : [])] as Tool[];
+        return [...toolsFor(o), ...(show.length ? [look] : [])] as Tool[];
       },
       // One at a time, as for every other model: two edits to one file mustn't cross.
       call: (name, input) => {

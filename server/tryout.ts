@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import type { Browser, Page } from "playwright-core";
+import type { Browser, BrowserContext, BrowserContextOptions, Cookie, Page } from "playwright-core";
 import type { Fault } from "./types.ts";
 
 /**
@@ -38,6 +38,96 @@ function controls(): Control[] {
   }
   return out;
 }
+interface Covered { label: string; by: string; x: number; y: number }
+export interface Layout { /** What sticks out when the page scrolls sideways. */ wide: string | null; covered: Covered[] }
+/** Runs in the page: whether it scrolls sideways, and which visible buttons have something lying over them. */
+function layout(): Layout {
+  const name = (e: Element) => `<${e.tagName.toLowerCase()}${e.id ? ` id="${e.id}"` : ""}${e.getAttribute("class") ? ` class="${e.getAttribute("class")!.slice(0, 120)}"` : ""}>`;
+  const root = document.documentElement;
+  const was = [scrollX, scrollY];
+  const { clientWidth: W, clientHeight: H } = root;
+  let wide: string | null = null;
+  if (root.scrollWidth > W + 1 && ![root, document.body].some((e) => /hidden|clip/.test(getComputedStyle(e).overflowX))) {
+    const out = [...document.body.querySelectorAll("*")].filter((e) => e.getBoundingClientRect().right + scrollX > W + 1);
+    // The innermost one is the cause; everything around it only grew along.
+    wide = `${root.scrollWidth - W}px wider than the screen, because of ${name(out.findLast((e) => !out.some((o) => o !== e && e.contains(o))) ?? document.body)}`;
+  }
+  const style = (e: Element) => getComputedStyle(e);
+  const parents = (e: Element) => {
+    const all: Element[] = [];
+    for (let p = e.parentElement; p; p = p.parentElement) all.push(p);
+    return all;
+  };
+  /** The part of it that scrolling boxes around it let through. */
+  const inSight = (e: Element) => {
+    const b = e.getBoundingClientRect();
+    const r = { left: Math.max(0, b.left), top: Math.max(0, b.top), right: Math.min(W, b.right), bottom: Math.min(H, b.bottom) };
+    for (const p of parents(e)) {
+      if (p === document.body || p === root || style(p).overflow === "visible") continue;
+      const q = p.getBoundingClientRect();
+      Object.assign(r, { left: Math.max(r.left, q.left), top: Math.max(r.top, q.top), right: Math.min(r.right, q.right), bottom: Math.min(r.bottom, q.bottom) });
+    }
+    return r.right - r.left > 8 && r.bottom - r.top > 8 ? r : null;
+  };
+  /** A menu, dialog or start screen that is meant to be in front of everything. */
+  const inFront = (hit: Element, el: Element) => [hit, ...parents(hit)].some((e) => {
+    if (e.contains(el)) return false;
+    if (e.matches("dialog, [role=dialog], [aria-modal=true], [role=alert], [role=status], [data-sonner-toaster], nextjs-portal, canvas, video, iframe")) return true;
+    const b = e.getBoundingClientRect();
+    const s = style(e);
+    return b.width * b.height > W * H * 0.85 && (s.backgroundImage !== "none" || (s.backdropFilter !== "none" && s.backdropFilter !== "") || !/^rgba\(.*, 0(\.0\d*)?\)$|transparent|\/ 0(\.0\d*)?\)$/.test(s.backgroundColor));
+  });
+  const over = (el: HTMLElement) => {
+    const r = inSight(el);
+    if (!r) return null;
+    const at = [[0.5, 0.5], [0.3, 0.3], [0.7, 0.3], [0.3, 0.7], [0.7, 0.7]].map(([x, y]) => [r.left + (r.right - r.left) * x, r.top + (r.bottom - r.top) * y]);
+    let by: Element | null = null;
+    for (const [x, y] of at) {
+      const hit = document.elementFromPoint(x, y);
+      if (!hit || hit === el || el.contains(hit) || inFront(hit, el)) return null;
+      by ??= hit;
+    }
+    return by && { by, x: at[0][0], y: at[0][1] };
+  };
+  const open = [...document.querySelectorAll("dialog[open], [aria-modal=true]")].find((e) => e.getBoundingClientRect().width);
+  const covered: Covered[] = [];
+  for (const el of document.querySelectorAll<HTMLElement>("button, a[href], [role=button], [role=tab], [role=menuitem], summary")) {
+    const s = style(el);
+    const label = (el.ariaLabel || el.innerText || el.title || "").trim().replace(/\s+/g, " ").slice(0, 80);
+    if (!label || s.visibility === "hidden" || (el as HTMLButtonElement).disabled || el.ariaDisabled === "true" || el.closest("[inert], [aria-hidden=true]") || (open && !open.contains(el))) continue;
+    if ([el, ...parents(el)].reduce((o, e) => o * Number(style(e).opacity), 1) < 0.5 || !over(el)) continue;
+    // What only lies under a bar that stays put can be scrolled out from under it.
+    if (![el, ...parents(el)].some((e) => style(e).position === "fixed")) el.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
+    const found = over(el);
+    if (found) covered.push({ label, by: style(el).pointerEvents === "none" ? "nothing, but its pointer-events are none" : name(found.by), x: Math.round(found.x), y: Math.round(found.y) });
+  }
+  scrollTo({ left: was[0], top: was[1], behavior: "instant" });
+  return { wide, covered };
+}
+const PROBLEM = {
+  wide: (w: string) => `The page scrolls sideways: it's ${w}.`,
+  covered: (c: Covered) => `“${c.label}” can be seen but not pressed. Lying over it: ${c.by}.`,
+};
+/** What's wrong with how the page is laid out right now. A press tells a layer that catches everything from one that closes when touched. */
+export async function layoutOf(page: Page, touch: boolean, press = true): Promise<{ key: string; saw: string }[]> {
+  const first = await page.evaluate(layout);
+  const found = first.wide ? [{ key: `wide ${new URL(page.url()).pathname}`, saw: PROBLEM.wide(first.wide) }] : [];
+  for (const c of first.covered.slice(0, 4)) {
+    if (!press) {
+      found.push({ key: `covered ${c.label}`, saw: PROBLEM.covered(c) });
+      continue;
+    }
+    let still: Covered | undefined = c;
+    for (let i = 0; still && i < 2; i++) {
+      await (touch ? page.touchscreen.tap(c.x, c.y) : page.mouse.click(c.x, c.y));
+      await page.waitForTimeout(250);
+      still = (await page.evaluate(layout)).covered.find((x) => x.label === c.label);
+    }
+    if (still) found.push({ key: `covered ${c.label}`, saw: PROBLEM.covered(still) });
+  }
+  return found;
+}
+
 /** Runs in the page: messages that announce a problem. */
 const alerts = () => [...document.querySelectorAll<HTMLElement>("[role=alert], [aria-live=assertive], [data-sonner-toast][data-type=error]")].filter((e) => e.offsetParent).map((e) => e.innerText.trim().replace(/\s+/g, " ").slice(0, 300)).filter(Boolean);
 
@@ -52,15 +142,43 @@ export async function openBrowser(): Promise<Browser | null> {
   return null;
 }
 
+export const SIZES = {
+  phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
+  desktop: { viewport: { width: 1280, height: 850 } },
+} satisfies Record<string, BrowserContextOptions>;
+
+/** A copy running here, with made-up data: everything in it may be pressed, and how it's laid out counts too. */
+export interface Local { size: keyof typeof SIZES; cookies: Pick<Cookie, "name" | "value">[]; longest: number; onShot?: (jpeg: Buffer) => void }
+
+/** Whether a page that runs here may ask for this address: its own server and the internet, but nothing else on this computer or network. */
+export function reachable(address: string, origin: string) {
+  if (/^(data|blob|about):/.test(address)) return true;
+  let u: URL;
+  try {
+    u = new URL(address);
+  } catch {
+    return false;
+  }
+  if (u.origin.replace(/^ws/, "http") === origin) return true;
+  const h = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  return !(/^(localhost|0|0\.0\.0\.0|127\..*|10\..*|192\.168\..*|169\.254\..*|172\.(1[6-9]|2\d|3[01])\..*|::|::1|::ffff:.*|f[cd][0-9a-f]{2}:.*|fe80:.*)$/.test(h) || /\.(localhost|local|internal)$/.test(h) || (!h.includes(".") && !h.includes(":")));
+}
+
+/** Keeps a page to addresses it may reach. */
+export async function fence(context: BrowserContext, origin: string) {
+  await context.route("**/*", (route) => (reachable(route.request().url(), origin) ? route.continue() : route.abort("aborted")));
+  await context.routeWebSocket((u) => !reachable(u.href, origin), (ws) => void ws.close());
+}
+
 /** Null when this computer has no browser to do it with. */
-export async function tryOut(url: string, signal?: AbortSignal): Promise<Fault[] | null> {
+export async function tryOut(url: string, signal?: AbortSignal, local?: Local): Promise<Fault[] | null> {
   const browser = await openBrowser();
   if (!browser) return null;
   const stop = () => void browser.close().catch(() => {});
   signal?.addEventListener("abort", stop, { once: true });
   const timer = setTimeout(stop, LONGEST + 30_000);
   try {
-    return await explore(browser, url);
+    return await explore(browser, url, local);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", stop);
@@ -69,8 +187,11 @@ export async function tryOut(url: string, signal?: AbortSignal): Promise<Fault[]
   }
 }
 
-async function explore(browser: Browser, url: string): Promise<Fault[]> {
-  const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 850 } });
+async function explore(browser: Browser, url: string, local?: Local): Promise<Fault[]> {
+  const context = await browser.newContext({ serviceWorkers: "block", ...SIZES[local?.size ?? "desktop"] });
+  if (local?.cookies.length) await context.addCookies(local.cookies.map((c) => ({ ...c, url })));
+  const touch = local?.size === "phone";
+  if (local) await fence(context, new URL(url).origin);
   context.setDefaultTimeout(5000);
   const page = await context.newPage();
   const home = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => null);
@@ -87,7 +208,7 @@ async function explore(browser: Browser, url: string): Promise<Fault[]> {
   const reading = new Set<Promise<void>>();
   const mine = (address: string) => address.startsWith(origin + "/");
   const plain = (s: string) => s.replace(/\?.*$/, "").replace(/[0-9a-f-]{8,}|\d+/gi, "*");
-  const now = () => (doing ? `Pressed ${doing}` : `Opened ${where}`);
+  const now = () => `${touch ? "On a phone: " : ""}${doing ? `Pressed ${doing}` : `Opened ${where}`}`;
   const note = (key: string, saw: string, did = now()) => {
     const id = plain(key).slice(0, 200);
     if (!faults.has(id)) faults.set(id, { key: id, did, saw: saw.replace(/\s+/g, " ").slice(0, 500) });
@@ -95,7 +216,7 @@ async function explore(browser: Browser, url: string): Promise<Fault[]> {
   await context.route("**/*", (route) => {
     const r = route.request();
     const leaving = r.isNavigationRequest() && r.frame() === page.mainFrame() && !mine(r.url());
-    return leaving || r.method() === "DELETE" ? route.abort("aborted") : route.continue();
+    return leaving || (local ? !reachable(r.url(), origin) : r.method() === "DELETE") ? route.abort("aborted") : route.continue();
   });
   context.on("page", (p) => void (p !== page && p.close().catch(() => {})));
   page.on("dialog", (d) => void d.dismiss().catch(() => {}));
@@ -130,7 +251,7 @@ async function explore(browser: Browser, url: string): Promise<Fault[]> {
     if (path.length >= DEEP) return;
     const { pathname, hash } = new URL(page.url());
     const at = plain(pathname + hash);
-    const found = (await page.evaluate(controls).catch(() => [])).filter((c) => !LEAVE.test(c.label) && !known.has(`${at} ${c.key}`) && !known.has(`* ${c.key}`));
+    const found = (await page.evaluate(controls).catch(() => [])).filter((c) => !(local ? /\b(log|sign) ?out\b/i : LEAVE).test(c.label) && !known.has(`${at} ${c.key}`) && !known.has(`* ${c.key}`));
     for (const c of found) {
       known.add(`${at} ${c.key}`);
       // Menus and footers repeat on every page.
@@ -147,8 +268,15 @@ async function explore(browser: Browser, url: string): Promise<Fault[]> {
     await settle();
   };
 
-  const until = Date.now() + LONGEST;
+  const looked = async () => {
+    if (local) for (const f of await layoutOf(page, touch).catch(() => [])) note(f.key, f.saw);
+  };
+
+  const until = Date.now() + (local?.longest ?? LONGEST);
   await visit(page.url());
+  local?.onShot?.(await page.screenshot({ type: "jpeg", quality: 75 }));
+  await looked();
+  if (local) await visit(page.url());
   await add(page.url(), []);
   for (let i = 0; i < PRESSES && queue.length && Date.now() < until && browser.isConnected(); i++) {
     const { from, path } = queue.shift()!;
@@ -160,7 +288,7 @@ async function explore(browser: Browser, url: string): Promise<Fault[]> {
         before = await page.evaluate(alerts);
         explained = false;
         doing = path.slice(0, path.indexOf(c) + 1).map((p) => `“${p.label}”`).join(", then ") + ` on ${new URL(from).pathname}`;
-        await page.locator(`[data-launchpad=${JSON.stringify(c.key)}]`).first().click({ timeout: 3000 });
+        await page.locator(`[data-launchpad=${JSON.stringify(c.key)}]`).first()[touch ? "tap" : "click"]({ timeout: 3000 });
         await settle();
       }
       // A refusal, such as "sign in first", is the app working, and a server error is already noted.
@@ -168,6 +296,7 @@ async function explore(browser: Browser, url: string): Promise<Fault[]> {
       const here = page.url();
       const moved = new URL(here).pathname !== new URL(from).pathname;
       await add(moved ? here : from, moved ? [] : path);
+      await looked();
     } catch {
       // It moved, went away or was covered: not something a visitor could press either.
     }
