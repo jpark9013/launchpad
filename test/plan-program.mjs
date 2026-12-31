@@ -13,7 +13,7 @@ const signedIn = existsSync(at("signed-in"));
 
 if (args[0] === "auth" && args[1] === "status") (say({ loggedIn: signedIn, authMethod: signedIn ? "claude.ai" : "none" }), process.exit(signedIn ? 0 : 1));
 if (args[0] === "login" && args[1] === "--status") process.exit(signedIn ? 0 : 1);
-if (args[0] === "models") (console.log("gemini-helium-high\ngemini-4-neon-high"), process.exit(0));
+if (args[0] === "models") (console.log(existsSync(at("models")) ? readFileSync(at("models"), "utf8") : "gemini-helium-high\ngemini-4-neon-high"), process.exit(0));
 if (args.includes("login")) {
   console.log(google ? "visit:\n\n  https://accounts.google.com/o/oauth2/auth?x=1\n" : "visit:\nhttps://claude.ai/oauth/authorize?x=1\n");
   await new Promise((r) => setTimeout(r, 1500));
@@ -39,7 +39,9 @@ async function mcp(method, params) {
 }
 const thread = flag("--resume") ?? flag("--conversation") ?? "thread-1";
 say(google ? { event: "init", conversation_id: thread, init: {} } : { type: "system", subtype: "init", session_id: thread });
-if (plan.limit) (say({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: Math.round(Date.now() / 1000) + 3600 } }), say({ type: "result", subtype: "success", is_error: true, result: "You've hit your session limit" }), process.exit(1));
+// A number is for how many seconds, once.
+if (typeof plan.limit === "number") writeFileSync(at("plan.json"), JSON.stringify({ ...plan, limit: undefined }));
+if (plan.limit) (say({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: Math.round(Date.now() / 1000) + (plan.limit === true ? 3600 : plan.limit) } }), say({ type: "result", subtype: "success", is_error: true, result: "You've hit your session limit" }), process.exit(1));
 
 const seen = [];
 if (door) {

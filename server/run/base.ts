@@ -3,11 +3,16 @@ import { availableProviders } from "../connections.ts";
 import { events, repos, runs, settings } from "../db.ts";
 import { systemFor, withPlan } from "../prompts.ts";
 import { expand, placeFiles } from "../files.ts";
-import { readPlan } from "../limits.ts";
-import { choose, recordOutcome, type Task } from "../router.ts";
+import { LABEL, readPlan, when } from "../limits.ts";
+import { onPlan } from "../plans.ts";
+import { choose, recordOutcome, type Task, worthWaiting } from "../router.ts";
 import { redact } from "../scan.ts";
 import type { Attached, Candidate, Priority, Provider, Repo, Run, RunEvent, Stage } from "../types.ts";
-import { bus, type RunRequest, LOOK, wording } from "./common.ts";
+import { bus, type RunRequest, LOOK, nudges, wording } from "./common.ts";
+
+/** Longer than this and it's better to say so than to stand still. */
+const LONG_WAIT = 6 * 3600_000;
+const teams = new Set<Provider>();
 
 /** One run: what it says, what it's told while it works, what it spends and which model it opens. */
 export abstract class Base {
@@ -128,8 +133,8 @@ export abstract class Base {
     return this.req.auto === "debug" || Boolean(this.req.debug || this.req.outage) || this.mended > 0;
   }
 
-  protected session(repo: Repo, c: Candidate, agent?: string): Session {
-    return openSession(c, this.opening(repo, agent));
+  protected session(repo: Repo, c: Candidate, agent?: string, besides: Partial<Parameters<typeof openSession>[1]> = {}): Session {
+    return openSession(c, { ...this.opening(repo, agent), ...besides });
   }
   protected opening(repo: Repo, agent?: string): Parameters<typeof openSession>[1] {
     if (this.overCap()) throw new AgentError(this.capMessage());
@@ -150,6 +155,65 @@ export abstract class Base {
         this.emit("tool", agent ? { ...e, agent } : e);
       },
     };
+  }
+
+  /* ---------- Waiting for a better model ---------- */
+
+  private rest = (ms: number) => new Promise<void>((resolve) => {
+    const done = () => (clearTimeout(timer), this.signal.removeEventListener("abort", done), nudges.delete(this.id), resolve());
+    const timer = setTimeout(done, ms);
+    nudges.set(this.id, done);
+    this.signal.addEventListener("abort", done, { once: true });
+  });
+
+  /**
+   * Stands still while the model this needs is out of its allowance and nothing else is up to it.
+   * True once it has waited. A wait of days ends the run instead, which can be picked up later.
+   */
+  protected async holdOut(task: Task, providers: Provider[], had?: Candidate): Promise<boolean> {
+    if (this.req.mode === "ask" || this.req.auto) return false;
+    let waited = false;
+    for (;;) {
+      if (this.run.asked?.weaker) return waited;
+      const wait = worthWaiting(task, providers, this.priority(), { cap: this.cap() ?? undefined, had, manual: this.req.manual });
+      if (!wait) break;
+      const { until, provider, other } = wait;
+      const weaker = other && { label: other.label, success: other.success };
+      const why = `Your ${LABEL[provider]} is at its limit until ${when(until)}`;
+      const instead = weaker ? `${weaker.label} could go on now, but is only about ${Math.round(weaker.success * 100)}% likely to manage this` : "No other connected model can take this";
+      runs.update(this.id, { waiting: { why, until, weaker } });
+      if (until - Date.now() > LONG_WAIT) throw new AgentError(`${why}. ${instead}. Press Continue once it's back${weaker ? ", or go on with the weaker model" : ""}.`);
+      if (!waited) this.notice(`${why}. ${instead}, so this waits and then carries on by itself.`, "warn");
+      waited = true;
+      // Looked at again now and then: the clock jumps when the computer sleeps, and an allowance can come back early.
+      await this.rest(Math.max(200, Math.min(60_000, until - Date.now() + 2000)));
+      this.signal.throwIfAborted();
+      if (providers.includes("chatgpt")) await readPlan(5 * 60_000);
+    }
+    if (waited) {
+      runs.update(this.id, { waiting: null });
+      this.notice("Carrying on.");
+    }
+    return waited;
+  }
+
+  /** One team at a time on each plan: three at once empty a five-hour allowance in minutes, and then none of them finishes. */
+  protected async inTurn<T>(plan: Provider, work: () => Promise<T>): Promise<T> {
+    if (!onPlan(plan)) return work();
+    while (teams.has(plan)) {
+      const why = `Another app's team is working on your ${LABEL[plan]}`;
+      if (this.run.waiting?.why !== why) this.notice(`${why}. This one starts when that's done, so that both can finish.`);
+      runs.update(this.id, { waiting: { why, until: null, weaker: null } });
+      await this.rest(1000);
+      this.signal.throwIfAborted();
+    }
+    teams.add(plan);
+    runs.update(this.id, { waiting: null });
+    try {
+      return await work();
+    } finally {
+      teams.delete(plan);
+    }
   }
 
   /** "It's still broken" right after a run is a verdict on that run's model. */

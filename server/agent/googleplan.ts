@@ -9,7 +9,8 @@ import { basics } from "../mcp.ts";
 import { MODELS } from "../models.ts";
 import { real } from "../platform.ts";
 import { installed, tool } from "../tools.ts";
-import { type Door, failed, ProgramSession, runProgram } from "./desk.ts";
+import { failed, ProgramSession, runProgram } from "./desk.ts";
+import type { Door } from "./door.ts";
 import { AgentError } from "./index.ts";
 
 /**

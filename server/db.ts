@@ -23,7 +23,9 @@ db.exec(`
   create index if not exists events_run on events(run_id, seq);
   create table if not exists secrets (scope text, name text, blob text not null, updated_at integer not null, primary key (scope, name));
   create table if not exists settings (key text primary key, value text not null);
+  -- Kept for its history only: until December 2026 a win meant no more than that the app compiled.
   create table if not exists outcomes (model text, effort text, bucket integer, wins real not null, losses real not null, primary key (model, effort, bucket));
+  create table if not exists results (model text, effort text, bucket integer, wins real not null, losses real not null, primary key (model, effort, bucket));
 `);
 
 export { db };

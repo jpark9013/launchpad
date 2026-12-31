@@ -69,7 +69,7 @@ ${log}
         said = redact(await (session ??= this.session(repo, candidate)).send(ask));
       } catch (e) {
         this.signal.throwIfAborted();
-        await noteFailure(candidate.provider, e as Error);
+        if ((await noteFailure(candidate.provider, e as Error)) && (await this.holdOut(task, providers, candidate))) continue;
         providers = providers.filter((p) => p !== candidate.provider);
         if (this.overCap() || !providers.length || tries++) throw e;
         this.notice(`${candidate.label} couldn't continue: ${redact((e as Error).message).slice(0, 300)}`, "warn");

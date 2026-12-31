@@ -20,7 +20,10 @@ import { GitError, type Part, readParts } from "./common.ts";
 
 /** Several agents on one request: the lead divides it, each builds a part in a copy, and the copies are merged. */
 export abstract class Team extends Base {
-  protected async team(repo: Repo, task: Task, agents: number, lead: Candidate, session: Session, providers: Provider[], prompt: string): Promise<{ message: string; team: number }> {
+  protected team(repo: Repo, task: Task, agents: number, lead: Candidate, session: Session, providers: Provider[], prompt: string): Promise<{ message: string; team: number }> {
+    return this.inTurn(lead.provider, () => this.teamwork(repo, task, agents, lead, session, providers, prompt));
+  }
+  private async teamwork(repo: Repo, task: Task, agents: number, lead: Candidate, session: Session, providers: Provider[], prompt: string): Promise<{ message: string; team: number }> {
     const readOnly = this.req.mode === "ask";
     const { stages } = this.run;
     runs.update(this.id, { stages: stages.flatMap((s) => (s === "build" ? (["split", "team", "build"] as Stage[]) : [s])) });
@@ -81,7 +84,7 @@ export abstract class Team extends Base {
             return change?.now ?? null;
           } catch (e) {
             this.signal.throwIfAborted();
-            await noteFailure(pick.provider, e as Error);
+            if ((await noteFailure(pick.provider, e as Error)) && (await this.holdOut(own, pool, pick))) continue;
             const others = pool.filter((p) => p !== pick.provider);
             const why = redact((e as Error).message).slice(0, 300);
             if (attempt || this.overCap() || manual || !others.length) {

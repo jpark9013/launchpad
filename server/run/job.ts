@@ -4,21 +4,23 @@ import path from "node:path";
 import { push } from "../actions.ts";
 import { analyze } from "../analyze.ts";
 import { appShape, gameRequest, needsPlaytest, setupBrief } from "../creation.ts";
-import { parentDir, repos, runs } from "../db.ts";
+import { parentDir, repos, runs, settings } from "../db.ts";
 import * as fly from "../deploy/fly.ts";
+import { pointsFor } from "../checklists.ts";
 import { noteFault } from "../faults.ts";
 import { forEveryApp, inWords } from "../instructions.ts";
 import { changedSince, commitAll, gh, git, githubAccount, initRepo, isRepo, trackedAndNew } from "../git.ts";
 import { createPrompt, editPrompt } from "../prompts.ts";
 import { clearFiles, describe, findFiles, mediaOf, placeFiles } from "../files.ts";
 import { noteFailure } from "../limits.ts";
+import { closeApp } from "../look.ts";
 import { sandboxProblem } from "../sandbox.ts";
 import { installTemplate, writeTemplate } from "../scaffold.ts";
 import { redact } from "../scan.ts";
 import { ABOUT, afterRelease, change, lastRelease, ready, testPushed } from "../source.ts";
 import { lend } from "../skills.ts";
 import { refresh } from "../tracker.ts";
-import { askedAccess, planApp, sizeEdit } from "../triage.ts";
+import { askedAccess, planApp, settle, sizeEdit, toTask } from "../triage.ts";
 import type { Repo, Run } from "../types.ts";
 import { Shipper } from "./ship.ts";
 import { active, type RunRequest, CLOSING, busy, PLAN, RECOVER, BACK, blank, tracked, howToRun, fingerprint, isOnline, servicesOf, subject, estimateTokens } from "./common.ts";
@@ -47,13 +49,14 @@ export class Job extends Shipper {
       const { repoId, snapshot: before } = this.run;
       const repo = repoId ? repos.get(repoId) : undefined;
       if (repo) clearFiles(repo.path);
+      if (repo) await closeApp(repo.path);
       if (repo && before && !this.run.after) {
         await changedSince(repo.path, before, `${this.id}-after`).then((c) => runs.update(this.id, { after: c.now, changed: c.files }), () => {});
       }
       // It stays "running", and the next start carries it on.
       const closed = state === "cancelled" && this.signal.reason === CLOSING;
       if (closed) this.flush();
-      runs.update(this.id, closed ? { closed } : { state, finishedAt: Date.now() });
+      runs.update(this.id, closed ? { closed } : { state, finishedAt: Date.now(), ...(state === "failed" ? {} : { waiting: null }) });
       active.delete(this.id);
       if (closed) return;
       this.emit("done", { state });
@@ -80,6 +83,8 @@ export class Job extends Shipper {
   protected async create() {
     const providers = await this.providers();
     this.stage("plan", "Working out what to build");
+    this.chosen = settle(this.req.priority ?? settings.get("priority", "auto"), this.request, "create", { level: 3, size: 4, parts: 1 }).priority;
+    await this.holdOut(toTask({ level: 3, size: 4 }, 6000), providers);
     const choices = setupBrief(this.req);
     const request = choices ? this.request + "\n\nUse these explicit creation settings wherever the description differs. " + choices : this.request;
     const rules = inWords(forEveryApp(), "build", gameRequest(this.request));
@@ -110,7 +115,8 @@ export class Job extends Shipper {
     await commitAll(repo, "Start from the Launchpad template");
     placeFiles(dir, this.files());
 
-    await this.build(repo, plan, 6000, providers, createPrompt(request, plan));
+    if (plan.kind === "service") runs.update(this.id, { stages: this.run.stages.filter((s) => s !== "try") });
+    await this.build(repo, plan, 6000, providers, createPrompt(request, plan, pointsFor(repo)));
     repos.update(repo.id, { analysis: await analyze(dir) });
     await this.ship(repo.id, `Build ${plan.name}`);
   }
@@ -246,7 +252,7 @@ export function start(req: RunRequest): Run {
   const stages = req.back ? BACK : req.outage ? RECOVER : repo?.self && req.mode === "edit" ? [...PLAN.edit, "commit" as const] : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : req.mode === "ship" && repo?.checkCommand ? ["check" as const, ...PLAN.ship] : PLAN[req.mode];
   const run = runs.insert({
     ...blank(), thread: planned?.thread ?? req.thread, repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, auto: req.auto, plan: req.plan, follows: req.follows, resumes: req.resumes,
-    asked: { priority: req.priority, agents: req.agents, manual: req.manual, cap: req.cap, access: req.access, kind: req.kind, session: req.session, passwordOnly: req.passwordOnly, visitorAi: req.visitorAi, debug: req.debug },
+    asked: { priority: req.priority, agents: req.agents, manual: req.manual, cap: req.cap, access: req.access, kind: req.kind, session: req.session, passwordOnly: req.passwordOnly, visitorAi: req.visitorAi, debug: req.debug, weaker: req.weaker },
     stages, services: req.back ? [req.back.host] : repo && stages.includes("live") ? servicesOf(repo) : undefined,
   });
   const abort = new AbortController();

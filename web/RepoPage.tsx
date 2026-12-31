@@ -16,7 +16,7 @@ import { waiting } from "./AppList.tsx";
 import { AppAi } from "./AppAi.tsx";
 import { AppPreview } from "./Preview.tsx";
 import { Files } from "./PromptBox.tsx";
-import { DEBUG, RunView, Tabs, Then, useFollow } from "./RunView.tsx";
+import { DEBUG, RunView, Tabs, Then, Tried, useFollow } from "./RunView.tsx";
 import { Reviewer } from "./Reviews.tsx";
 import { hasServices, PowerButtons, Services } from "./Services.tsx";
 import { Split } from "./Split.tsx";
@@ -254,7 +254,7 @@ function Turn({ run: r, repo, last, latest, again }: { run: Run; repo: LiveRepo;
             {!latest && !repo.self && r.after && files > 0 && <button className="link" disabled={busy || repo.busy} onClick={back}>Go back to here</button>}
             {latest && r.mode === "edit" && files > 0 && !r.undone && <button className="link" disabled={busy || repo.busy} onClick={() => void act(async () => (await api("POST", `/api/runs/${r.id}/undo`), await again()))}>Undo</button>}
           </div>
-          {last && <Then run={r} repo={repo} onChange={() => void again()} />}
+          {last && <><Then run={r} repo={repo} onChange={() => void again()} /><Tried run={r} /></>}
           <Err>{error}</Err>
         </div>
       )}

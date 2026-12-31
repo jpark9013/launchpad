@@ -5,6 +5,7 @@ import path from "node:path";
 import type { Browser, Page } from "playwright-core";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import { build } from "vite";
+import { DATA_DIR } from "../server/config.ts";
 import { events, repos, runs } from "../server/db.ts";
 import { openBrowser } from "../server/tryout.ts";
 import { launch } from "./harness.ts";
@@ -16,6 +17,8 @@ const DIST = path.resolve("node_modules/.screens");
 const app = launch({ LAUNCHPAD_DIST: DIST });
 let browser: Browser | null;
 let id = "";
+/** Another repo, for tests that need one with no other requests. */
+let quiet = "";
 const wrong: string[] = [];
 
 beforeAll(async () => {
@@ -23,7 +26,7 @@ beforeAll(async () => {
   browser = await openBrowser();
   await app.call("PUT", "/api/connections/claude", { key: "fake-claude-key-0123456789" });
   const paths = [gitRepo({ "index.html": "<h1>One</h1>" }), gitRepo({ "index.html": "<h1>Two</h1>" })];
-  id = (await app.call("POST", "/api/repos", { paths })).json.repos[0].id;
+  [id, quiet] = (await app.call("POST", "/api/repos", { paths })).json.repos.map((r: { id: string }) => r.id);
 }, 240_000);
 afterAll(() => browser?.close(), patient(60_000));
 
@@ -448,8 +451,64 @@ test("the steps of a run are joined by arrows, spread out to each service and fi
       if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `flow-${name}-${width}.png`) });
       await page.context().close();
     }));
+    if (state === "running") runs.update(run.id, { state: "cancelled" });
   };
   await Promise.all([show("live", "succeeded", "done"), show("deploy", "failed", "failed"), show("hosting", "running", "now")]);
+  expect(wrong).toEqual([]);
+});
+
+test("a run shows what trying it out found and how it looked, and what it waits for", { timeout: patient(60_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const stages: Stage[] = ["plan", "scaffold", "build", "check", "try", "commit", "hosting", "deploy", "live"];
+  const trial = { broken: ["On a phone, the button \"Fire\" can't be pressed: \"Look around\" covers it."], taste: ["The first level is over in ten seconds.", "There's no way to turn the sound off."], score: 6, by: "GPT-6 Sol" };
+  const held = kept("try", "failed", { repoId: quiet, mode: "create", stages, trial, error: "Trying it out found something broken, so it isn't online yet." });
+  const fine = kept("live", "succeeded", { repoId: quiet, mode: "create", stages, trial: { ...trial, broken: [], score: 8 } });
+  for (const run of [held, fine]) {
+    const dir = path.join(DATA_DIR, "shots", run.id);
+    mkdirSync(dir, { recursive: true });
+    const page = await browser.newPage();
+    for (const [name, width, height] of [["phone", 390, 844], ["desktop", 1280, 800]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.setContent("<body style='background:#246;color:#fff;font:60px sans-serif'>Blind Corner");
+      await page.screenshot({ path: path.join(dir, `${name}.jpg`), type: "jpeg" });
+    }
+    await page.close();
+  }
+  const see = (run: Run, name: string, check: (page: Page) => Promise<void>) => {
+    for (const s of run.passed!) events.add(run.id, "stage", { stage: s });
+    return Promise.all([1280, 390].map(async (width) => {
+      const page = await open(width);
+      page.setDefaultTimeout(patient(8000));
+      await page.goto(`${app.base}/#/run/${run.id}`);
+      await check(page);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `tried-${name}-${width}.png`), fullPage: true });
+      await page.context().close();
+    }));
+  };
+  const tried = (page: Page) => page.getByRole("region", { name: "Tried out" });
+  await Promise.all([see(held, "held", async (page) => {
+    await page.getByRole("list", { name: "Progress" }).getByText("Try it").waitFor();
+    await tried(page).getByText(/"Fire" can't be pressed/).waitFor();
+    expect(await tried(page).innerText()).toMatch(/found something broken[\s\S]*GPT-6 Sol used it and gives it 6 out of 10[\s\S]*Still broken[\s\S]*Could be better/);
+    await page.waitForFunction(() => [...document.querySelectorAll<HTMLImageElement>("[aria-label='Tried out'] img")].map((i) => i.naturalWidth).join() === "390,1280");
+    await page.getByRole("button", { name: "Ship anyway" }).waitFor();
+    await page.getByRole("button", { name: "Continue" }).waitFor();
+  }), see(fine, "fine", async (page) => {
+    await tried(page).getByText("It was tried out and works").waitFor();
+    expect(await page.getByRole("button", { name: "Ship anyway" }).count()).toBe(0);
+  })]);
+
+  // Something still running takes over the app's page, so these come one at a time.
+  const pause = kept("build", "running", { repoId: quiet, mode: "create", stages, waiting: { why: "Claude is at its limit until 8:40 PM", until: Date.now() + 3_600_000, weaker: { label: "Gemini 3 Flash", success: 0.31 } } });
+  await see(pause, "waiting", async (page) => {
+    await page.getByText(/^Claude is at its limit until 8:40 PM\. It carries on by itself then\. Gemini 3 Flash could go on now, and is about 31% likely/).waitFor();
+    await page.getByRole("button", { name: "Use a weaker model now" }).waitFor();
+  });
+  runs.update(pause.id, { state: "cancelled", waiting: null });
+  const queued = kept("build", "running", { repoId: quiet, mode: "create", stages, waiting: { why: "Another team is using Claude", until: null, weaker: null } });
+  await see(queued, "queued", (page) => page.getByText("Another team is using Claude. It starts by itself after that.").waitFor());
+  runs.update(queued.id, { state: "cancelled", waiting: null });
   expect(wrong).toEqual([]);
 });
 

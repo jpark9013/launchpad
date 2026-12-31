@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { rmSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { push } from "./actions.ts";
 import { DATA_DIR } from "./config.ts";
 import { events, repos, runs } from "./db.ts";
 import { sleep } from "./deploy/http.ts";
+import { closeApps } from "./look.ts";
 import { closeMcp } from "./mcp.ts";
 import { changedSince, commitAll, goTo, restore, snapshot } from "./git.ts";
 import { clearFiles, findFiles } from "./files.ts";
@@ -12,15 +13,20 @@ import { recordOutcome } from "./router.ts";
 import { redact } from "./scan.ts";
 import { change, releasing, stopTesting, testPushed } from "./source.ts";
 import type { Note, Run } from "./types.ts";
-import { active, blank, bus, busy, CLOSING, estimateTokens, isWeb, LOOK, noteFaults, readParts, staff, subject, UNWATCHED, warmFor, wording } from "./run/common.ts";
+import { active, blank, bus, busy, CLOSING, estimateTokens, isWeb, LOOK, noteFaults, nudges, readParts, staff, subject, UNWATCHED, warmFor, wording } from "./run/common.ts";
 import { start } from "./run/job.ts";
+import { shotsDir } from "./run/trial.ts";
 
 /** What the rest of Launchpad can do with runs. How one works is in run/, from job.ts down. */
+export { shotsDir };
 export { bus, busy, estimateTokens, isWeb, LOOK, noteFaults, readParts, staff, start, UNWATCHED, warmFor };
 
 /** Anything left "running" belongs to a process that no longer exists. What a person asked for carries on from where it was. */
 export async function recoverInterrupted() {
   rmSync(path.join(DATA_DIR, "teams"), { recursive: true, force: true });
+  // Pictures of apps that are no longer in Launchpad.
+  const shots = path.dirname(shotsDir("-"));
+  for (const id of existsSync(shots) ? readdirSync(shots) : []) if (!runs.get(id)) rmSync(shotsDir(id), { recursive: true, force: true });
   const cut = runs.recent(500).filter((r) => r.state === "running");
   for (const r of cut) {
     const repo = r.repoId ? repos.get(r.repoId) : undefined;
@@ -41,7 +47,17 @@ export async function recoverInterrupted() {
   }
 }
 /** Launchpad's own checks come round again by themselves, and going back a version is a choice to make anew. A run that was already carried on and then crashed Launchpad isn't tried for ever. */
-export const carriesOn = (r: Pick<Run, "auto" | "mode" | "stages" | "resumes" | "closed">) => !r.auto && (r.mode !== "ship" || r.stages.includes("commit")) && Boolean(r.closed || !r.resumes);
+export const carriesOn = (r: Pick<Run, "auto" | "mode" | "stages" | "resumes" | "closed" | "waiting">) => !r.auto && (r.mode !== "ship" || r.stages.includes("commit")) && Boolean(r.closed || r.waiting || !r.resumes);
+
+/** The person would rather have a weaker model now than wait. A run that already ended because of that is picked up again. */
+export function useWeaker(id: string): Run {
+  const run = runs.get(id);
+  if (!run?.waiting?.weaker) throw new Error("It isn't waiting for a model any more.");
+  const next = runs.update(id, { waiting: null, asked: { ...run.asked, weaker: true } });
+  if (run.state !== "running") return resume(id);
+  nudges.get(id)?.();
+  return next;
+}
 
 export const going = () => active.size;
 /** Ends reviews that are under way, for one repo or for all. */
@@ -57,7 +73,7 @@ export function cancel(runId: string) {
 export async function stopAll() {
   for (const a of active.values()) a.abort.abort(CLOSING);
   for (let i = 0; i < 50 && active.size; i++) await sleep(100);
-  await closeMcp();
+  await Promise.all([closeMcp(), closeApps()]);
 }
 
 /* ---------- Adding to a run while it works ---------- */

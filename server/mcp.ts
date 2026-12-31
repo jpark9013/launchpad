@@ -4,6 +4,7 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { z } from "zod";
 import { DATA_DIR } from "./config.ts";
 import { settings } from "./db.ts";
+import type { Picture } from "./files.ts";
 import { patterns } from "./patterns.ts";
 import { toolPath } from "./platform.ts";
 import type { McpServer, McpTool } from "./types.ts";
@@ -164,8 +165,10 @@ const offered = (readOnly: boolean) => mcpServers().filter((s) => s.on).flatMap(
 /** While a model may only look, it gets only the tools that say they change nothing. */
 export const mcpTools = (readOnly: boolean) => offered(readOnly).map(({ s, t, name }) => ({ name, description: `${t.description} (from ${s.name})`.trim(), parameters: t.schema }));
 
+/** What every provider can show a model. */
+const PICTURES = new Set(["image/png", "image/jpeg", "image/webp"]);
 /** Null when no server has a tool by that name. */
-export async function callMcp(name: string, input: unknown, readOnly: boolean, signal: AbortSignal): Promise<{ text: string; ok: boolean } | null> {
+export async function callMcp(name: string, input: unknown, readOnly: boolean, signal: AbortSignal): Promise<{ text: string; ok: boolean; pictures?: Picture[] } | null> {
   const found = offered(readOnly).find((o) => o.name === name);
   if (!found) return null;
   const { s, t } = found;
@@ -174,8 +177,9 @@ export async function callMcp(name: string, input: unknown, readOnly: boolean, s
   clearTimeout(line.idle);
   try {
     const r = await (await line.client).callTool({ name: t.name, arguments: (input ?? {}) as Record<string, unknown> }, undefined, { signal, timeout: 120_000 });
-    const parts = (r.content ?? []) as { type: string; text?: string; resource?: { text?: string } }[];
-    return { text: parts.map((c) => c.text ?? c.resource?.text ?? `[${c.type}]`).join("\n") || "Done.", ok: !r.isError };
+    const parts = (r.content ?? []) as { type: string; text?: string; data?: string; mimeType?: string; resource?: { text?: string } }[];
+    const pictures = parts.flatMap((c) => (c.type === "image" && c.data && PICTURES.has(c.mimeType ?? "") ? [{ type: c.mimeType!, data: c.data }] : []));
+    return { text: parts.map((c) => c.text ?? c.resource?.text ?? `[${c.type}]`).join("\n") || "Done.", ok: !r.isError, ...(pictures.length ? { pictures } : {}) };
   } catch (e) {
     void hangUp(s.name); // it may have died; the next call starts it again
     throw e;

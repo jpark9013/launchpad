@@ -1,10 +1,10 @@
 import path from "node:path";
-import { forget, goOn, keep, keptFor, type Kept, type Session } from "../agent/index.ts";
+import { forget, goOn, holds, keep, keptFor, type Kept, type Session } from "../agent/index.ts";
 import { runs, settings } from "../db.ts";
 import { noteFault } from "../faults.ts";
 import { changedSince, isRepo, snapshot, trackedAndNew } from "../git.ts";
 import { ownerAi, repair } from "../guardrail.ts";
-import { nextPrompt, repairPrompt, systemFor, takeoverPrompt } from "../prompts.ts";
+import { nextPrompt, repairPrompt, systemFor, takeoverPrompt, triedPrompt } from "../prompts.ts";
 import { type Began, putBack, shelve, takeOut } from "../library.ts";
 import { noteFailure } from "../limits.ts";
 import { escalate, recordOutcome, type Task } from "../router.ts";
@@ -12,13 +12,13 @@ import { runSandboxed } from "../sandbox.ts";
 import { restoreGate } from "../scaffold.ts";
 import { redact, scanFiles } from "../scan.ts";
 import { lend } from "../skills.ts";
-import { type Size } from "../triage.ts";
+import { settle, type Size, toTask } from "../triage.ts";
 import type { Candidate, Choice, Provider, Repo, Run } from "../types.ts";
-import { Team } from "./team.ts";
+import { Trier } from "./trial.ts";
 import { staff, chatOf, asWarm, isWeb, needsPackages, GitError } from "./common.ts";
 
 /** The model works, the check runs, and what fails goes back. */
-export abstract class Builder extends Team {
+export abstract class Builder extends Trier {
   /** The conversation from the last request in this chat, if this one can go on with it, and what to say to it. */
   protected last: { kept: Kept; message: string } | null = null;
   protected rules = (repo: Repo) => systemFor(repo, this.req.mode, this.req.plan, false, this.debugging, "");
@@ -53,15 +53,33 @@ export abstract class Builder extends Team {
     let { task, candidate, session, message, team } = await this.begin(repo, size, repoTokens, providers, prompt);
     let repairs = 0;
     let handovers = 0;
+    let rounds = 0;
+    const tries = this.tries(repo, size);
+    /** Only an app that gets used says whether the model did well, and only if one model did all of it. */
+    const learn = (won: boolean, weight = 1) => {
+      if (!tries || (won && handovers)) return;
+      recordOutcome(candidate.model, candidate.effort, task.difficulty, won, weight);
+      if (team) recordOutcome("team", `x${team}`, task.difficulty, won && weight === 1);
+    };
     const tried = new Set<string>();
     for (;;) {
       this.stage("build", candidate.label);
       let reply: string;
+      const steps = this.steps;
       try {
         reply = await session.send(message);
       } catch (e) {
         this.signal.throwIfAborted();
-        await noteFailure(candidate.provider, e as Error);
+        const out = await noteFailure(candidate.provider, e as Error);
+        if (out && !this.overCap() && (await this.holdOut(task, providers, candidate))) {
+          // The conversation goes on if the same model is the one that's back. A long one isn't worth reading again from the start.
+          const next = this.route(task, providers);
+          const same = next.provider === candidate.provider && next.model === candidate.model && next.effort === candidate.effort && holds(session) < 120_000;
+          if (!same) (session = this.session(repo, next)), (message = `${this.sofar(prompt)}\n\nThis was started already and then cut off by a usage limit. Look at what's in the files, keep what's sound and finish the rest.`);
+          else if (this.steps > steps) message = "You were cut off by a usage limit, which has refilled. Carry on from where you were, and finish everything you were asked.";
+          candidate = next;
+          continue;
+        }
         // Out of quota, overloaded or declined: hand over to another provider if there is one.
         const others = providers.filter((p) => p !== candidate.provider);
         if (this.overCap() || this.req.manual || !others.length || handovers++ >= 2) throw e;
@@ -79,9 +97,19 @@ export abstract class Builder extends Team {
       this.stage("check");
       const check = await this.check(repo);
       if (check.ok) {
-        if (!check.skipped && change.files.length) {
-          recordOutcome(candidate.model, candidate.effort, task.difficulty, repairs === 0, repairs === 0 ? 1 : 0.5);
-          if (team) recordOutcome("team", `x${team}`, task.difficulty, repairs === 0 && !handovers);
+        if (!this.waiting() && tries && !check.skipped && change.files.length) {
+          const trial = await this.tryApp(repo, candidate, providers);
+          // Twice at most. After that, what's broken keeps it offline and matters of taste are the person's to judge.
+          if (trial && rounds < 2 && (trial.broken.length || (!rounds && trial.taste.length))) {
+            rounds++;
+            repairs = 0;
+            this.notice(`Trying it out found ${trial.broken.length ? `${trial.broken.length} broken` : "nothing broken"}${trial.taste.length ? ` and ${trial.taste.length} to improve` : ""}. Sending ${trial.broken.length + trial.taste.length > 1 ? "them" : "it"} back.`, trial.broken.length ? "warn" : "info");
+            message = triedPrompt(trial);
+            continue;
+          }
+          if (trial?.broken.length) learn(false);
+          else if (trial) learn(true, rounds || repairs ? 0.5 : 1);
+          // It never got used, so there's nothing to learn from it either way.
         }
         if (!this.waiting()) {
           // Include any sign-in files added or retired by the check in the diff and undo.
@@ -102,7 +130,7 @@ export abstract class Builder extends Team {
         message = repairPrompt("The check", check.output);
         continue;
       }
-      recordOutcome(candidate.model, candidate.effort, task.difficulty, false);
+      learn(false);
       tried.add(`${candidate.model}:${candidate.effort}`);
       const up = this.req.manual || repo.origin === "imported" || handovers++ >= 2 ? null : escalate(task, candidate, tried, providers, this.priority(), this.cap() ?? undefined);
       if (!up) {
@@ -149,6 +177,10 @@ export abstract class Builder extends Team {
 
   /** Staffs the task. For a team this also does the split, the parallel work and the merge. */
   protected async begin(repo: Repo, size: Size, repoTokens: number, providers: Provider[], prompt: string): Promise<{ task: Task; candidate: Candidate; session: Session; message: string; team: number }> {
+    if (!this.look) {
+      this.chosen = settle(this.req.priority ?? settings.get<Choice>("priority", "auto"), this.req.prompt, this.req.mode, size).priority;
+      await this.holdOut(toTask(size, repoTokens), providers);
+    }
     const { task, route } = staff(this.req.prompt, this.req.plan ? "edit" : this.req.mode, size, repoTokens, providers, { choice: this.req.priority ?? settings.get<Choice>("priority", "auto"), agents: this.req.plan ? 1 : this.req.agents, manual: this.req.manual, cap: this.cap() ?? undefined, warm: this.last ? asWarm(this.last.kept) : undefined });
     if (this.look) route.reason = "A model that didn't build the app looks it over, on a plan you already pay for if there is one.";
     this.chosen = route.priority!;
@@ -168,12 +200,12 @@ export abstract class Builder extends Team {
       return { task, candidate, session, ...(await this.team(repo, task, route.agents!, candidate, session, providers, prompt)) };
     } catch (e) {
       this.signal.throwIfAborted();
-      await noteFailure(candidate.provider, e as Error);
+      const waited = (await noteFailure(candidate.provider, e as Error)) && !this.overCap() && (await this.holdOut(task, providers, candidate));
       // The lead ran out of quota or git refused: carry on with one agent on whatever is there.
       if (this.overCap() || this.req.manual) throw e;
       this.notice(`The team couldn't be used, so one agent is taking over: ${(e as Error).message.slice(0, 300)}`, "warn");
       const others = providers.filter((p) => p !== candidate.provider);
-      const next = e instanceof GitError || !others.length ? candidate : this.route(task, others);
+      const next = waited ? this.route(task, providers) : e instanceof GitError || !others.length ? candidate : this.route(task, others);
       return { task, candidate: next, session: this.session(repo, next), message: `${this.sofar(prompt)}\n\nSome of this may already be started. Look at what's in the files before you begin.`, team: 0 };
     }
   }

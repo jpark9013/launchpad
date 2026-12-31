@@ -33,7 +33,7 @@ export class OpenAISession implements Session {
           model: o.model.id,
           instructions: o.system,
           input: this.input,
-          tools: toolsFor(o.readOnly).map((t) => ({ type: "function" as const, name: t.name, description: t.description, parameters: t.parameters, strict: false })),
+          tools: toolsFor(o).map((t) => ({ type: "function" as const, name: t.name, description: t.description, parameters: t.parameters, strict: false })),
           reasoning: { effort: o.effort as OpenAI.ReasoningEffort, summary: "auto" },
           max_output_tokens: o.model.maxOutput,
           prompt_cache_key: this.cacheKey,
@@ -72,7 +72,8 @@ export class OpenAISession implements Session {
         } catch {
           args = undefined;
         }
-        this.input.push({ type: "function_call_output", call_id: c.call_id, output: (await callTool(c.name, args, o)).text });
+        const r = await callTool(c.name, args, o);
+        this.input.push({ type: "function_call_output", call_id: c.call_id, output: r.pictures?.length ? [{ type: "input_text", text: r.text }, ...r.pictures.map((p) => ({ type: "input_image" as const, detail: "auto" as const, image_url: `data:${p.type};base64,${p.data}` }))] : r.text });
       }
       const more = arrival(o);
       if (more) this.input.push({ role: "user", content: forOpenAI(more) });

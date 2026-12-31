@@ -16,6 +16,8 @@ import { z } from "zod";
 
 /** What every part of a run shares: what's going on now, and what a repo needs to be shipped. */
 export const bus = new EventEmitter().setMaxListeners(0);
+/** Wakes a run that's waiting, to look again at whether it still has to. */
+export const nudges = new Map<string, () => void>();
 export const active = new Map<string, { abort: AbortController; repoId: string | null }>();
 
 export interface RunRequest extends Setup {
@@ -38,6 +40,8 @@ export interface RunRequest extends Setup {
   auto?: Run["auto"];
   /** The run that stopped part-way and is carried on here. */
   resumes?: string;
+  /** Never wait for a better model. */
+  weaker?: boolean;
   /** Work on whatever goes wrong while shipping, even with auto-debug off. */
   debug?: boolean;
   /** A live app that stopped working: what was seen, and whether a restart was tried already today. */
@@ -97,7 +101,7 @@ export const busy = (repoId: string) => [...active.values()].some((a) => a.repoI
 export const wording = (n: Note) => (n.kind === "edit" ? `The person changed their request. It now reads as follows, and replaces the earlier wording:\n<request>\n${n.text}\n</request>` : n.text ? `The person added this to their request:\n<added>\n${n.text}\n</added>` : "The person added the files below to their request.");
 
 export const PLAN: Record<Run["mode"], Stage[]> = {
-  create: ["plan", "scaffold", "build", "check", "commit", "hosting", "deploy", "live"],
+  create: ["plan", "scaffold", "build", "check", "try", "commit", "hosting", "deploy", "live"],
   edit: ["plan", "build", "check"],
   ask: ["plan", "build"],
   ship: ["commit", "hosting", "deploy", "live"],

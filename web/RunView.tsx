@@ -1,8 +1,8 @@
-import { ArrowLeft, Bug, Check, ChevronRight, Rocket, ThumbsDown, ThumbsUp, Undo2, X, Play } from "lucide-react";
+import { ArrowLeft, Bug, ChevronRight, Rocket, ThumbsDown, ThumbsUp, Undo2, Play } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { onPlan, PLANS } from "../server/plans.ts";
-import type { Stage, TeamMember } from "../server/types.ts";
-import { api, host, minutes, money, useAction, usePoll, useRunEvents, type LiveRepo, type Run, type RunEvent } from "./api.ts";
+import type { TeamMember } from "../server/types.ts";
+import { api, minutes, money, useAction, usePoll, useRunEvents, type LiveRepo, type Run, type RunEvent } from "./api.ts";
 import { go } from "./App.tsx";
 import { Dot, Err, Markdown, Stop } from "./bits.tsx";
 import { Flow } from "./Flow.tsx";
@@ -12,7 +12,7 @@ import { Files } from "./PromptBox.tsx";
 import { Steer } from "./Steer.tsx";
 import { Share } from "./Share.tsx";
 
-const VERBS: Record<string, string> = { list_files: "Listed files", read_file: "Read", search: "Searched", write_file: "Wrote", edit_file: "Edited", delete_file: "Deleted", run_command: "Ran", check: "Checked with", web_search: "Searched the web for" };
+const VERBS: Record<string, string> = { list_files: "Listed files", read_file: "Read", search: "Searched", write_file: "Wrote", edit_file: "Edited", delete_file: "Deleted", run_command: "Ran", check: "Checked with", try: "Tried", look: "Looked at the app:", web_search: "Searched the web for" };
 
 /** One line for the latest thing a run did. */
 export const stepLine = (e: RunEvent | null) => (e?.type === "tool" ? `${VERBS[e.data.name] ?? e.data.name} ${e.data.detail}` : e?.type === "stage" ? (e.data.stage === "build" ? "Getting started" : (partOf(e.data.stage, e.data.detail) ?? "")) : e?.type === "note" ? "Read what you added" : "");
@@ -175,12 +175,13 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
       <Err>{error}</Err>
 
       <Then run={run} repo={repo} onChange={onChange} />
+      <Tried run={run} />
 
       {run.snapshot && <Tabs className="mt-4" tabs={["Work", "Changes"]} tab={tab} set={setTab} />}
       {tab === "Changes" ? <Diff id={id} version={run.after} /> : (
         <div className="mt-5 space-y-4" aria-live="off">
           <Blocks blocks={lead} team={<Team members={run.team ?? []} blocks={members} live={running} />} />
-          {running && run.stage !== "team" && <p className="flex items-center gap-2 text-soft"><span className="pulsing size-2 rounded-full bg-ink" />{stageName(run, run.stage ?? "plan")}…</p>}
+          {running && run.stage !== "team" && <p className="flex items-center gap-2 text-soft"><span className="pulsing size-2 rounded-full bg-ink" />{run.waiting ? "Waiting" : stageName(run, run.stage ?? "plan")}…</p>}
           {!running && run.next && <p><a href={`#/run/${run.next}`} className="link font-medium">{run.state === "cancelled" ? "It carried on here" : "What you added near the end carried on as its own request"}</a></p>}
         </div>
       )}
@@ -197,15 +198,23 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
 /** What a finished run leaves to do: open the app, debug it, ship it, or carry out its plan. What it still needs connected is said at the top of the page. */
 export function Then({ run, repo, onChange }: { run: Run; repo?: LiveRepo; onChange: () => void }) {
   const { busy, error, act } = useAction();
-  if (run.state === "running") return null;
+  const { waiting } = run;
+  const weaker = waiting?.weaker && !run.next && (run.state === "running" || (run.state === "failed" && !repo?.busy)) && (
+    <Next text={`${waiting.why}. ${run.state === "running" ? "It carries on by itself then." : "Continue picks it up again after that."} ${waiting.weaker.label} could go on now, and is about ${Math.round(waiting.weaker.success * 100)}% likely to manage it.`} button="Use a weaker model now" quiet busy={busy} onClick={() => void act(async () => {
+      await api("POST", `/api/runs/${run.id}/weaker`);
+      onChange();
+    })} />
+  );
+  if (run.state === "running") return <>{weaker || (waiting && <p className="mt-5 rounded-md border border-line bg-panel px-4 py-3">{waiting.why}. {waiting.until ? "It carries on by itself then." : "It starts by itself after that."}</p>)}<Err>{error}</Err></>;
+  const held = run.state === "failed" && Boolean(run.trial?.broken.length);
   const unfinished = (run.state === "cancelled" || run.state === "failed") && run.mode !== "ship" && !run.auto && !run.next && !repo?.busy && (
-    <Next text={run.changed.length > 0 && !run.undone ? "Continue finishes this request, starting from the files as they are now." : "Continue picks this request up again."} button={<><Play className="size-4" /> Continue</>} busy={busy} onClick={() => void act(async () => {
+    <Next text={held ? "It works, apart from what's listed below. Continue has another go at that." : run.changed.length > 0 && !run.undone ? "Continue finishes this request, starting from the files as they are now." : "Continue picks this request up again."} button={<><Play className="size-4" /> Continue</>} busy={busy} onClick={() => void act(async () => {
       const next = (await api<{ run: Run }>("POST", `/api/runs/${run.id}/continue`)).run;
       onChange();
       go(repo ? `/repo/${repo.id}` : `/run/${next.id}`);
     })} />
   );
-  if (!repo) return <>{unfinished}<Err>{error}</Err></>;
+  if (!repo) return <>{weaker}{unfinished}<Err>{error}</Err></>;
   const send = (body: object) => void act(async () => {
     await api("POST", "/api/runs", { repoId: repo.id, thread: run.thread, prompt: "", ...body });
     onChange();
@@ -215,7 +224,9 @@ export function Then({ run, repo, onChange }: { run: Run; repo?: LiveRepo; onCha
   return (
     <>
       {run.url && <div className="mt-5"><Share repoId={repo.id} url={run.url} /></div>}
+      {weaker}
       {unfinished}
+      {held && !run.next && !repo.busy && !run.undone && <Next text="Or put it online the way it is." button={<><Rocket className="size-4" /> Ship anyway</>} quiet busy={busy} onClick={() => send({ mode: "ship" })} />}
       {!repo.busy && run.state === "failed" && run.mode === "ship" && (
         <Next text="Debug tries the deploy again, reads the log if it still fails, and fixes the cause." button={<><Bug className="size-4" /> Debug</>} busy={busy} onClick={() => send({ mode: "ship", prompt: DEBUG, debug: true })} />
       )}
@@ -232,12 +243,31 @@ export function Then({ run, repo, onChange }: { run: Run; repo?: LiveRepo; onCha
 export const DEBUG = "Find out why it isn't working, and fix it";
 
 /** The one thing most likely wanted now, with what it does. */
-const Next = ({ text, button, busy, onClick }: { text: string; button: React.ReactNode; busy: boolean; onClick: () => void }) => (
+const Next = ({ text, button, busy, quiet, onClick }: { text: string; button: React.ReactNode; busy: boolean; /** Not the likeliest choice. */ quiet?: boolean; onClick: () => void }) => (
   <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-md border border-line bg-panel px-4 py-3">
     <p className="min-w-0 flex-1 basis-72">{text}</p>
-    <button className="btn-go" disabled={busy} onClick={onClick}>{button}</button>
+    <button className={quiet ? "btn" : "btn-go"} disabled={busy} onClick={onClick}>{button}</button>
   </div>
 );
+
+/** What using the app turned up before it went online, and how it looked. */
+export function Tried({ run }: { run: Run }) {
+  const { trial } = run;
+  const [gone, setGone] = useState(false);
+  if (!trial || run.state === "running") return null;
+  const list = (title: string, items: string[]) => items.length > 0 && (
+    <><h3 className="mt-3 font-medium">{title}</h3><ul className="mt-1 max-w-prose list-disc space-y-1.5 pl-5">{items.map((t) => <li key={t} className="break-words">{t}</li>)}</ul></>
+  );
+  return (
+    <section aria-label="Tried out" className="mt-5 rounded-md border border-line bg-panel px-4 py-3">
+      <h2 className="font-semibold">{trial.broken.length ? "Trying it out found something broken" : "It was tried out and works"}</h2>
+      {trial.by && <p className="text-soft">{trial.by} used it{trial.score !== null && ` and gives it ${trial.score} out of 10`}.</p>}
+      {list("Still broken", trial.broken)}
+      {list("Could be better", trial.taste)}
+      {!gone && <div className="mt-3 flex items-end gap-3">{(["phone", "desktop"] as const).map((s) => <a key={s} href={`/api/runs/${run.id}/shots/${s}`} target="_blank" rel="noreferrer"><img src={`/api/runs/${run.id}/shots/${s}`} alt={`The first screen on a ${s}`} className="h-44 rounded border border-line" onError={() => setGone(true)} /></a>)}</div>}
+    </section>
+  );
+}
 
 function Blocks({ blocks, team }: { blocks: Block[]; team?: React.ReactNode }) {
   return blocks.map((b) =>

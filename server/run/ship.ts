@@ -25,6 +25,9 @@ import { isWeb, asVisitor, answers, remember, tracked, howToRun, fingerprint, no
 export abstract class Shipper extends Mender {
   protected async ship(repoId: string, message = subject(this.req.prompt) || "Update") {
     let repo = repos.get(repoId)!;
+    const { broken = [] } = this.run.trial ?? {};
+    if (broken.length) throw new Error(`It isn't online, because trying it out found ${broken.length === 1 ? "something" : `${broken.length} things`} broken that couldn't be fixed. The app is finished otherwise: continue to have another go at it, or ship it anyway.`);
+    if (this.req.mode === "ship" && !this.req.auto && repo.held) repo = repos.update(repo.id, { held: false }); // the person has decided
     // Ship can also be pressed after a hand edit, without going through build().
     if (this.req.mode === "ship" && !this.req.outage && repo.checkCommand) {
       this.stage("check");

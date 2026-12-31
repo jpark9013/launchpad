@@ -171,6 +171,8 @@ export const forOpenAI = (m: Message): OpenAI.Responses.ResponseInputMessageCont
     : { type: "input_image", detail: "auto", image_url: `data:${f.type};base64,${f.data}` }),
   { type: "input_text", text: m.text },
 ];
+/** Pictures a tool gives back, such as a screenshot. */
+export type Picture = Pick<Media, "type" | "data">;
 export const forGemini = (m: Message): Part[] => [...m.media.map((f) => ({ inlineData: { mimeType: f.type, data: f.data } })), { text: m.text }];
 
 /* ---------- Commands ---------- */

@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import path from "node:path";
 import { z } from "zod";
 import { git, trackedAndNew } from "../git.ts";
+import type { Picture } from "../files.ts";
+import { canLook, detailOf, look, LookAt } from "../look.ts";
 import { callMcp, mcpTools } from "../mcp.ts";
 import { redact } from "../scan.ts";
 import { OS, real } from "../platform.ts";
@@ -41,8 +43,13 @@ interface Tool<S extends z.ZodObject = z.ZodObject> {
   schema: S;
   writes: boolean;
   detail: (input: z.infer<S>) => string;
-  run: (input: z.infer<S>, ctx: ToolContext) => Promise<string>;
+  run: (input: z.infer<S>, ctx: ToolContext) => Promise<string | Seen>;
+  /** Whether it's any use here. Left out, it always is. */
+  suits?: (repo: Repo) => boolean;
 }
+/** An answer that comes with pictures. */
+export interface Seen { text: string; pictures: Picture[] }
+export interface Answer { text: string; ok: boolean; pictures?: Picture[] }
 const tool = <S extends z.ZodObject>(t: Tool<S>) => t as unknown as Tool;
 
 export const TOOLS: Tool[] = [
@@ -83,7 +90,7 @@ export const TOOLS: Tool[] = [
     detail: (i) => i.pattern,
     async run(i, { repo }) {
       return git(repo.path, ["grep", "-nIE", "--untracked", "-e", i.pattern, "--", i.glob ?? ".", ":(exclude,icase)**/.env", ":(exclude,icase)**/.env.*", ":(exclude)*package-lock.json"]).catch((e: Error) =>
-        /fatal|error/.test(e.message) ? Promise.reject(e) : "No matches.",
+        /fatal|error/.test(e.message) ? Promise.reject<string>(e) : "No matches.",
       );
     },
   }),
@@ -128,18 +135,29 @@ export const TOOLS: Tool[] = [
       return `${r.timedOut ? "Timed out." : `Exit code ${r.code}.`}\n${r.output}`;
     },
   }),
+  tool({
+    name: "look",
+    description:
+      "Use the app as a visitor and see it. Starts it by itself with the files as they are now and made-up data, does the steps, and gives back a picture, errors, layout faults and how many frames a second it draws. The page stands still between looks, so you can take your time in a game.",
+    schema: LookAt,
+    writes: false,
+    detail: detailOf,
+    run: (i, { repo, signal }) => look(i, repo, signal),
+    suits: canLook,
+  }),
 ];
 
-export const toolsFor = (readOnly: boolean) => [
-  ...TOOLS.filter((t) => !readOnly || !t.writes).map((t) => {
+const has = (t: Tool, { repo, readOnly }: Pick<ToolContext, "repo" | "readOnly">) => (!readOnly || !t.writes) && (t.suits?.(repo) ?? true);
+export const toolsFor = (o: Pick<ToolContext, "repo" | "readOnly">) => [
+  ...TOOLS.filter((t) => has(t, o)).map((t) => {
     const { $schema: _, ...parameters } = z.toJSONSchema(t.schema) as Record<string, unknown>;
     return { name: t.name, description: t.description, parameters };
   }),
-  ...mcpTools(readOnly),
+  ...mcpTools(o.readOnly),
 ];
 
-export async function callTool(name: string, input: unknown, ctx: ToolContext): Promise<{ text: string; ok: boolean }> {
-  const t = TOOLS.find((t) => t.name === name && (!ctx.readOnly || !t.writes));
+export async function callTool(name: string, input: unknown, ctx: ToolContext): Promise<Answer> {
+  const t = TOOLS.find((t) => t.name === name && has(t, ctx));
   if (!t) return callOther(name, input, ctx);
   const parsed = t.schema.safeParse(input);
   if (!parsed.success) {
@@ -149,10 +167,12 @@ export async function callTool(name: string, input: unknown, ctx: ToolContext): 
   const detail = redact(t.detail(parsed.data)).slice(0, 300);
   try {
     ctx.signal.throwIfAborted();
-    const text = clip(redact(await t.run(parsed.data, ctx)));
+    const r = await t.run(parsed.data, ctx);
+    const seen = typeof r === "string" ? { text: r, pictures: undefined } : r;
+    const text = clip(redact(seen.text));
     const failed = name === "run_command" && !text.startsWith("Exit code 0.");
-    ctx.onTool({ name, detail, ok: !failed, output: name === "run_command" ? text.slice(-4000) : undefined });
-    return { text, ok: true };
+    ctx.onTool({ name, detail, ok: !failed, output: name === "run_command" || seen.pictures ? text.slice(-4000) : undefined });
+    return { text, ok: true, pictures: seen.pictures };
   } catch (e) {
     ctx.signal.throwIfAborted();
     const text = redact((e as Error).message);
@@ -162,7 +182,7 @@ export async function callTool(name: string, input: unknown, ctx: ToolContext): 
 }
 
 /** A tool from an MCP server. What it returns is treated like any command's output. */
-async function callOther(name: string, input: unknown, ctx: ToolContext): Promise<{ text: string; ok: boolean }> {
+async function callOther(name: string, input: unknown, ctx: ToolContext): Promise<Answer> {
   const detail = redact(JSON.stringify(input ?? {})).slice(0, 300);
   let r: Awaited<ReturnType<typeof callMcp>>;
   try {
@@ -174,5 +194,5 @@ async function callOther(name: string, input: unknown, ctx: ToolContext): Promis
   if (!r) return { text: `There is no tool called ${name}.`, ok: false };
   const text = clip(redact(r.text));
   ctx.onTool({ name: name.replace("__", ": "), detail, ok: r.ok, output: text.slice(-4000) });
-  return { text, ok: r.ok };
+  return { text, ok: r.ok, pictures: r.pictures };
 }
