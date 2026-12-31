@@ -246,7 +246,7 @@ npm run package     # installers for this system, in release/
 
 **Settings → Local checks → Turn off GitHub Actions** lists the tracked repos you own, including Launchpad for its owner. Confirming disables all their workflows, including any custom deployments. Launchpad also disables Actions before pushing to repos owned by that account, including new apps. Other owners and organizations are untouched. Check that any required workflows have local replacements before confirming.
 
-In a regular Launchpad checkout, `npm install` enables `.githooks`. Commits check for keys, types and quick tests. A push runs the build and full suite. Inside Launchpad, Git hooks are disabled so untrusted app code can't run outside the sandbox. `server/pipeline.ts` runs local checks on edits and before manual Ship. Templates use `npm run check`. For imports, set **Options → Check command**. Live checks run in `server/tracker.ts` and `server/keeper.ts`.
+In a regular Launchpad checkout, `npm install` enables `.githooks`. Commits check for keys, types and quick tests. A push runs the build and full suite. Inside Launchpad, Git hooks are disabled so untrusted app code can't run outside the sandbox. `server/run/build.ts` runs local checks on edits and before manual Ship. Templates use `npm run check`. For imports, set **Options → Check command**. Live checks run in `server/tracker.ts` and `server/keeper.ts`.
 
 Launchpad checks its own edits with `npm run quick` (types and the router, release, repo and token use tests) before updating a pull request. `server/source.ts` supplies this context to editing sessions. Commit messages start with a type. `scripts/release.mjs` uses `feat` for a minor release and `fix` or `perf` for a patch.
 
