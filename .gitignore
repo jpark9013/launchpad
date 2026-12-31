@@ -7,3 +7,6 @@ dist
 !.env.example
 *.tsbuildinfo
 release
+
+/desktop/target/
+/desktop/gen/

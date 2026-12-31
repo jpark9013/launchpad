@@ -1,3 +1,4 @@
+import { copy } from "./native.ts";
 import { Copy } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import type { Endpoint } from "../server/types.ts";
@@ -75,7 +76,7 @@ export function EndpointPart({ c, part }: { c: Connections; part: Part }) {
   const callback = e && (
     <span className="mt-1.5 flex flex-wrap items-center gap-2">
       <code className="min-w-0 rounded bg-sunk px-2 py-1 font-mono text-sm break-all select-all">{e.callback}</code>
-      <button className="btn" onClick={() => void navigator.clipboard.writeText(e.callback).then(() => setCopied(true), () => {})}><Copy className="size-4" /> {copied ? "Copied" : "Copy"}</button>
+      <button className="btn" onClick={() => void copy(e.callback).then(() => setCopied(true), () => {})}><Copy className="size-4" /> {copied ? "Copied" : "Copy"}</button>
     </span>
   );
   const steps = e && (

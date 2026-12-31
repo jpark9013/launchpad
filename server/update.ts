@@ -4,7 +4,7 @@ import { createReadStream, existsSync, chmodSync, mkdirSync, readdirSync, readFi
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
-import type { Installation, Ready } from "../desktop/update.mjs";
+import { install, type Installation, type Ready } from "../desktop/update.mjs";
 import { APP_DIR, DATA_DIR, WEB } from "./config.ts";
 import { settings } from "./db.ts";
 import { gh, git, githubAccount, isRepo, parseGithub, remoteOf } from "./git.ts";
@@ -104,8 +104,6 @@ async function download() {
   ready = { version, file: here!.kind === "mac" ? await unpack(file, version) : file };
   if (here!.kind === "appimage") chmodSync(file, 0o755);
   state = { stage: "ready", ...about };
-  // Known to the window, so that quitting can put it in place too.
-  process.send?.({ ready: automatic() ? ready : null });
 }
 async function digest(file: string) {
   const hash = createHash("sha256");
@@ -145,12 +143,16 @@ export async function update(): Promise<"restart" | "leaving"> {
       await working;
     }
     if (!ready) throw new Error((state as { problem?: string }).problem ?? "The update isn't ready.");
-    process.send!({ install: ready });
     return "leaving";
   }
   await fromGit();
   return "restart";
 }
+/** The helper waits for the window process, which exits once this server is down. */
+export async function installOnQuit(reopen: boolean) {
+  if (here?.kind === "mac" && !here.problem && ready && (reopen || automatic())) await install(here, ready, DATA_DIR, reopen, process.ppid);
+}
+
 /** The window couldn't install it, or the person chose to go on working. */
 export const updateProblem = (problem: string) => void (state = { ...(state as { version: string; url: string }), stage: "ready", problem });
 

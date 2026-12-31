@@ -8,6 +8,8 @@ import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
+import { tell } from "../desktop/running.mjs";
+import { sweepHomes } from "./cleanup.ts";
 import { analyze } from "./analyze.ts";
 import { DATA_DIR, DESKTOP, DIST, HOST, PORT, WEB } from "./config.ts";
 import { availableProviders, connect, connections, disconnect, finishSignIn, KEYS } from "./connections.ts";
@@ -28,6 +30,7 @@ import { OFF, tend } from "./keeper.ts";
 import { actions, disableActions, stopWatch } from "./actions.ts";
 import { addMcp, mcpServers, pinAll, removeMcp, switchMcp } from "./mcp.ts";
 import { LIBRARY, pieces } from "./library.ts";
+import { notices } from "./notices.ts";
 import { modelsFor } from "./models.ts";
 import { readPlan, setBudget, usage } from "./limits.ts";
 import { addNote, bus, busy as running, cancel, editNote, estimateTokens, rate, goBackLive, going, isWeb, recoverInterrupted, resume, staff, start, stopAll, rollback, shotsDir, stopReviews, undo, useWeaker, warmFor } from "./pipeline.ts";
@@ -41,7 +44,7 @@ import { preview, refresh, refreshAll, refreshNow, web } from "./tracker.ts";
 import { cancelSignIn, signIn, signInState } from "./signin.ts";
 import { sizeByRules, slugify } from "./triage.ts";
 import type { Choice, Repo, Review } from "./types.ts";
-import { settled, update, updateProblem, updates } from "./update.ts";
+import { installOnQuit, settled, update, updateProblem, updates } from "./update.ts";
 import { hostUsage } from "./usage.ts";
 import { vault } from "./vault.ts";
 
@@ -132,13 +135,20 @@ if (WEB) app.route("/api/gate", gate);
 /* ---------- Overview ---------- */
 
 const live = (r: Repo | null) => r && { ...r, busy: busy(r.id), status: r.status && { ...r.status, waiting: readyToRelease(r) } };
-/** How much is ready to go online, on the app's icon in the Dock. */
-let badge = 0;
-if (process.env.LAUNCHPAD_DESKTOP) setInterval(() => {
-  const own = source();
-  const n = repos.all().filter((r) => !r.self && !busy(r.id)).reduce((sum, r) => sum + (r.status?.waiting ?? 0), 0) + (own && !busy(own.id) ? readyToRelease(own) : 0);
-  if (n !== badge) process.send?.({ badge: (badge = n) });
-}, 5000).unref();
+/** The window's timers stop while it's hidden. Keep notifications and the Dock count in the server. */
+if (DESKTOP) {
+  let badge = 0;
+  const changes = notices();
+  setInterval(() => {
+    const own = source();
+    const all = repos.all().filter((r) => !r.self);
+    if (own) all.push(own);
+    const projects = all.map((r) => ({ id: r.id, name: r.name, self: r.self, waiting: busy(r.id) || r.paused?.length ? 0 : r.self ? readyToRelease(r) : r.status?.waiting ?? 0 }));
+    const n = projects.reduce((sum, p) => sum + p.waiting, 0);
+    if (n !== badge) tell({ badge: (badge = n) });
+    for (const notice of changes(projects, runs.overview())) tell({ notice });
+  }, 5000).unref();
+}
 app.get("/api/state", (c) => {
   const all = repos.all();
   void refreshAll(5 * 60_000, all);
@@ -156,7 +166,9 @@ app.post("/api/quit", (c) => {
 let queued = false;
 const idle = () => !going() && !testing() && !releasing() && !combining();
 const install = async () => {
-  if ((await update()) === "restart") setTimeout(() => void stopAll().finally(again), 200);
+  const how = await update();
+  if (how === "restart") setTimeout(() => void stopAll().finally(again), 200);
+  else if (DESKTOP) setTimeout(() => windowCommand("restart"), 200);
 };
 setInterval(() => {
   if (!queued || !idle()) return;
@@ -688,12 +700,13 @@ app.all("/api/*", (c) => c.json({ error: "No such endpoint." }, 404));
 
 /* ---------- Web app ---------- */
 
-const home = (c: Context) => c.html(WEB ? page("index.html").replace("<html ", "<html data-web ") : page("index.html"));
+const home = (c: Context) => c.html(WEB ? page("index.html").replace("<html ", "<html data-web ") : DESKTOP ? page("index.html").replace("<html ", "<html data-desktop ") : page("index.html"));
 app.get("/", home);
 app.use("*", serveStatic({ root: path.relative(process.cwd(), DIST) || "." }));
 app.get("*", home);
 
 addNewPresets();
+void sweepHomes(() => !going());
 void recoverInterrupted();
 void pinAll();
 sweepFiles();
@@ -702,6 +715,7 @@ if (!DESKTOP && !process.env.LAUNCHPAD_PARENT && !settings.get("parent", null)) 
 const server = serve({ fetch: app.fetch, hostname: WEB?.startsWith("https:") ? "0.0.0.0" : HOST, port: PORT }, () => {
   if (WEB) return console.log(`Launchpad is running at ${WEB}`);
   const url = `${origin}/?k=${token}`;
+  if (DESKTOP) return tell({ link: url });
   console.log(`\nLaunchpad is running at ${origin}`);
   console.log("If the page says it isn't signed in, open this link once (it works like a password, so don't share it):");
   console.log(`  ${url}\n`);
@@ -731,9 +745,31 @@ if (WEB && quiet) setInterval(() => {
   if (Date.now() - lastUse > quiet && !tending && !going()) leave();
 }, 30_000).unref();
 for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, leave);
-// The desktop app says "quit" when it closes; if it crashes, the channel just ends.
-process.on("message", (m: unknown) => (m === "quit" ? leave() : typeof m === "object" && m && "updateProblem" in m && updateProblem(String(m.updateProblem))));
-process.on("disconnect", leave);
+/** The window talks over a pipe, never through a page or an app in the preview. */
+let restarting = false;
+export function windowCommand(command: string) {
+  if (leaving || !DESKTOP) return;
+  if (command === "disconnect") return leave();
+  if (command === "check") {
+    updates(true);
+    void settled()?.then(() => {
+      const { update: u, version } = updates();
+      if (u.stage === "none") tell({ message: `Launchpad ${version} is the newest version.` });
+      if (u.stage === "problem") tell({ message: u.problem });
+    });
+    return;
+  }
+  if (command === "stay") {
+    if (restarting) updateProblem("");
+    restarting = false;
+    return;
+  }
+  if (command !== "quit" && command !== "restart" && command !== "confirm") return;
+  if (command === "restart") restarting = true;
+  if (command !== "confirm" && going()) return tell({ working: going() });
+  leaving = true;
+  void stopAll().then(() => installOnQuit(restarting)).catch((e) => tell({ error: redact(String(e)) })).finally(() => process.exit(0));
+}
 process.on("uncaughtExceptionMonitor", (e) => noteFault("The server", e, true));
 process.on("unhandledRejection", (e) => (noteFault("The server", e, true), console.error("Unhandled:", redact(String((e as Error)?.stack ?? e)))));
 

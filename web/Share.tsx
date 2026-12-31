@@ -1,3 +1,4 @@
+import { copy } from "./native.ts";
 import { useEffect, useState } from "react";
 import { api, host, useAction } from "./api.ts";
 import { Err } from "./bits.tsx";
@@ -24,7 +25,7 @@ export function Share({ repoId, url }: { repoId: string; url: string }) {
         <p className="mt-1 max-w-prose text-soft">
           {s?.invite ? "Scan to open it on your phone and create an account. The code includes the invite, so share it only with people you want to let in." : "Scan to open it on your phone. Anyone with the address can use it."}
         </p>
-        <button className="btn mt-3" disabled={!s?.url} onClick={() => void act(async () => (await navigator.clipboard.writeText(s!.url), setCopied(true)))}><span aria-live="polite">{copied ? "Copied" : s?.invite ? "Copy invite link" : "Copy link"}</span></button>
+        <button className="btn mt-3" disabled={!s?.url} onClick={() => void act(async () => (await copy(s!.url), setCopied(true)))}><span aria-live="polite">{copied ? "Copied" : s?.invite ? "Copy invite link" : "Copy link"}</span></button>
         <Err>{error && "The browser didn't allow copying. Select the address and copy it by hand."}</Err>
       </div>
     </section>

@@ -1,6 +1,8 @@
+import { notices, type RunSummary } from "../server/notices.ts";
+import { notify } from "./native.ts";
 import { Activity, Blocks, Columns2, FolderInput, Plus, Settings2, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { usePoll, WEB, type Connections, type LiveRepo, type Run } from "./api.ts";
+import { usePoll, WEB, type Connections, type LiveRepo } from "./api.ts";
 import { AppList, Unsent, Waiting, waiting } from "./AppList.tsx";
 import { Chats, chatsWith } from "./Chats.tsx";
 import { Home } from "./Home.tsx";
@@ -19,7 +21,7 @@ export const go = (to: string) => (window.location.hash = to);
 export interface State {
   parent: string;
   repos: LiveRepo[];
-  runs: (Pick<Run, "id" | "repoId" | "mode" | "state" | "finishedAt"> & { message: string })[];
+  runs: RunSummary[];
   /** Launchpad's own source, for the person who may change it. */
   own: LiveRepo | null;
   folders: string[];
@@ -45,27 +47,14 @@ export function App() {
   const { about, reload: lookAgain } = useAbout();
   const [, page, id] = route.split("/");
 
-  // Says so when something finishes while you're looking at something else.
-  const was = useRef(new Set<string>());
-  const ready = useRef<Map<string, number>>(null);
+  // A terminal server leaves this to the page. The Mac app watches even when its window is hidden.
+  const changes = useRef(notices());
   useEffect(() => {
-    if (!state.data) return;
-    const now = state.data.runs;
-    const quiet = document.hasFocus() || !("Notification" in window) || Notification.permission !== "granted";
-    const waits = [...(state.data.own ? [state.data.own] : []), ...state.data.repos];
-    for (const r of waits) {
-      const before = ready.current?.get(r.id);
-      // A run that just ended has its own notice.
-      if (quiet || before !== 0 || !waiting(r) || now.some((x) => x.repoId === r.id && Date.now() - (x.finishedAt ?? 0) < 120_000)) continue;
-      new Notification(`${r.name} is ready to ship`, { body: r.self ? "Its change passed the tests." : `${waiting(r)} ${waiting(r) === 1 ? "change isn't" : "changes aren't"} online yet.`, tag: `ready-${r.id}` }).onclick = () => (window.focus(), go(`/repo/${r.id}`));
+    if (!state.data || "desktop" in document.documentElement.dataset) return;
+    const all = [...(state.data.own ? [state.data.own] : []), ...state.data.repos];
+    for (const n of changes.current(all.map((r) => ({ ...r, waiting: waiting(r) })), state.data.runs)) {
+      if (!document.hasFocus()) notify(n.title, n.body, n.route);
     }
-    ready.current = new Map(waits.map((r) => [r.id, waiting(r)]));
-    for (const r of now) {
-      if (r.state === "running" || !was.current.has(r.id) || quiet) continue;
-      const repo = state.data!.repos.find((x) => x.id === r.repoId)?.name ?? "Launchpad";
-      new Notification(`${repo}: ${{ succeeded: "done", failed: "failed", cancelled: "stopped" }[r.state]}`, { body: r.message, tag: r.id }).onclick = () => (window.focus(), go(`/run/${r.id}`));
-    }
-    was.current = new Set(now.filter((r) => r.state === "running").map((r) => r.id));
   }, [state.data]);
 
   const reload = () => void state.reload();

@@ -2,19 +2,17 @@
 
 A local control room for your repos. Describe an app in a couple of sentences; it gets built, checked, pushed to a private GitHub repo and deployed to a public address, with a QR code to open it on your phone. It also tracks and edits repos you already have.
 
-Runs on macOS (Apple silicon), Windows and Linux, as a desktop app or from this folder.
+The desktop app runs on Apple silicon Macs with macOS 13.5 or newer.
 
 ## Install
 
-Download the file for your system from [Releases](https://github.com/jpark9013/launchpad/releases/latest). For Linux or Windows, choose the newest release with your installer. It needs [Git](https://git-scm.com) 2.40 or newer; Node comes with it. The app isn't signed with paid certificates, so the first time:
+Download the disk image from [Releases](https://github.com/jpark9013/launchpad/releases/latest) and drag Launchpad into Applications. It needs [Git](https://git-scm.com) 2.40 or newer. Node and npm come with it. The build uses an ad hoc signature, so macOS may ask you to choose **Open Anyway** in System Settings under Privacy & Security on first launch.
 
-- **Mac:** open it once, then choose Open Anyway in System Settings, Privacy & Security.
-- **Windows:** choose More info, then Run anyway.
-- **Linux:** the `.deb` also installs what the sandbox needs. With the `.AppImage`, install `bubblewrap` yourself.
+Connect GitHub in Settings for updates. Launchpad checks the download against GitHub’s checksum, verifies the app signature and version, and replaces the whole app when you quit. **Restart to update** waits for active work to finish. If you quit during a run, Launchpad offers to keep working. Interrupted runs resume from the current files on the next launch. Turn automatic downloads off under **Updates** in Settings.
 
-After that it updates itself. New versions download in the background, through the GitHub sign-in in Settings since this repo is private, and are checked against the checksum GitHub gives. **Restart to update** at the bottom left closes Launchpad, swaps it and opens it again; otherwise the new version is put in place when you quit. The `.deb` only updates when you press the button, because it asks for your password. Pressed while something is running, it waits until that has finished. If you quit during a run, or Launchpad crashes, what you asked for carries on by itself the next time it opens. Turn the background part off under **Updates** in Settings. On a Mac, Launchpad has to be in Applications, not opened from the disk image.
+The previous Electron version can install the Tauri version directly. Projects, settings and keys stay in the same database and Mac Keychain. The new window uses WebKit, so browser preferences such as the theme may need to be selected again. Enable notifications under **Appearance**. Older Windows and Linux installers remain available in the release history.
 
-Or run it from source on a Mac, with Node 24 or newer: `npm install`, then `npm start`. Its **Update** button brings in the newest `main`, rebuilds and restarts in place, as long as that folder is on `main` without changes of its own. The app and the source version share the same data, so only one runs at a time. If a different version is already running when you open the app, it offers to close that one.
+You can also run the server from source on a Mac with Node 24 or newer. Run `npm install` followed by `npm start`. On a clean `main` branch, **Update** brings in the newest commits, rebuilds and restarts. The desktop app can share a server started in a terminal. If the versions differ, you can choose which to use.
 
 ## Resource use
 
@@ -31,13 +29,15 @@ Run `node scripts/startup.mjs` on an idle machine to compare revisions. It start
 
 The packaging comparison uses the same app and dependencies with the two sets of packaging rules. It excludes npm caches and downloaded tools. The Codex install adds roughly 370 MiB on a Mac that uses ChatGPT.
 
-The server now imports provider SDKs, passkeys and MCP transports when used. Hidden windows pause recurring UI polls. The overview reads a short summary from SQLite and the run page loads details. The web entry defers Markdown and the template picker. Keep these boundaries when adding features. For the next round, profile active builds and the Electron renderer separately. A server rewrite would still need the Node toolchain to build generated apps.
+The new Tauri window uses the Mac’s WebKit. The first local Apple silicon test package measured 247 MiB unpacked, compared with 475 MiB for Electron 1.10.0. The installer excludes source maps. At startup and when the last job finishes, Launchpad clears temporary sandbox folders and keeps up to 512 MiB of npm caches across projects, preferring recently used ones. Installed app dependencies and project files stay in place.
+
+The server now imports provider SDKs, passkeys and MCP transports when used. Hidden windows pause recurring UI polls. The overview reads a short summary from SQLite and the run page loads details. The web entry defers Markdown and the template picker. Keep these boundaries when adding features. For the next round, profile active builds and the WebKit process separately. A server rewrite would still need the Node toolchain to build generated apps.
 
 ## Connect
 
 Open **Settings → AI & GitHub** for model accounts and source control. The **Marketplace** groups hosting, databases, sign-in, email and MCP servers. Search by name or use the Apps, MCP and Connected filters. Opening an integration shows its setup and disconnect controls.
 
-The Mac desktop app downloads a pinned Codex CLI when you first choose ChatGPT. If you used a version that included Codex and ChatGPT is shown as disconnected, choose it again to install the tool. Other desktop platforms still bundle it for sandboxing.
+The Mac desktop app downloads a pinned Codex CLI when you first choose ChatGPT. If you used a version that included Codex and ChatGPT is shown as disconnected, choose it again to install the tool.
 
 | Service | Needed for | How |
 |---|---|---|
@@ -244,11 +244,10 @@ What isn't there: importing a folder, opening files in an editor, updating itsel
 
 ## Security
 
-- **Secrets** are AES-256-GCM encrypted in `~/.launchpad`, with the key in the Mac Keychain, or encrypted by Windows or your Linux keyring. Each is bound to one repo, so it can't be decrypted under another. The page can set secrets but never read them back, except the invite link.
-- **Model commands and builds** run in a sandbox (Seatbelt on a Mac, Codex's own on Windows and Linux; if it can't start, nothing runs): writes only inside the repo; no reading your home folder, other tracked repos, `.env` files or the Keychain; no changing `.git`; no Docker or ssh-agent. They do have internet access (Codex's don't, and they can see the names, not the contents, of files in the folders above the repo).
+- **Secrets** are AES-256-GCM encrypted in `~/.launchpad`, with the key in the Mac Keychain. Each is bound to one repo, so it can't be decrypted under another. The page can set secrets but never read them back, except the invite link.
+- **Model commands and builds** run under Seatbelt on the Mac. Commands may write in the project and its sandbox home. They cannot read other projects or the Keychain, change `.git`, or access Docker or ssh-agent. Only a project build may read its own `.env` files. They do have internet access (Codex's don't, and they can see the names, not the contents, of files in the folders above the repo).
 - **Before any push or upload**, changed files and unpushed commits are searched for every stored secret and for common key formats.
 - **The local server** listens on 127.0.0.1 and needs a cookie, the exact host and origin, and a custom header.
-- **On Windows** the sandbox works by changing folder permissions, so runs in different repos take turns. The first run asks an administrator to approve setting it up.
 - **Sign-ins** go through each service's own command-line tool, downloaded at a fixed version and checked against a known hash if you don't have it. Launchpad never sees a password.
 - **Generated apps** share the same sign-in code but not data: each has its own users, database and keys. They come with security headers, rate-limited sign-in and sign-up, a honeypot, and invite-only sign-up by default. Say "anyone can join" in a request, or change it in **Options**, to open it.
 - **The endpoint for sign-in and email** stores nothing. Each app has credentials that only work for its own address, and what it gets back about a person can't be used by another. An invite-only app still asks newcomers for the code. Google's and Discord's client secrets and the Gmail app password are kept only on your Vercel. When you turn all of it off, Launchpad keeps the address until no app uses it, because whoever took it over could sign in as anyone.
@@ -260,10 +259,15 @@ Limits: generated apps don't verify email addresses, and can reset passwords onl
 
 ## Development
 
+For the desktop window and local releases, install Apple’s Command Line Tools and Rust via rustup. The pinned toolchain in `desktop/rust-toolchain.toml` applies only inside that directory. Launchpad builds the window with Cargo and signs the app locally. Run `npm run package -- --dir` to skip creating the disk image when checking the window alone.
+
 ```sh
 npm test            # about a minute; every outside service is faked
 npm run typecheck
-npm run package     # installers for this system, in release/
+npm run desktop     # run the Tauri window from source
+npm run package     # Apple silicon app and disk image in release/
+node scripts/smoke.mjs
+node scripts/smoke-update.mjs
 ```
 
 **Settings → Local checks → Turn off GitHub Actions** lists the tracked repos you own, including Launchpad for its owner. Confirming disables all their workflows, including any custom deployments. Launchpad also disables Actions before pushing to repos owned by that account, including new apps. Other owners and organizations are untouched. Check that any required workflows have local replacements before confirming.
@@ -274,6 +278,6 @@ Launchpad checks its own edits with `npm run quick` (types and the router, relea
 
 Merging on GitHub alone does not publish an installer. Use **Release it** in Edit Launchpad, which publishes what was already tested and built, or run `node scripts/publish.mjs <number>` on a Mac to do it all at once. It tests, builds, starts and updates the app from a clean copy, then merges and publishes, numbered from the commit messages. That takes a few minutes and about 4 GB of free disk space.
 
-Build Linux and Windows installers locally on the matching system with `npm run package -- <version>` from the release tag. Run `node scripts/smoke.mjs` and `node scripts/smoke-update.mjs` there before attaching the installers to the release.
+Smoke tests use disposable data, a test key and a private pasteboard. To verify an upgrade from Electron, build a higher version locally and run `node scripts/smoke-update.mjs /Applications/Launchpad.app`. It updates a temporary copy. The installed app stays in place.
 
 `LAUNCHPAD_DATA`, `LAUNCHPAD_PORT` and `LAUNCHPAD_NO_OPEN=1` let a second copy run beside the first.

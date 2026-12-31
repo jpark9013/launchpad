@@ -1,0 +1,7 @@
+{
+  "productName": "Launchpad",
+  "identifier": "com.jpark9013.launchpad",
+  "version": "0.1.0",
+  "app": { "windows": [] },
+  "bundle": { "active": false, "icon": ["icon.png"] }
+}
