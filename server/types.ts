@@ -368,18 +368,23 @@ export type FreeAi = { waiting: boolean; error: string | null } & ({ on: false }
   monthly: boolean;
 });
 
-/** The endpoint that signs people in with Google for every app. */
-export interface GoogleSignIn {
-  /** The address Google has to be told. */
-  callback: string;
-  /** The Google client in use, once there is one. */
-  client: string | null;
-  /** Opens a sign-in with no app behind it. */
-  tryIt: string | null;
-  /** The apps online with the button. */
+/** One part of the endpoint that all apps with accounts share: Google sign-in, Discord sign-in or email. */
+export interface EndpointPart {
+  /** What it uses: a client ID, or for email the Gmail address. Null while it's off. */
+  on: string | null;
+  /** The apps online with it. */
   apps: string[];
-  /** Apps with accounts, made before the button came with them. */
+  /** Apps with accounts, made before it came with them. */
   without: string[];
+  /** Opens a sign-in with no app behind it. */
+  tryIt?: string | null;
+}
+export interface Endpoint {
+  /** The address Google and Discord have to be told. */
+  callback: string;
+  google: EndpointPart;
+  discord: EndpointPart;
+  mail: EndpointPart;
 }
 
 /** Something in the common library. */

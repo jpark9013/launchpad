@@ -11,13 +11,13 @@ import { expect, onTestFinished, test, vi } from "vitest";
 import { analyze } from "../server/analyze.ts";
 import { bringIn, changedSince, parseGithub, restore, snapshot, trackedAndNew } from "../server/git.ts";
 import { nearestRegion, recipe, tooBig } from "../server/deploy/recipe.ts";
-import { signInVars } from "../server/google.ts";
+import { endpointVars } from "../server/endpoint.ts";
 import { editPrompt, systemFor } from "../server/prompts.ts";
 import { scanFiles } from "../server/scan.ts";
 import { planApp, slugify } from "../server/triage.ts";
 import type { Instruction, Run } from "../server/types.ts";
 import { vault } from "../server/vault.ts";
-import endpoint from "../templates/google-sign-in/api/[step].mjs";
+import endpoint from "../templates/endpoint/api/[step].mjs";
 import { kept, split, USUAL } from "../web/split.ts";
 import { gitRepo, put, repo, sh, tmp } from "./helpers.ts";
 
@@ -201,8 +201,8 @@ test("a game gets no AI sign-in, and only an AI feature brings in the managed fi
 test("every app signs people in with Google through one endpoint, and none can pass for another", async () => {
   const dir = path.join(tmp(), "shop");
   writeTemplate(dir, { name: "Shop", description: "", slug: "shop", kind: "web", backend: true });
-  const vars = (origin: string, at = dir) => signInVars(repo(at), origin) as Record<string, string>;
-  const none = { SIGN_IN_URL: null, SIGN_IN_ID: null, SIGN_IN_SECRET: null };
+  const vars = (origin: string, at = dir) => endpointVars(repo(at), origin) as Record<string, string>;
+  const none = { SIGN_IN_URL: null, SIGN_IN_ID: null, SIGN_IN_SECRET: null, SIGN_IN_WITH: null, MAIL_URL: null, MAIL_ID: null, MAIL_SECRET: null };
   expect(vars("https://shop.example")).toEqual(none); // not set up in Settings
   const env = { SIGN_IN_URL: "https://apps.example", SIGN_IN_KEY: "k".repeat(64), GOOGLE_CLIENT_ID: "google-id", GOOGLE_CLIENT_SECRET: "google-secret" };
   Object.assign(process.env, env);
@@ -219,7 +219,7 @@ test("every app signs people in with Google through one endpoint, and none can p
   const old = tmp();
   expect(vars("https://shop.example", old)).toEqual(none);
   expect([old, dir].map((d) => systemFor(repo(d, { template: "fullstack" }), "edit").includes("SIGN_IN_ID"))).toEqual([true, false]);
-  expect(signInVars(repo(dir, { passwordOnly: true }), "https://shop.example")).toEqual(none);
+  expect(endpointVars(repo(dir, { passwordOnly: true }), "https://shop.example")).toEqual(none);
   const [shop, other] = ["https://shop.example", "https://other.example"].map((o) => vars(o));
 
   let nonce = "", state = "";
@@ -245,7 +245,7 @@ test("every app signs people in with Google through one endpoint, and none can p
   const refused = await Promise.all([start(shop.SIGN_IN_ID, "https://other.example"), start(`${"A".repeat(43)}.https://evil.example`, "https://evil.example"), trade(other, code), trade({ ...shop, SIGN_IN_SECRET: other.SIGN_IN_SECRET }, code), trade(shop, code, "guess"), trade(shop, [...code].reverse().join("")), trade(shop, state)]);
   expect(refused.map((r) => r.status)).toEqual([400, 400, 400, 401, 400, 400, 400]);
   expect((await signIn("someone else's sign-in")).search).toBe("?error=server_error&state=mine");
-  expect(logged.mock.calls).toEqual([["Google sign-in failed:", "the answer was for another sign-in"]]);
+  expect(logged.mock.calls).toEqual([["Sign-in failed:", "google", "the answer was for another sign-in"]]);
   vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61_000 });
   expect((await trade(shop, code)).status).toBe(400); // too late
 });

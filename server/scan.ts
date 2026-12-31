@@ -14,7 +14,7 @@ export interface Finding {
 }
 
 /** Low-entropy settings such as "invite" would match ordinary code. */
-const isSecretValue = (name: string, v: string) => v.length >= 12 && !["ACCESS_MODE", "BETTER_AUTH_URL", "SIGN_IN_URL"].includes(name);
+const isSecretValue = (name: string, v: string) => v.length >= 12 && !["ACCESS_MODE", "BETTER_AUTH_URL", "SIGN_IN_URL", "SIGN_IN_WITH", "MAIL_URL"].includes(name);
 
 export function scanFiles(root: string, files: string[]): Finding[] {
   const known = vault.everything().filter((s) => isSecretValue(s.name, s.value));

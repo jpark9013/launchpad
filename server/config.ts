@@ -27,5 +27,8 @@ export const endpoints = {
   liveScheme: process.env.LAUNCHPAD_LIVE_SCHEME ?? "https",
   openrouter: process.env.LAUNCHPAD_OPENROUTER_URL ?? "https://openrouter.ai",
   neon: process.env.LAUNCHPAD_NEON_URL ?? "https://console.neon.tech/api/v2",
+  discord: process.env.LAUNCHPAD_DISCORD_URL ?? "https://discord.com/api/v10",
+  /** Gmail, unless a test has a mail server of its own. */
+  smtp: process.env.LAUNCHPAD_SMTP_PORT ? { host: "127.0.0.1", port: Number(process.env.LAUNCHPAD_SMTP_PORT), rejectUnauthorized: false } : {},
   google: process.env.LAUNCHPAD_GOOGLE_URL ?? "https://oauth2.googleapis.com",
 };

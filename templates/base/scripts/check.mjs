@@ -15,8 +15,12 @@ const port = await new Promise((resolve) => {
 });
 const base = `http://localhost:${port}`;
 const invite = randomBytes(6).toString("hex");
-// Stands in for the endpoint the apps share for Google sign-in, and answers with someone nobody invited.
-const endpoint = createEndpoint((q, s) => s.setHeader("content-type", "application/json").end(JSON.stringify(q.url === "/api/token" ? { access_token: "check", token_type: "Bearer" } : { id: "check", name: "Check", email: "google@example.com", email_verified: true })));
+// Stands in for the endpoint the apps share for signing in with Google and for email. It answers with someone nobody invited, and keeps what's sent.
+const post = [];
+const endpoint = createEndpoint((q, s) => {
+  if (q.url === "/api/mail") { let text = ""; q.on("data", (d) => (text += d)).on("end", () => { post.push(JSON.parse(text)); s.end("{}"); }); return; }
+  s.setHeader("content-type", "application/json").end(JSON.stringify(q.url === "/api/token" ? { access_token: "check", token_type: "Bearer" } : { id: "check", name: "Check", email: "google@example.com", email_verified: true }));
+});
 await new Promise((resolve) => endpoint.listen(0, "127.0.0.1", resolve));
 // Never touch a real database from the check.
 const { DATABASE_URL: _ignored, AI_FREE_DAILY: _off, ...clean } = process.env;
@@ -33,6 +37,10 @@ const env = {
   SIGN_IN_URL: `http://127.0.0.1:${endpoint.address().port}`,
   SIGN_IN_ID: "check",
   SIGN_IN_SECRET: "check",
+  SIGN_IN_WITH: "google",
+  MAIL_URL: `http://127.0.0.1:${endpoint.address().port}`,
+  MAIL_ID: "check",
+  MAIL_SECRET: "check",
 };
 
 function step(name, args) {
@@ -112,11 +120,12 @@ try {
   }
 
   if (fullstack) {
+    const password = randomBytes(12).toString("hex");
     const signUp = (code) =>
       get("/api/auth/sign-up/email", {
         method: "POST",
         headers: { "content-type": "application/json", origin: base, "x-invite-code": code },
-        body: JSON.stringify({ name: "Check", email: `check-${randomBytes(4).toString("hex")}@example.com`, password: randomBytes(12).toString("hex") }),
+        body: JSON.stringify({ name: "Check", email: `check-${randomBytes(4).toString("hex")}@example.com`, password }),
       });
     const refused = await signUp("wrong-code");
     if (refused.status !== 403) throw new Error(`sign-up with a bad invite code returned ${refused.status}, expected 403`);
@@ -127,6 +136,7 @@ try {
     if (signedIn.status >= 400) throw new Error(`GET / while signed in returned ${signedIn.status}`);
     const session = await (await get("/api/auth/get-session", { headers: { cookie } })).json();
     if (!session?.user) throw new Error("no session after sign-up");
+    const { email } = session.user;
 
     if (existsSync("app/api/workspace/route.ts") && readFileSync("app/api/workspace/route.ts", "utf8").includes("Launchpad workspace v1")) {
       const other = await signUp(invite);
@@ -187,6 +197,21 @@ try {
       expect(fresh && fresh !== mine.invite && (await say(outsider, "POST", "/api/join", { link: mine.invite })).status === 404, "A replaced link still works.");
       const who = (await say(link, "GET", "/api/groups")).me.id;
       expect((await say(cookie, "DELETE", `/api/groups/${mine.id}/people`, { who })).status === 200 && (await sync(link)).status === 404, "Someone taken out can still get in.");
+    }
+
+    if (existsSync("lib/mail.ts")) {
+      const expect = (ok, message) => { if (!ok) throw new Error("Password reset check failed. " + message); };
+      const json = (url, body) => get(`/api/auth/${url}`, { method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify(body) });
+      const [known, unknown] = [await json("request-password-reset", { email, redirectTo: "/reset" }), await json("request-password-reset", { email: "nobody@example.com", redirectTo: "/reset" })];
+      expect(known.ok && known.status === unknown.status && (await known.text()) === (await unknown.text()), "The answer gives away who has an account.");
+      for (let i = 0; i < 50 && !post.length; i++) await new Promise((r) => setTimeout(r, 100));
+      expect(post.length === 1 && post[0].to === email && post[0].kind === "reset", "No email was sent to the one with an account.");
+      const back = (await get(new URL(post[0].link).pathname + new URL(post[0].link).search)).headers.get("location") ?? "";
+      const token = new URL(back, base).searchParams.get("token");
+      expect(token && (await get(new URL(back, base).pathname)).ok, "The link in the email doesn't lead to a page for a new password.");
+      expect((await json("reset-password", { token, newPassword: "another-password-here" })).ok, "The new password wasn't taken.");
+      expect(!(await json("reset-password", { token, newPassword: "a-third-password-here" })).ok, "A link worked twice.");
+      expect(!(await json("sign-in/email", { email, password })).ok && (await json("sign-in/email", { email, password: "another-password-here" })).ok, "The old password still works, or the new one doesn't.");
     }
 
     /** Where someone ends up after Google, or the status if the app doesn't send them there. */

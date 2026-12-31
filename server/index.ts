@@ -19,7 +19,7 @@ import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, t
 import { commands, dataOf, findFile, MAX_FILE, saveFile, saveView, sweepFiles } from "./files.ts";
 import { FREE_DAILY, FREE_KEY, freeAi, setDaily, startFreeAi, stopFreeAi } from "./freeai.ts";
 import { gate, justProved, sessionOf } from "./gate.ts";
-import { googleSignIn, makeEndpoint, setGoogleClient, stopGoogle } from "./google.ts";
+import { endpoint, makeEndpoint, setDiscordClient, setGoogleClient, setMail, tryMail, turnOff } from "./endpoint.ts";
 import { iconOf } from "./icon.ts";
 import { addNewPresets, forEveryApp, MOST_BLOCKS, MOST_TEXT } from "./instructions.ts";
 import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
@@ -193,19 +193,36 @@ app.post("/api/signin/:service", async (c) => c.json(await signIn(BrowserService
 app.get("/api/signin/:service", (c) => c.json(signInState(BrowserService.parse(c.req.param("service")))));
 app.delete("/api/signin/:service", (c) => (cancelSignIn(BrowserService.parse(c.req.param("service"))), c.json({ ok: true })));
 
-/* One Google sign-in for every app with accounts. */
-app.get("/api/google", (c) => c.json({ google: googleSignIn() }));
-app.post("/api/google", async (c) => {
+/* Google sign-in, Discord sign-in and email for every app with accounts, through one endpoint. */
+app.get("/api/endpoint", (c) => c.json({ endpoint: endpoint() }));
+app.post("/api/endpoint", async (c) => {
   const { name } = await body(c, z.object({ name: z.string().trim().min(1, "Give the endpoint a name.").max(60) }));
   await makeEndpoint(slugify(name));
-  return c.json({ google: googleSignIn() });
+  return c.json({ endpoint: endpoint() });
 });
-app.put("/api/google", async (c) => {
-  const { client, secret } = await body(c, z.object({ client: z.string().trim().regex(/^[\w-]+\.apps\.googleusercontent\.com$/, "A client ID ends in .apps.googleusercontent.com."), secret: z.string().trim().min(10, "That's too short for a client secret.").max(200) }));
+const Secret = z.string().trim().min(10, "That's too short for a client secret.").max(200);
+app.put("/api/endpoint/google", async (c) => {
+  const { client, secret } = await body(c, z.object({ client: z.string().trim().regex(/^[\w-]+\.apps\.googleusercontent\.com$/, "A client ID ends in .apps.googleusercontent.com."), secret: Secret }));
   await setGoogleClient(client, secret);
-  return c.json({ google: googleSignIn() });
+  return c.json({ endpoint: endpoint() });
 });
-app.delete("/api/google", async (c) => (await stopGoogle(), c.json({ google: googleSignIn() })));
+app.put("/api/endpoint/discord", async (c) => {
+  const { client, secret } = await body(c, z.object({ client: z.string().trim().regex(/^\d{17,20}$/, "A Discord client ID is a long number."), secret: Secret }));
+  await setDiscordClient(client, secret);
+  return c.json({ endpoint: endpoint() });
+});
+app.put("/api/endpoint/mail", async (c) => {
+  // Google shows it in four groups of four.
+  const { address, password } = await body(c, z.object({ address: z.email("Check the address.").max(200), password: z.string().transform((s) => s.replace(/\s/g, "")).pipe(z.string().regex(/^[a-z]{16}$/i, "An app password has 16 letters.")) }));
+  await setMail(address, password);
+  return c.json({ endpoint: endpoint() });
+});
+app.post("/api/endpoint/mail/try", async (c) => (await tryMail(), c.json({ ok: true })));
+app.delete("/api/endpoint/:part", async (c) => {
+  const part = z.enum(["google", "discord", "mail"]).parse(c.req.param("part"));
+  await turnOff(part === "google" ? "client" : part);
+  return c.json({ endpoint: endpoint() });
+});
 
 app.post("/api/sandbox", async (c) => (await prepareSandbox(), c.json(await connections(true))));
 

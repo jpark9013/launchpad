@@ -14,7 +14,7 @@ import { Welcome } from "./welcome";
 export { People } from "./people";
 export interface Person { id: string; name: string; here?: boolean }
 export interface Group { id: string; name: string; role: "owner" | "member"; invite: string }
-interface Who { me: { id: string; name: string; guest: boolean }; groups: Group[] }
+interface Who { me: { id: string; name: string; guest: boolean }; groups: Group[]; /** Whether this app can send email. */ mail?: boolean }
 interface Now extends Who { group: Group; people: Someone[]; open: (id: string) => void; reload: () => Promise<void>; leave: () => Promise<void> }
 
 const Context = createContext<Now | null>(null);

@@ -54,7 +54,7 @@ export function SettingsPage({ connections: c, reload, section }: { connections:
             </Section>
             <Section title="Source control">
               {list(["github"])}
-              <p className="mt-4 text-soft">Find hosting, databases, Google sign-in and MCP tools in the <a className="link text-ink" href="#/marketplace">Marketplace</a>.</p>
+              <p className="mt-4 text-soft">Find hosting, databases, sign-in, email and MCP tools in the <a className="link text-ink" href="#/marketplace">Marketplace</a>.</p>
             </Section>
           </>}
           {page === "appearance" && <Appearance />}

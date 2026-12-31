@@ -12,7 +12,7 @@ import { tooBig } from "../deploy/recipe.ts";
 import * as vercel from "../deploy/vercel.ts";
 import { commitAll, createPrivateRemote, gh, git, githubAccount, goTo, remoteOf, trackedAndNew, assertNoLeaks } from "../git.ts";
 import { aiParts, isAiKey, ownerAi, refusal, WHY } from "../guardrail.ts";
-import { getsGoogle, signInVars } from "../google.ts";
+import { endpointVars, getsEndpoint } from "../endpoint.ts";
 import { restoreGate } from "../scaffold.ts";
 import { redact } from "../scan.ts";
 import { inShort, tryOut } from "../tryout.ts";
@@ -112,7 +112,7 @@ export abstract class Shipper extends Mender {
       const domain = await vercel.productionDomain(project.id);
       const origin = domain && `${endpoints.liveScheme}://${domain}`;
       if (origin) vault.set(scope, "BETTER_AUTH_URL", origin);
-      for (const [name, value] of Object.entries(signInVars(repo, origin))) {
+      for (const [name, value] of Object.entries(endpointVars(repo, origin))) {
         if (value) vault.set(scope, name, value);
         else if (vault.has(scope, name)) (await vercel.removeEnv(project.id, name), vault.delete(scope, name));
       }
@@ -139,8 +139,8 @@ export abstract class Shipper extends Mender {
       }
       return { ...result, live: { host: "vercel" as const, ref: (d.id ?? d.uid)! } };
     });
-    // Vercel may give out the address only with the first deploy, and Google sign-in goes with the address.
-    if (nameless && getsGoogle(repo) && (await vercel.productionDomain(project.id))) await this.deploy(repos.get(repo.id)!, framework, rootDirectory, github);
+    // Vercel may give out the address only with the first deploy, and signing in with Google and sending email go with the address.
+    if (nameless && getsEndpoint(repo) && (await vercel.productionDomain(project.id))) await this.deploy(repos.get(repo.id)!, framework, rootDirectory, github);
   }
 
   /** For programs that have to keep running: one small machine on Fly.io, with the repo's own secrets and nothing else. */
