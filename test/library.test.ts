@@ -196,3 +196,35 @@ test("difficulty tests catch trivial shortcuts, flat progression and impossible 
     player === "expert" || (player !== "idle" && level.tier === "easy") || (player === "regular" && seed <= 3));
   expect(report[1]).toMatchObject({ regular: 3, expert: 12, casual: 0, idle: 0 });
 });
+
+test("Discord posts go only to Discord, can't ping everyone, and say when the webhook is gone", async () => {
+  const { isDiscordHook, postToDiscord } = await import("../library/discord/index.ts");
+  const hook = `https://discord.com/api/webhooks/123456789012345678/${"a".repeat(68)}`, sent: [string, any][] = [];
+  let status = 204;
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => (sent.push([url, JSON.parse(String(init.body))]), new Response(null, { status })));
+  try {
+    for (const bad of ["", null, "https://evil.example/api/webhooks/123456789012345678/" + "a".repeat(68), hook.replace("discord.com", "discord.com.evil.example"), hook.replace("https", "http"), `${hook}/../../x`]) expect(isDiscordHook(bad)).toBe(false);
+    expect([await postToDiscord("https://evil.example", { text: "x" }), sent]).toEqual(["gone", []]);
+    expect(await postToDiscord(hook, { text: "@everyone hello", as: "Discord list" })).toBe("sent");
+    expect(sent[0]).toEqual([`https://discord.com/api/v10/webhooks/123456789012345678/${"a".repeat(68)}`, { content: "@everyone hello", username: "list", allowed_mentions: { parse: [] } }]);
+    status = 404;
+    expect(await postToDiscord(hook, { title: "x" })).toBe("gone");
+    status = 500;
+    expect(await postToDiscord(hook, { title: "x" })).toBe("later");
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("the weather is asked for once, without saying exactly where, and days are the place's own", async () => {
+  const { weather } = await import("../library/weather/index.ts"), asked: URL[] = [];
+  const midnight = Date.UTC(2026, 6, 3, 14) / 1000; // in Auckland it's already the 4th at two in the morning; its day began at noon UTC
+  vi.stubGlobal("fetch", async (url: string) => (asked.push(new URL(url)), Response.json({ timezone: "Pacific/Auckland", current: { time: midnight, temperature_2m: 9, apparent_temperature: 7, wind_speed_10m: 12, is_day: 0, weather_code: 95 }, hourly: { time: [Math.floor(Date.now() / 1000) + 60], temperature_2m: [9], precipitation_probability: [null], weather_code: [61] }, daily: { time: [midnight - 7200], weather_code: [71], temperature_2m_max: [11], temperature_2m_min: [4], precipitation_probability_max: [80], sunrise: [midnight], sunset: [midnight] } })));
+  try {
+    const [w] = await Promise.all([weather(-36.848461, 174.763336), weather(-36.848461, 174.763336)]);
+    expect(asked.map((u) => [u.host, u.searchParams.get("latitude"), u.searchParams.get("longitude")])).toEqual([["api.open-meteo.com", "-36.85", "174.76"]]);
+    expect(w).toMatchObject({ now: { sky: "storm", light: false }, hours: [{ rain: 0, says: "Light rain" }], days: [{ day: "2026-07-04", sky: "snow", rain: 80 }] });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

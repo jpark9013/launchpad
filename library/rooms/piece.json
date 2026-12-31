@@ -1,0 +1,5 @@
+{
+  "about": "Live rooms where up to 32 people meet: messages at game speed, who's there, a host, values the room remembers, a shared clock, and coming back after a dropped connection. Goes through the person's own room server online, and through the app itself locally.",
+  "exports": ["server: canMeet, pass({ room, person, name, max?, keeps? }), roomCode(), localRooms ({ GET, POST } for app/api/rooms/route.ts)", "client: useRoom(key, getPass): { room, standing, me, host, people, kept }, Room: say(what, to?), hear(fn), keep(key, value), show(x), hosting, time(), lag, leave(); Refused"],
+  "packages": { "react": ">=19" }
+}

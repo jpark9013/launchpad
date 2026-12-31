@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
+import { secretWith } from "../library/rooms/ticket.ts";
 import { launch } from "./harness.ts";
 import { gitRepo, patient } from "./helpers.ts";
 
@@ -110,4 +111,34 @@ test("removing it from Fly.io deletes that app and nothing else", async () => {
   expect(failed).toEqual([]);
   expect(repo).toMatchObject({ flyApp: null, liveUrl: null, github: before.github });
   expect(app.services.seen.gone).toEqual([before.flyApp]);
+});
+
+test("all apps share one room server, which each gets its own way into at Ship", { timeout: patient(120_000) }, async () => {
+  const { seen } = app.services, before = deploys().length, rooms = async (method: string) => (await call(method, "/api/rooms")).json;
+  await call("PUT", "/api/connections/vercel", { key: "fake-vercel-key-0123456789" });
+  const dir = gitRepo({ "package.json": '{"name":"meet","dependencies":{"next":"16.0.0"}}', "app/page.tsx": "export default () => null;", "common/rooms/server.ts": "export {};" });
+  const id = (await call("POST", "/api/repos", { paths: [dir] })).json.repos[0].id;
+  const ship = async () => { const r = await runTo({ mode: "ship", repoId: id, prompt: "" }); expect(r.run.error).toBeNull(); return JSON.stringify(r.events).includes("can't meet in this app's live rooms yet"); };
+  expect(await ship()).toBe(true);
+  expect([seen.env.ROOMS_ID, (await rooms("GET")).rooms]).toEqual([undefined, { on: null, old: false, apps: [], without: [expect.any(String)] }]);
+
+  writeFileSync(path.join(remotes, "fly-fail"), "");
+  const had = [...seen.fly.apps];
+  expect((await rooms("POST")).error).toMatch(/couldn't put the room server online/);
+  expect([seen.fly.apps, (await rooms("GET")).rooms.on]).toEqual([had, null]); // nothing is left behind, or costs anything
+
+  expect((await rooms("POST")).rooms).toMatchObject({ on: "live-rooms", old: false });
+  expect(deploys().at(-1)!.files).toEqual(["Dockerfile", "fly.toml", "hub.ts", "main.ts", "package-lock.json", "package.json", "ticket.ts"]);
+  expect(deploys()).toHaveLength(before + 2);
+  expect(await ship()).toBe(false);
+  expect(seen.env).toMatchObject({ ROOMS_URL: `ws://127.0.0.1:${app.services.port}`, ROOMS_ID: expect.stringMatching(new RegExp(`^[\\w-]{43}\\.${id}$`)) });
+  // The room server can tell that id's secret from its own key, and the app never sees that key.
+  expect(secretWith(seen.fly.secrets.ROOMS_KEY!)(seen.env.ROOMS_ID)).toBe(seen.env.ROOMS_SECRET);
+  expect(Object.values(seen.env)).not.toContain(seen.fly.secrets.ROOMS_KEY);
+  expect((await rooms("GET")).rooms).toMatchObject({ apps: [expect.any(String)], without: [] });
+
+  expect((await rooms("DELETE")).rooms.on).toBeNull();
+  expect(seen.fly.apps).toEqual(had);
+  expect(await ship()).toBe(true);
+  expect([seen.env.ROOMS_URL, seen.env.ROOMS_ID, seen.env.ROOMS_SECRET]).toEqual([undefined, undefined, undefined]);
 });

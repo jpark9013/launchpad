@@ -1,10 +1,11 @@
-import { ArrowLeft, Boxes, KeyRound, Mail, MessagesSquare, Plug, ClipboardPaste, Copy, Search, X } from "lucide-react";
+import { ArrowLeft, Bell, Boxes, Image, KeyRound, Mail, MapPin, Megaphone, MessagesSquare, Plug, ClipboardPaste, Copy, Search, Users, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Setup, Service, SignIn, Endpoint } from "../server/types.ts";
+import type { Setup, Service, SignIn, Endpoint, Rooms } from "../server/types.ts";
 import { appShape } from "../server/creation.ts";
 import { api, useAction, WEB, type Connections } from "./api.ts";
 import { Dot, Err, Page, Section, SERVICE_ICONS } from "./bits.tsx";
 import { EndpointPart } from "./Endpoint.tsx";
+import { BUILT_IN, BuiltInPart, isBuiltIn, RoomsPart } from "./Rooms.tsx";
 
 interface Info { name: string; about: string; key?: string; button?: string; forget?: string }
 export const SERVICES: Record<Service, Info> = {
@@ -187,17 +188,22 @@ const APPS = [
   { id: "google", icon: KeyRound, category: "Authentication", about: "Let visitors sign in with Google." },
   { id: "discord", icon: MessagesSquare, category: "Authentication", about: "Let visitors sign in with Discord." },
   { id: "mail", icon: Mail, category: "Email", about: "Password resets, invitations and reminders, from your Gmail." },
+  { id: "rooms", icon: Users, category: "Live", about: "Friends play or work together at the same moment." },
+  { id: "files", icon: Image, category: "Built in", about: BUILT_IN.files.about },
+  { id: "push", icon: Bell, category: "Built in", about: BUILT_IN.push.about },
+  { id: "places", icon: MapPin, category: "Built in", about: BUILT_IN.places.about },
+  { id: "discord-posts", icon: Megaphone, category: "Built in", about: BUILT_IN["discord-posts"].about },
 ] as const;
 
 const PARTS = { google: "Google sign-in", discord: "Discord sign-in", mail: "Email" };
 const isPart = (id: string): id is keyof typeof PARTS => Object.hasOwn(PARTS, id);
 
 function useAddons() {
-  const [data, setData] = useState<{ endpoint: Endpoint | null; servers: Server[] }>();
+  const [data, setData] = useState<{ endpoint: Endpoint | null; rooms: Rooms; servers: Server[] }>();
   const { error, act } = useAction();
   useEffect(() => void act(async () => {
-    const [g, m] = await Promise.all([api<{ endpoint: Endpoint | null }>("GET", "/api/endpoint"), api<{ servers: Server[] }>("GET", "/api/mcp")]);
-    setData({ ...g, ...m });
+    const [g, r, m] = await Promise.all([api<{ endpoint: Endpoint | null }>("GET", "/api/endpoint"), api<{ rooms: Rooms }>("GET", "/api/rooms"), api<{ servers: Server[] }>("GET", "/api/mcp")]);
+    setData({ ...g, ...r, ...m });
   }), []);
   return { data, error };
 }
@@ -205,8 +211,8 @@ function useAddons() {
 type Entry = { name: string; href: string; ok?: boolean; category: string; about: string; icon: React.ComponentType<{ className?: string }> };
 function catalog(c: Connections, data: ReturnType<typeof useAddons>["data"]): Entry[] {
   const apps = APPS.map(({ id, ...app }) => ({
-    ...app, name: isPart(id) ? PARTS[id] : SERVICES[id].name, href: "#/marketplace/" + id,
-    ok: isPart(id) ? data && Boolean(data.endpoint?.[id].on) : c[id].ok,
+    ...app, name: isPart(id) ? PARTS[id] : id === "rooms" ? "Live rooms" : isBuiltIn(id) ? BUILT_IN[id].name : SERVICES[id].name, href: "#/marketplace/" + id,
+    ok: isPart(id) ? data && Boolean(data.endpoint?.[id].on) : id === "rooms" ? data && Boolean(data.rooms.on) : isBuiltIn(id) ? !BUILT_IN[id].needs || c.vercel.ok : c[id].ok,
   }));
   const installed = data?.servers ?? [];
   const matched = new Set<string>();
@@ -241,7 +247,7 @@ export function Marketplace({ c, reload, item }: { c: Connections; reload: () =>
             <Section title="MCP servers" note="These tools run outside the sandbox and can see what models send them. Only add servers you trust. Enabling a server makes its tools available across apps.">
               <Mcp />
             </Section>
-          ) : id && isPart(id) ? <EndpointPart key={id} c={c} part={id} /> : id && (
+          ) : id && isPart(id) ? <EndpointPart key={id} c={c} part={id} /> : id === "rooms" ? <RoomsPart c={c} /> : id && isBuiltIn(id) ? <BuiltInPart id={id} c={c} /> : id && (
             <Section key={id} title={SERVICES[id].name}>
               <div className="rounded-lg border border-line bg-panel"><ServiceRow id={id} c={c} reload={reload} /></div>
               {!c[id].ok && signsIn(id) && <details className="mt-3"><summary className="link">Use a key instead</summary><ServiceRow id={id} c={c} reload={reload} byKey /></details>}

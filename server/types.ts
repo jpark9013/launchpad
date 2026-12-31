@@ -389,5 +389,16 @@ export interface Endpoint {
   mail: EndpointPart;
 }
 
+/** The server all apps' live rooms share. */
+export interface Rooms {
+  /** Its name on Fly.io, or null while it isn't set up. */
+  on: string | null;
+  /** Launchpad has a newer one than what's online. */
+  old: boolean;
+  /** The apps online with it, and those that have rooms in their code but were shipped without it. */
+  apps: string[];
+  without: string[];
+}
+
 /** Something in the common library. */
 export interface Piece { name: string; about: string; usedBy: string[] }

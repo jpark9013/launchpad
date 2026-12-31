@@ -1,0 +1,5 @@
+{
+  "about": "Weather now, by the hour and by the day, and finding a town by name. From Open-Meteo, without a key. Call it from the browser and show CREDIT beside it.",
+  "exports": ["weather(lat, lon, { days?, fahrenheit? }): { now, hours, days, zone }", "findPlace(name): Place[]", "CREDIT: { text, url }"],
+  "packages": {}
+}

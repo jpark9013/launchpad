@@ -1,0 +1,5 @@
+{
+  "about": "A map with pins and a route that works with fingers, mouse and keyboard. From OpenFreeMap, without a key. If the map can't load, it lists the pins as links.",
+  "exports": ["PlaceMap({ pins, line?, center?, zoom?, look?, chosen?, onChoose?, onPress?, className? })"],
+  "packages": { "maplibre-gl": ">=6", "react": ">=19" }
+}

@@ -19,6 +19,7 @@ import { changedSince, diffSince, gh, initRepo, isRepo, parseGithub, remoteOf, t
 import { commands, dataOf, findFile, MAX_FILE, saveFile, saveView, sweepFiles } from "./files.ts";
 import { FREE_DAILY, FREE_KEY, freeAi, setDaily, startFreeAi, stopFreeAi } from "./freeai.ts";
 import { gate, justProved, sessionOf } from "./gate.ts";
+import { deleteRooms, makeRooms, rooms } from "./rooms.ts";
 import { endpoint, makeEndpoint, setDiscordClient, setGoogleClient, setMail, tryMail, turnOff } from "./endpoint.ts";
 import { iconOf } from "./icon.ts";
 import { addNewPresets, forEveryApp, MOST_BLOCKS, MOST_TEXT } from "./instructions.ts";
@@ -192,6 +193,11 @@ app.delete("/api/connections/:service", async (c) => {
 app.post("/api/signin/:service", async (c) => c.json(await signIn(BrowserService.parse(c.req.param("service")), finishSignIn, c.req.query("usage") === "1")));
 app.get("/api/signin/:service", (c) => c.json(signInState(BrowserService.parse(c.req.param("service")))));
 app.delete("/api/signin/:service", (c) => (cancelSignIn(BrowserService.parse(c.req.param("service"))), c.json({ ok: true })));
+
+/* The server that all apps' live rooms share. */
+app.get("/api/rooms", (c) => c.json({ rooms: rooms() }));
+app.post("/api/rooms", async (c) => (await makeRooms(), c.json({ rooms: rooms() })));
+app.delete("/api/rooms", async (c) => (await deleteRooms(), c.json({ rooms: rooms() })));
 
 /* Google sign-in, Discord sign-in and email for every app with accounts, through one endpoint. */
 app.get("/api/endpoint", (c) => c.json({ endpoint: endpoint() }));

@@ -59,6 +59,10 @@ The Mac desktop app downloads a pinned Codex CLI when you first choose ChatGPT. 
 
 An app gets them the next time you ship it. One made before they came with new apps needs a request on its page first. You can change what they use without shipping anything.
 
+**Live rooms** let friends play or work together at the same moment. Direct connections between two phones often fail, so all your apps share one small server on your Fly.io ([templates/rooms](templates/rooms)), which you set up with one press in the Marketplace. It passes messages on, keeps who's there and a few values for whoever joins later, and stops when nobody is in a room: about $2.20 a month if someone always is. One player's device runs a game's rules, so rooms are fair among friends, not among strangers.
+
+**Nothing to set up** for these: photos and files (a private Vercel Blob store for each app that needs one), phone notifications and reminders, dates in people's own calendar, maps, weather, and messages to a Discord channel. Shared everyday apps have the first few built in. The others are pieces in the common library that models use when you ask for them.
+
 **Google Chrome or Microsoft Edge**, if installed, is what Launchpad tries your live apps out with. Without either, it can still tell when an app goes down, but not when a button in it stops working.
 
 **Appearance**, on its own page in Settings, has light and dark themes, text size and the button color.
@@ -249,7 +253,10 @@ What isn't there: importing a folder, opening files in an editor, updating itsel
 - **Generated apps** share the same sign-in code but not data: each has its own users, database and keys. They come with security headers, rate-limited sign-in and sign-up, a honeypot, and invite-only sign-up by default. Say "anyone can join" in a request, or change it in **Options**, to open it.
 - **The endpoint for sign-in and email** stores nothing. Each app has credentials that only work for its own address, and what it gets back about a person can't be used by another. An invite-only app still asks newcomers for the code. Google's and Discord's client secrets and the Gmail app password are kept only on your Vercel. When you turn all of it off, Launchpad keeps the address until no app uses it, because whoever took it over could sign in as anyone.
 
-Limits: there's no email service, so generated apps can't verify addresses or reset passwords. Sandboxed commands can reach other servers on your computer and local network.
+- **Live rooms** let in only who an app has let in: its server signs a ticket for one person and one room, which lasts a minute. The room server keeps nothing on disk and knows apps by a number.
+- **An app's files** are private. They're read only through the app, which checks who's asking.
+
+Limits: generated apps don't verify email addresses, and can reset passwords only once email is set up. Sandboxed commands can reach other servers on your computer and local network.
 
 ## Development
 

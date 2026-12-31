@@ -70,8 +70,6 @@ function startGame(dir: string, sample: Sample, accounts: boolean) {
   mkdirSync(path.join(dir, "test"), { recursive: true });
   renameSync(path.join(dir, "game/difficulty.mjs"), path.join(dir, "test/difficulty.mjs"));
   lend(dir, ["game-loop", "drag-stick", "pointer-lock", "local-store", "difficulty"]);
-  // The rules import each other the way Node wants it, so that bots can play them without a browser.
-  replaceIn(path.join(dir, "tsconfig.json"), /"compilerOptions": \{/, '"compilerOptions": {\n    "allowImportingTsExtensions": true,');
   const code = ["game", "engine"].flatMap((d) => readdirSync(path.join(dir, d)).map((f) => readFileSync(path.join(dir, d, f), "utf8")));
   copyAssets(dir, namedIn(code));
 }

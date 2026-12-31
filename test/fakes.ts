@@ -137,7 +137,7 @@ export async function fakes(script: Script, plan: () => object) {
     }
     // The "live site"
     if (seen.site[p]) return s.writeHead(seen.site[p][0], seen.site[p][1].startsWith("<") ? seen.siteHeaders : { "content-type": "application/json" }).end(seen.site[p][1]);
-    if (p === "/") return s.writeHead(200, seen.siteHeaders).end("ok");
+    if (p === "/" || p === "/health") return s.writeHead(200, seen.siteHeaders).end("ok");
     if (p === "/api/auth/sign-in/email") return json({ message: "Invalid email or password" }, 401);
     json({ error: { message: `unhandled ${q.method} ${p}` } }, 404);
   });
