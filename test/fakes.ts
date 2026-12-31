@@ -12,7 +12,7 @@ export interface Turn {
 export type Script = (turn: { provider: string; model: string; body: any; n: number }) => Turn | Promise<Turn>;
 
 export async function fakes(script: Script, plan: () => object) {
-  const seen = { requests: [] as { path: string; method: string; body: any }[], uploads: new Map<string, string>(), env: {} as Record<string, string>, fly: { apps: ["taken"], secrets: {} as Record<string, string | null>, state: "started", events: [] as object[], image: () => undefined as string | undefined, auth: new Set<string>() }, gone: [] as string[], power: [] as string[], limits: {} as Record<string, string>, siteHeaders: { "content-type": "text/html" } as Record<string, string>, site: {} as Record<string, [number, string]>, envTargets: [] as any[], deploys: [] as any[], online: "", named: true, promoted: [] as string[], models: [] as string[], openrouter: { limit: 5 as number | null, left: 5 } };
+  const seen = { stores: [] as any[], requests: [] as { path: string; method: string; body: any }[], uploads: new Map<string, string>(), env: {} as Record<string, string>, fly: { apps: ["taken"], secrets: {} as Record<string, string | null>, state: "started", events: [] as object[], image: () => undefined as string | undefined, auth: new Set<string>() }, gone: [] as string[], power: [] as string[], limits: {} as Record<string, string>, siteHeaders: { "content-type": "text/html" } as Record<string, string>, site: {} as Record<string, [number, string]>, envTargets: [] as any[], deploys: [] as any[], online: "", named: true, promoted: [] as string[], models: [] as string[], openrouter: { limit: 5 as number | null, left: 5 } };
   let n = 0;
   let failBuilds = 0;
   const read = async (q: IncomingMessage) => {
@@ -116,6 +116,8 @@ export async function fakes(script: Script, plan: () => object) {
       return json({ created: [], failed: [] }, 201);
     }
     if (p.startsWith("/vercel/v9/projects/prj_1/env/") && q.method === "DELETE") return delete seen.env[p.split("/").at(-1)!], json({});
+    if (p === "/vercel/storage/stores/blob") return seen.stores.push(body), json({ store: { id: `store_${seen.stores.length}` } });
+    if (p.startsWith("/vercel/storage/stores/blob/") && q.method === "DELETE") return seen.gone.push(p.split("/").at(-1)!), json({ id: "x" });
     if (p === "/vercel/v2/files") {
       if (createHash("sha1").update(raw).digest("hex") !== q.headers["x-vercel-digest"]) return json({ error: { message: "bad digest" } }, 400);
       seen.uploads.set(q.headers["x-vercel-digest"] as string, raw.toString("latin1"));

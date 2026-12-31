@@ -12,6 +12,7 @@ import { Button, Choose, Field, IconButton, Input } from "@/ui/controls";
 import { ModeChoice } from "@/ui/mode";
 import { ask, Menu, Sheet } from "@/ui/sheet";
 import { say } from "@/ui/toast";
+import { Alerts } from "./alerts";
 import { usePeople, useSession } from "./session";
 
 const inviteUrl = (invite: string) => `${location.origin}/join#${invite}`;
@@ -128,6 +129,7 @@ function Settings({ close }: { close: () => void }) {
           ))}
         </section>
       )}
+      <Alerts />
       <section><h3 className="mb-2 text-lg">Look</h3><ModeChoice /></section>
       <section className="border-t border-line pt-4">
         <p className="mb-2 text-soft">Signed in as {me.name}</p>

@@ -73,6 +73,14 @@ export async function promote(id: string, deployment: string, signal: AbortSigna
 export const power = (id: string, on: boolean) => call(`/v1/projects/${encodeURIComponent(id)}/${on ? "unpause" : "pause"}`, { method: "POST" });
 export const deleteProject = (id: string) => call(`/v9/projects/${encodeURIComponent(id)}`, { method: "DELETE" });
 
+/** A private store for files, which only this project can read and which Vercel tells it about by itself. */
+export async function createStore(name: string, projectId: string) {
+  const { store } = await call<{ store: { id: string } | null }>("/storage/stores/blob", { method: "POST", body: { name: name.slice(0, 70), access: "private", projectId } });
+  if (!store) throw new Error("Vercel didn't make the store.");
+  return store.id;
+}
+export const deleteStore = (id: string) => call(`/storage/stores/blob/${encodeURIComponent(id)}`, { method: "DELETE" });
+
 export async function findProjectFor(github: string): Promise<Project | null> {
   const r = await call<{ projects: Project[] }>(`/v9/projects?limit=5&repoUrl=${encodeURIComponent(`https://github.com/${github}`)}`);
   return r.projects.find((p) => `${p.link?.org}/${p.link?.repo}`.toLowerCase() === github.toLowerCase()) ?? null;

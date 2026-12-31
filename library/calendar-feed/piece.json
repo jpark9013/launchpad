@@ -1,0 +1,5 @@
+{
+  "about": "Puts dates from the app into people's own calendars: one event as a file, or everything as a feed that Apple, Google and Outlook calendars follow and keep up to date.",
+  "exports": ["calendar(name, events): string", "calendarReply(text, fileName?): Response", "subscribeLinks(url): { apple, google }"],
+  "packages": {}
+}

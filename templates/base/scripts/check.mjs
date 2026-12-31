@@ -1,7 +1,7 @@
 // The gate every change passes before it ships: types, production build, then a real
 // boot of the built server with HTTP requests against it.
 import { spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createECDH, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createServer as createEndpoint } from "node:http";
 import { createServer } from "node:net";
@@ -22,6 +22,8 @@ const endpoint = createEndpoint((q, s) => {
   s.setHeader("content-type", "application/json").end(JSON.stringify(q.url === "/api/token" ? { access_token: "check", token_type: "Bearer" } : { id: "check", name: "Check", email: "google@example.com", email_verified: true }));
 });
 await new Promise((resolve) => endpoint.listen(0, "127.0.0.1", resolve));
+const pushKey = createECDH("prime256v1");
+pushKey.generateKeys();
 // Never touch a real database from the check.
 const { DATABASE_URL: _ignored, AI_FREE_DAILY: _off, ...clean } = process.env;
 const env = {
@@ -41,6 +43,9 @@ const env = {
   MAIL_URL: `http://127.0.0.1:${endpoint.address().port}`,
   MAIL_ID: "check",
   MAIL_SECRET: "check",
+  PUSH_PUBLIC_KEY: pushKey.getPublicKey("base64url"),
+  PUSH_PRIVATE_KEY: pushKey.getPrivateKey("base64url"),
+  CRON_SECRET: invite,
 };
 
 function step(name, args) {
@@ -193,6 +198,18 @@ try {
       const [one] = (await sync(cookie, [], 1)).rows.filter((r) => r.id === "check-one");
       expect(one.data.text === "Second" && one.data.other === "kept", "A change to one field lost another.");
       expect((await say(link, "PATCH", `/api/groups/${mine.id}`, { newLink: true })).status === 403 && (await say(link, "DELETE", `/api/groups/${mine.id}`)).status === 403, "Someone who isn't the owner could do what only the owner may.");
+      if (existsSync("lib/alerts.ts")) {
+        const today = new Date().toISOString().slice(0, 10), alerts = `/api/groups/${mine.id}/alerts`, hour = new Date().getUTCHours();
+        await sync(cookie, [put("check-due", { text: "Due today; bring cake", other: today })]);
+        expect((await say(outsider, "GET", alerts)).status === 404 && (await say(link, "PUT", alerts, { changes: true, remindHour: hour, zone: "UTC", device: { endpoint: `${env.SIGN_IN_URL}/push`, p256dh: "x", auth: "x" } })).status === 400, "Notifications could be sent somewhere they shouldn't.");
+        expect((await say(link, "PUT", alerts, { changes: true, remindHour: hour, zone: "UTC" })).status === 200, "Reminders couldn't be turned on.");
+        const { feed, wants } = await say(link, "GET", alerts), ics = await (await get(feed)).text();
+        expect(wants?.remindHour === hour && ics.includes("SUMMARY:Due today\\; bring cake"), "The calendar doesn't have what's in the group.");
+        expect((await get(feed.replace(/.{5}\.ics$/, "xxxxx.ics"))).status === 404 && (await get("/api/remind")).status === 404, "A calendar or the reminders could be reached by guessing.");
+        const remind = async () => (await (await get("/api/remind", { headers: { authorization: `Bearer ${invite}` } })).json()).sent;
+        const [first, again] = [await remind(), await remind()];
+        expect(first === 1 && again === 0, `Reminders went out ${first} and then ${again} times, instead of once.`);
+      }
       const { invite: fresh } = await say(cookie, "PATCH", `/api/groups/${mine.id}`, { newLink: true });
       expect(fresh && fresh !== mine.invite && (await say(outsider, "POST", "/api/join", { link: mine.invite })).status === 404, "A replaced link still works.");
       const who = (await say(link, "GET", "/api/groups")).me.id;

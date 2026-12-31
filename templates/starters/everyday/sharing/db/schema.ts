@@ -127,6 +127,28 @@ export const photo = pgTable("photo", {
   id: text("id").notNull(),
   by: text("by").notNull(),
   size: integer("size").notNull(),
-  file: bytes("file").notNull(),
+  /** Here only while there's no store for files (common/files). */
+  file: bytes("file"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [primaryKey({ columns: [t.spaceId, t.id] })]);
+
+/** A phone or computer that gets notifications. */
+export const device = pgTable("device", {
+  endpoint: text("endpoint").primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("device_user_idx").on(t.userId)]);
+
+/** What someone wants to hear about in a group. */
+export const alert = pgTable("alert", {
+  spaceId: text("space_id").notNull().references(() => space.id, { onDelete: "cascade" }),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  changes: boolean("changes").notNull().default(true),
+  /** The hour, where they are, to hear what's due that day. Null for never. */
+  remindHour: integer("remind_hour"),
+  zone: text("zone").notNull().default("UTC"),
+  toldAt: timestamp("told_at", { withTimezone: true }),
+  remindedOn: text("reminded_on"),
+}, (t) => [primaryKey({ columns: [t.spaceId, t.userId] })]);

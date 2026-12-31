@@ -4,13 +4,16 @@ import { and, asc, eq, isNull, ne, sql } from "drizzle-orm";
 import { db, schema } from "@/db";
 import { app } from "./app";
 
-const { space, member, user, thing, event, photo } = schema;
+const { space, member, user, thing, event, photo, alert, device } = schema;
 /** Someone who may not do what they asked. The message is shown to them as it is. */
 export class Refused extends Error { constructor(message: string, readonly status = 403) { super(message); } }
 const NOT_IN = `You're no longer in this ${app.group}. Ask someone who is to send you the link again.`;
 
 export const newInvite = () => randomBytes(16).toString("base64url");
 export const isInvite = async (given?: string | null) => Boolean(given && /^[\w-]{22}$/.test(given) && (await db.select({ id: space.id }).from(space).where(eq(space.invite, given))).length);
+
+/** What a picture is called in the store for files. */
+export const photoFile = (spaceId: string, id: string) => `${spaceId}/${id}.jpg`;
 
 export async function makeGroup(userId: string, name: string) {
   const id = randomUUID();
@@ -59,6 +62,8 @@ export async function moveTo(from: string, to: string) {
     }
     await t.update(event).set({ by: to }).where(eq(event.by, from));
     await t.update(photo).set({ by: to }).where(eq(photo.by, from));
+    await t.update(device).set({ userId: to }).where(eq(device.userId, from));
+    for (const a of await t.select().from(alert).where(eq(alert.userId, from))) await t.insert(alert).values({ ...a, userId: to }).onConflictDoNothing();
   });
 }
 export const othersIn = async (spaceId: string, userId: string) => (await db.select({ id: member.userId }).from(member).where(and(eq(member.spaceId, spaceId), ne(member.userId, userId), isNull(member.leftAt)))).length;

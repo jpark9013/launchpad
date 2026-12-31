@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { createServer } from "node:tls";
 import { afterAll, expect, test } from "vitest";
+import { kitFor } from "../server/creation.ts";
 import { repos } from "../server/db.ts";
 import { writeTemplate } from "../server/scaffold.ts";
 import { launch } from "./harness.ts";
@@ -76,7 +77,7 @@ test("an app gets its part when it ships and gives it up the same way, and the a
   const { seen, port } = app.services;
   await app.call("PUT", "/api/connections/neon", { key: "fake-neon-key-0123456789" });
   const dir = path.join(app.parent, "shop");
-  writeTemplate(dir, { name: "Shop", description: "", slug: "shop", kind: "web", backend: true });
+  writeTemplate(dir, { name: "Shop", description: "", slug: "shop", kind: "web", backend: true }, { kit: kitFor("Create a shared grocery list", { from: "groceries" }) });
   sh(dir, "init", "-q", "-b", "main"), sh(dir, "add", "-A"), sh(dir, "commit", "-qm", "first");
   const { id } = (await app.call("POST", "/api/repos", { paths: [dir] })).json.repos[0];
   repos.update(id, { template: "fullstack", checkCommand: null }); // the server under test keeps its data in this test's folder
@@ -91,8 +92,12 @@ test("an app gets its part when it ships and gives it up the same way, and the a
   expect(given()).toEqual([expect.stringMatching(new RegExp(`^[\\w-]{43}\\.http://127\\.0\\.0\\.1:${port}$`)), expect.stringMatching(/^[\w-]{43}$/), "google,discord", true]);
   expect((await endpoint("GET")).endpoint).toMatchObject({ google: { on: client, apps: ["shop"], without: [] }, mail: { on: "me@gmail.com", apps: ["shop"] } });
   await sendsMail(seen.env, port);
+  // What its photos, notifications and reminders need is made once.
+  const keys = () => [seen.env.PUSH_PUBLIC_KEY, seen.env.PUSH_PRIVATE_KEY, seen.env.CRON_SECRET], first = keys();
+  expect(first).toEqual([expect.stringMatching(/^[\w-]{87}$/), expect.stringMatching(/^[\w-]{43}$/), expect.stringMatching(/^[0-9a-f]{64}$/)]);
   await ship();
   expect(seen.deploys.length - before).toBe(3);
+  expect([keys(), seen.stores]).toEqual([first, [{ name: "shop-files", access: "private", projectId: "prj_1" }]]);
 
   // One part goes and the others stay on. The last one only pauses the endpoint, because the shop still trusts its address.
   expect((await endpoint("DELETE", "/mail")).endpoint).toMatchObject({ google: { on: client }, mail: { on: null, apps: ["shop"] } });

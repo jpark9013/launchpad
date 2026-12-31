@@ -88,6 +88,8 @@ export interface Repo {
   from?: string;
   vercelProjectId: string | null;
   neonProjectId: string | null;
+  /** Its private store for photos and other files, on Vercel. */
+  blobStoreId?: string | null;
   flyApp?: string | null;
   /** Where the person wants it to run, when that isn't the recommendation. */
   host?: "vercel" | "fly" | null;

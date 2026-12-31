@@ -4,7 +4,7 @@ import { api, useAction, type HostedService, type LiveRepo } from "./api.ts";
 import { Dot, Err, SERVICE_ICONS } from "./bits.tsx";
 
 const ABOUT: Record<HostedService, { label: string; name: (r: LiveRepo) => string | null | undefined; paused: string; loses: (r: LiveRepo) => string }> = {
-  vercel: { label: "Vercel", name: (r) => r.vercelProjectId && "website", paused: "Visitors see a page saying it's paused.", loses: () => "The website goes offline, with its past deployments, settings and domain connections." },
+  vercel: { label: "Vercel", name: (r) => r.vercelProjectId && "website", paused: "Visitors see a page saying it's paused.", loses: (r) => `The website goes offline, with its past deployments, settings and domain connections.${r.blobStoreId ? " Every photo and file people added is deleted." : ""}` },
   fly: { label: "Fly.io", name: (r) => r.flyApp, paused: "It's stopped. Only its storage is charged for.", loses: (r) => `${r.flyApp} stops, and everything it has stored is deleted.` },
   neon: { label: "Neon", name: (r) => r.neonProjectId && "database", paused: "The data is kept, and nothing can connect to it.", loses: () => "Every account and all data in the database is deleted." },
   github: { label: "GitHub", name: (r) => r.github, paused: "It's archived: readable, but nothing can be pushed.", loses: (r) => `${r.github} is deleted: its history, issues, releases, and any branch that isn't also in your folder.` },
