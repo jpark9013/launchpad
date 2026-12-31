@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { claudeEnv, claudeStatus } from "./agent/claudeplan.ts";
-import { codexLogin, codexStatus } from "./agent/codex.ts";
+import { codexLogin, codexStatus, prepareCodex } from "./agent/codex.ts";
 import { googleEnv, googleStatus } from "./agent/googleplan.ts";
 import { DATA_DIR, WEB } from "./config.ts";
 import { settings } from "./db.ts";
@@ -93,6 +93,8 @@ const GITHUB_USAGE: (typeof COMMANDS)["github"] = { tool: "gh", args: ["auth", "
 
 async function browser(s: SignInService, entry: { child?: ChildProcess; state: SignIn }, settle: (s: SignIn) => void, usage = false, retry = false) {
   if (s === "chatgpt") {
+    await prepareCodex();
+    if (live.get(s) !== entry || (!retry && await codexStatus())) return;
     settle({ state: "waiting" });
     codexLogin(WEB ? (out) => {
       const found = parseSignIn("chatgpt", out);
@@ -191,9 +193,9 @@ export async function vercelToken(): Promise<string | null> {
     renewing ??= run(file, [...first, "whoami"], { timeout: 60_000 }).catch(() => {}).finally(() => (renewing = undefined));
     await renewing;
     a = readVercel();
-    if (!a?.expiresAt || a.expiresAt * 1000 < Date.now()) throw new Error("Your Vercel sign-in has ended. Sign in again in Settings.");
+    if (!a?.expiresAt || a.expiresAt * 1000 < Date.now()) throw new Error("Your Vercel sign-in has ended. Sign in again in the Marketplace.");
   }
-  if (!a?.token) throw new Error("Your Vercel sign-in has ended. Sign in again in Settings.");
+  if (!a?.token) throw new Error("Your Vercel sign-in has ended. Sign in again in the Marketplace.");
   // A copy in the vault is what lets the leak scanner and log filter recognise it.
   if (vault.get("provider", "Vercel token") !== a.token) vault.set("provider", "Vercel token", a.token);
   return a.token;

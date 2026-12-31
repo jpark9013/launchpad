@@ -99,7 +99,7 @@ const OUTSIDE = {
 }[OS];
 
 /** On Linux, Codex starts itself again inside the sandbox, so its own program has to stay readable. */
-const CODEX_FILES = process.env.LAUNCHPAD_CODEX ? path.dirname(process.env.LAUNCHPAD_CODEX) : real(path.join(APP_DIR, "node_modules", "@openai"));
+const codexFiles = () => process.env.LAUNCHPAD_CODEX ? path.dirname(process.env.LAUNCHPAD_CODEX) : real(path.join(APP_DIR, "node_modules", "@openai"));
 
 /** Files that hold a person's local secrets. */
 export const isEnv = (name: string) => /^\.env($|\.)/i.test(name) && !/\.(example|sample|template)$/i.test(name);
@@ -234,7 +234,7 @@ export async function codexPermissions(repo: { id: string; path: string }, o: { 
   const fsRules: Record<string, unknown> = {};
   const others = repos.all().map((r) => r.path).filter((p) => !isInside(root, p));
   const users = OS === "mac" ? [] : [path.dirname(homedir())].filter((p) => p !== path.parse(p).root);
-  const keep = [OS === "windows" ? teamOf(root) : root, home, nodeDir(), ...(OS === "linux" ? [CODEX_FILES] : [])];
+  const keep = [OS === "windows" ? teamOf(root) : root, home, nodeDir(), ...(OS === "linux" ? [codexFiles()] : [])];
   for (const dir of [...users, homedir(), real(DATA_DIR), ...OUTSIDE, ...others]) if (existsSync(dir)) denyAround(OS === "linux" ? real(dir) : dir, keep, fsRules, OS === "windows" ? others : []);
   // Codex opens /tmp for writing unless told otherwise. Commands get a temp folder of their own.
   if (OS === "linux" && !fsRules["/tmp"]) fsRules[":slash_tmp"] = "read";

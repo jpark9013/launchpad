@@ -12,6 +12,15 @@ export type Access = "open" | "invite";
 /** A site or app people open, or a program that keeps running by itself. */
 export type Kind = "web" | "service";
 
+/** Shared by the local preview, fallback planner and the actual scaffold. */
+export interface Setup {
+  kind?: Kind;
+  access?: Access;
+  session?: "memory" | "device" | "persistent";
+  passwordOnly?: boolean;
+  visitorAi?: boolean;
+}
+
 export interface Analysis {
   stack: string[];
   target: "vercel" | "vercel-neon" | "vercel-supabase" | "fly" | "container" | "streamlit" | "none";
@@ -71,6 +80,8 @@ export interface Repo {
   autoShip: boolean;
   template: "base" | "fullstack" | "service" | null;
   access: Access | null;
+  passwordOnly?: boolean;
+  playtest?: boolean;
   vercelProjectId: string | null;
   neonProjectId: string | null;
   flyApp?: string | null;
@@ -252,7 +263,7 @@ export interface Run {
   follows?: string;
   /** The run that stopped part-way and is carried on here, and what else was chosen when sending this one. */
   resumes?: string;
-  asked?: { priority?: Choice; agents?: number; manual?: { model: string; provider: Provider; effort?: Effort }; cap?: number | null; access?: Access; kind?: Kind; debug?: boolean };
+  asked?: Setup & { priority?: Choice; agents?: number; manual?: { model: string; provider: Provider; effort?: Effort }; cap?: number | null; debug?: boolean };
   /** Launchpad was closed in an orderly way while this was going. */
   closed?: boolean;
   state: RunState;

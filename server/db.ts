@@ -14,6 +14,7 @@ db.exec(`
   create table if not exists runs (
     id text primary key, repo_id text references repos(id) on delete cascade, data text not null, started_at integer not null
   );
+  create index if not exists runs_recent on runs(started_at desc);
   create index if not exists runs_repo on runs(repo_id, started_at desc);
   create table if not exists events (
     seq integer primary key autoincrement, run_id text not null references runs(id) on delete cascade,
@@ -63,9 +64,11 @@ export const repos = {
 };
 
 /** Where new apps are created: the chosen folder, or beside the last app made, or the default. */
-export const parentDir = () => {
-  const last = repos.all().find((r) => r.origin === "created");
-  return process.env.LAUNCHPAD_PARENT ?? settings.get<string | null>("parent", null) ?? (last ? path.dirname(last.path) : DEFAULT_PARENT);
+export const parentDir = (all?: Repo[]) => {
+  const parent = process.env.LAUNCHPAD_PARENT ?? settings.get<string | null>("parent", null);
+  if (parent) return parent;
+  const last = (all ?? repos.all()).find((r) => r.origin === "created");
+  return last ? path.dirname(last.path) : DEFAULT_PARENT;
 };
 
 // Pure deploys have a history of their own. See onlyShips on the page.
@@ -85,6 +88,12 @@ export const runs = {
     db.prepare(`select data from runs where repo_id = ? and started_at < ? and exists (select 1 from json_each(data, '$.stages') where value = 'live')
       and (data ->> 'mode' = 'ship' or data ->> 'stage' in ('commit', 'database', 'hosting', 'deploy', 'live') or exists (select 1 from json_each(data, '$.passed') where value = 'commit'))
       order by started_at desc limit ?`).all(repoId, before, limit).map((r) => parse<Run>(r)!),
+  // Only the sidebar and a short notification need these. Large model rankings,
+  // attachments, team histories and full prompts stay on the individual run endpoint.
+  overview: () => db.prepare(`select id, repo_id as repoId, data ->> 'mode' as mode,
+    data ->> 'state' as state, data ->> 'finishedAt' as finishedAt,
+    substr(coalesce(data ->> 'error', data ->> 'summary', data ->> 'prompt', ''), 1, 160) as message
+    from runs order by started_at desc, rowid desc limit 30`).all(),
   recent: (limit = 200) => db.prepare("select data from runs order by started_at desc limit ?").all(limit).map((r) => parse<Run>(r)!),
   insert(run: Run) {
     db.prepare("insert into runs values (?, ?, ?, ?)").run(run.id, run.repoId, JSON.stringify(run), run.startedAt);

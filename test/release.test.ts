@@ -347,3 +347,11 @@ else { console.error("no pull requests found"); process.exit(1); }
   if (process.platform === "darwin") expect(testing()).toBe(true); // it was being tested, so it is again
   await stopTesting();
 });
+
+test("polling keeps large prompts and run details on the individual run endpoint", () => {
+  const prompt = "long ".repeat(10000);
+  runs.insert(made({ id: "poll", repoId: null, state: "succeeded", prompt, startedAt: Date.now() + 5000 }));
+  const row = runs.overview().find((r) => r.id === "poll");
+  expect(row).toEqual({ id: "poll", repoId: null, mode: "edit", state: "succeeded", finishedAt: null, message: prompt.slice(0, 160) });
+  expect(runs.get("poll")?.prompt).toEqual(prompt);
+});

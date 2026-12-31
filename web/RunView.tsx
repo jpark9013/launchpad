@@ -1,17 +1,15 @@
 import { ArrowLeft, Bug, Check, ChevronRight, Rocket, ThumbsDown, ThumbsUp, Undo2, X, Play } from "lucide-react";
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import Markdown from "react-markdown";
 import { onPlan, PLANS } from "../server/plans.ts";
 import type { Stage, TeamMember } from "../server/types.ts";
 import { api, host, minutes, money, useAction, usePoll, useRunEvents, type LiveRepo, type Run, type RunEvent } from "./api.ts";
 import { go } from "./App.tsx";
-import { Dot, Err } from "./bits.tsx";
+import { Dot, Err, Markdown, Stop } from "./bits.tsx";
 import { Flow } from "./Flow.tsx";
 import { partOf, stageName } from "./steps.ts";
 import { Composer, RouteTable } from "./Composer.tsx";
 import { Files } from "./PromptBox.tsx";
 import { Steer } from "./Steer.tsx";
-import { Stop } from "./Stop.tsx";
 import { Share } from "./Share.tsx";
 
 const VERBS: Record<string, string> = { list_files: "Listed files", read_file: "Read", search: "Searched", write_file: "Wrote", edit_file: "Edited", delete_file: "Deleted", run_command: "Ran", check: "Checked with", web_search: "Searched the web for" };

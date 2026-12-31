@@ -83,7 +83,7 @@ test("the owner makes a passkey, signs in with it, and must connect an AI before
     expect(await (await mine(method, to, body)).json(), to).toMatchObject({ error: expect.stringMatching(/your own computer/) });
   }
 
-  await page.goto(`${at}/#/settings`);
+  await page.goto(`${at}/#/settings/devices`);
   await page.getByRole("button", { name: "Sign out", exact: true }).scrollIntoViewIfNeeded();
   if (shot("")) await page.screenshot({ path: shot("gate-devices.png") as string });
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
@@ -110,7 +110,7 @@ test("the owner makes a passkey, signs in with it, and must connect an AI before
 
   // An answer can't be used twice.
   const caught = page.waitForRequest((r) => r.url().endsWith("/api/gate/enter"));
-  await page.goto(`${at}/#/settings`);
+  await page.goto(`${at}/#/settings/devices`);
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await enter.click();
   const answer = (await caught).postDataJSON();

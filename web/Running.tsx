@@ -2,13 +2,12 @@ import { RefreshCw } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { HostUsage, LimitWindow, RunEvent, SignIn, Usage } from "../server/types.ts";
 import { api, minutes, money, useAction, usePoll, type LiveRepo, type Run } from "./api.ts";
-import { Err, Page, Section } from "./bits.tsx";
-import { Waiting } from "./Settings.tsx";
+import { Err, Page, Section, Stop } from "./bits.tsx";
+import { Waiting } from "./Marketplace.tsx";
 import { stageName } from "./steps.ts";
 import { stepLine } from "./RunView.tsx";
 import { Reviewers } from "./Reviews.tsx";
 import { Steer } from "./Steer.tsx";
-import { Stop } from "./Stop.tsx";
 
 const loading = <p className="text-soft">Loading…</p>;
 
@@ -127,7 +126,7 @@ function Hosting() {
     <Section title="Hosting limits" note="What each service reports about your account. Some share more than others.">
       <button className="btn mb-4" disabled={busy} onClick={() => void load(true)}><RefreshCw className={`size-4 ${busy ? "animate-spin" : ""}`} /> {busy ? "Asking each service…" : "Refresh"}</button>
       <Err>{error}</Err>
-      {hosts && !hosts.length && <p className="text-soft">No hosting service is connected yet. <a href="#/settings" className="link">Open Settings</a></p>}
+      {hosts && !hosts.length && <p className="text-soft">No hosting service is connected yet. <a href="#/marketplace" className="link">Open Marketplace</a></p>}
       <div className="grid items-start gap-4 lg:grid-cols-2">
         {hosts?.map((h) => (
           <div key={h.service} className="space-y-3 rounded-lg border border-line bg-panel p-4">

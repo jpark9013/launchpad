@@ -1,4 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk";
+import type Anthropic from "@anthropic-ai/sdk";
 import { endpoints } from "../config.ts";
 import { settings } from "../db.ts";
 import { watched } from "../limits.ts";
@@ -10,7 +10,8 @@ import { callTool, toolsFor } from "./tools.ts";
 
 type Beta = Anthropic.Beta.Messages.BetaMessageParam;
 
-export function claudeClient() {
+export async function claudeClient() {
+  const { default: Anthropic } = await import("@anthropic-ai/sdk");
   if (settings.get<string>("claudeVia", "key") === "browser") {
     const profile = claudeProfile();
     if (!profile) throw new AgentError("Your Claude sign-in has ended. Sign in again in Settings.");
@@ -22,7 +23,6 @@ export function claudeClient() {
 }
 
 export class ClaudeSession implements Session {
-  private client = claudeClient();
   private messages: Beta[] = [];
   o: SessionOptions;
   constructor(o: SessionOptions) {
@@ -31,10 +31,12 @@ export class ClaudeSession implements Session {
 
   async send(prompt: string) {
     const { o } = this;
+    const client = await claudeClient();
+    const { APIError } = await import("@anthropic-ai/sdk");
     this.messages.push({ role: "user", content: forClaude(opening(o, prompt, !this.messages.length)) });
     let unparseable = 0;
     for (let turn = 0; turn < MAX_TURNS; turn++) {
-      const stream = this.client.beta.messages.stream(
+      const stream = client.beta.messages.stream(
         {
           model: o.model.id,
           max_tokens: o.model.maxOutput,
@@ -56,7 +58,7 @@ export class ClaudeSession implements Session {
         unparseable = 0;
       } catch (e) {
         // A malformed tool input or dropped connection is not an APIError; ask for the turn again.
-        if (o.signal.aborted || e instanceof Anthropic.APIError || unparseable++ >= 2) throw e;
+        if (o.signal.aborted || e instanceof APIError || unparseable++ >= 2) throw e;
         continue;
       }
       for (const b of message.content) if (b.type === "thinking" && b.thinking) o.onThinking(b.thinking);

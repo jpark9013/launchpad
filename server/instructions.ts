@@ -1,3 +1,4 @@
+import { gameRequest } from "./creation.ts";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { settings } from "./db.ts";
@@ -42,7 +43,7 @@ export const inWords = (list: Instruction[] = [], work: "build" | "debug" = "bui
 const ENGINES = /^(phaser|three|pixi\.js|@babylonjs\/core|babylonjs|@react-three\/fiber|@dimforge\/rapier.*|cannon-es|matter-js|planck|kaboom|kaplay|excalibur|melonjs|playcanvas|chess\.js|boardgame\.io)$/;
 /** Whether it's a game or a simulation, from what it's called and what it's built with. */
 export function isGame(repo: Pick<Repo, "path" | "name" | "description">): boolean {
-  if (/\b(games?|gameplay|arcade|platformer|shooter|puzzle|simulat(or|ion|ions|e|es)|sim|rpg|roguelike|chess|racing|flight)\b/i.test(`${repo.name} ${repo.description}`)) return true;
+  if (gameRequest(`${repo.name} ${repo.description}`)) return true;
   try {
     const { dependencies } = JSON.parse(readFileSync(path.join(repo.path, "package.json"), "utf8")) as { dependencies?: object };
     return Object.keys(dependencies ?? {}).some((d) => ENGINES.test(d));

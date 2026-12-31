@@ -1,24 +1,34 @@
 import { execFile, spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import type { Media, Message } from "../files.ts";
+import { installed, tool } from "../tools.ts";
 import { codexMcp } from "../mcp.ts";
 import { killTree, OS, real } from "../platform.ts";
 import { redact } from "../scan.ts";
-import { cleanEnv, CODEX, codexPermissions, sandboxHome, settle, toml, turn } from "../sandbox.ts";
+import { cleanEnv, CODEX, SEATBELT, codexPermissions, sandboxHome, settle, toml, turn } from "../sandbox.ts";
 import type { LimitWindow } from "../types.ts";
 import { AgentError, arrival, opening, type Session, type SessionOptions } from "./index.ts";
 
-const [codex, ...codexArgs] = CODEX;
-export const codexStatus = () =>
-  // The tests turn this off so they can never use up the person's own plan.
-  process.env.LAUNCHPAD_NO_CHATGPT ? Promise.resolve(false) : new Promise<boolean>((resolve) => execFile(codex, [...codexArgs, "login", "status"], { timeout: 15_000 }, (e, out, err) => resolve(!e && /logged in using chatgpt/i.test(out + err))));
+// Linux and Windows need the bundled CLI for sandboxing. Mac desktop uses Seatbelt
+// and installs the pinned CLI only for people using a ChatGPT plan.
+const bundled = !SEATBELT || process.env.LAUNCHPAD_CODEX || existsSync(CODEX[1] ?? "");
+const command = () => bundled ? CODEX : installed("codex");
+export const prepareCodex = async () => command() ?? await tool("codex");
+export function codexStatus(): Promise<boolean> {
+  const cli = command();
+  if (!cli || process.env.LAUNCHPAD_NO_CHATGPT) return Promise.resolve(false);
+  const [codex, ...codexArgs] = cli;
+  return new Promise((resolve) => execFile(codex, [...codexArgs, "login", "status"], { timeout: 15_000 }, (e, out, err) => resolve(!e && /logged in using chatgpt/i.test(out + err))));
+}
 
 /** How much of the plan's allowance is used, from Codex's own app server. Null when it can't say. */
 export function codexLimits(): Promise<LimitWindow[] | null> {
-  if (process.env.LAUNCHPAD_NO_CHATGPT) return Promise.resolve(null);
+  const cli = command();
+  if (!cli || process.env.LAUNCHPAD_NO_CHATGPT) return Promise.resolve(null);
+  const [codex, ...codexArgs] = cli;
   return new Promise((resolve) => {
     const child = spawn(codex, [...codexArgs, "app-server"], { stdio: ["pipe", "pipe", "ignore"], detached: OS !== "windows", windowsHide: true });
     const finish = (w: LimitWindow[] | null) => (clearTimeout(timer), resolve(w), killTree(child));
@@ -48,6 +58,7 @@ let login: ReturnType<typeof spawn> | undefined;
 /** Opens OpenAI's own sign-in page in the browser. Launchpad never sees the password or tokens. */
 /** On the internet nobody can come back to a page on this computer, so there it's done with a code. */
 export function codexLogin(said?: (out: string) => void) {
+  const [codex, ...codexArgs] = command()!;
   login?.kill();
   login = spawn(codex, [...codexArgs, "login", ...(said ? ["--device-auth"] : [])], { stdio: ["ignore", said ? "pipe" : "ignore", said ? "pipe" : "ignore"] });
   let out = "";
@@ -70,6 +81,7 @@ interface CodexEvent {
 }
 
 export async function runCodex(args: string[], prompt: string, o: { repoId: string; cwd: string; env?: Record<string, string>; signal?: AbortSignal; onEvent: (e: CodexEvent) => void; /** True to end the turn here. The thread can be resumed. */ breakAt?: (e: CodexEvent) => boolean }) {
+  const [codex, ...codexArgs] = await prepareCodex();
   const child = spawn(codex, [...codexArgs, ...args], {
     cwd: o.cwd,
     env: { ...cleanEnv(homedir()), TMPDIR: codexTmp(o.repoId), TEMP: codexTmp(o.repoId), TMP: codexTmp(o.repoId), ...(process.env.CODEX_HOME ? { CODEX_HOME: process.env.CODEX_HOME } : {}), ...o.env },

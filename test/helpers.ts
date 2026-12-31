@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Repo } from "../server/types.ts";
 
-export const tmp = () => realpathSync.native(mkdtempSync(path.join(tmpdir(), "launchpad-repo-")));
+export const tmp = () => realpathSync.native(mkdtempSync(path.join(process.env.LAUNCHPAD_DATA ? path.dirname(process.env.LAUNCHPAD_DATA) : tmpdir(), "launchpad-repo-")));
 export const put = (root: string, files: Record<string, string>) => {
   for (const [f, text] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(root, f)), { recursive: true });

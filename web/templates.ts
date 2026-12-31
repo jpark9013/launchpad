@@ -60,7 +60,7 @@ const GAME: Record<string, Question> = {
     any: ["Balanced", ""],
     calm: ["Calm", "It's calm: no timers, no way to lose."],
     quick: ["A few minutes at a time", "A game takes a few minutes, and starting again is instant."],
-    hard: ["Hard but fair", "It's hard but fair: every loss is clearly your own mistake."],
+    hard: ["Hard but fair", "Hard maps should require combining learned skills under pressure. Telegraph hazards, close skip routes and let me retry immediately."],
     deep: ["Long and deep", "It's meant for many hours, with things to unlock over time."],
   } },
   keep: { ask: "Progress", options: {
@@ -106,6 +106,7 @@ export const TEMPLATES: Template[] = [
   ...make("Games", [
     ["game", "Your own game", "Start from the choices and describe the rest yourself", "Make a game. [Say what you do in it and how you win.]"],
     ["sandbox", "Block sandbox", "Dig, build and craft in an endless block world", "Make a sandbox survival game: dig up blocks, place them anywhere, gather materials, craft tools and shelter, with day and night, weather, caves, animals and creatures that come out in the dark. Let me choose between surviving and building freely.", { view: "3d", camera: "first", world: "infinite", look: "voxel", pace: "deep" }],
+    ["ramps", "Ramp course", "Surf, chain jumps and race against a ghost", "Make an original 3D momentum game with surf ramps and precision jumps. Teach each move on easy maps. Hard maps chain speed gates, bank changes and offset landings. Missing an approach costs the jump. Provide split times, a personal ghost and a practice mode separate from clean finishes.", { view: "3d", camera: "first", world: "levels", pace: "hard" }],
     ["platformer", "Platformer", "Run, jump and get to the end", "Make a platformer with tight, forgiving jumps (a moment's grace at edges, jump height by how long you press), enemies, moving platforms, secrets and checkpoints.", { camera: "side", world: "levels", look: "pixel" }],
     ["roguelike", "Dungeon crawler", "A new dungeon each run, and losing is final", "Make a dungeon crawler with rooms, enemies that behave differently, a boss on every third floor, and items that combine in surprising ways. When you die you start over, but unlock something new.", { camera: "top", world: "random", look: "pixel", pace: "hard" }],
     ["shooter", "Shooter", "Aim, dodge and survive", "Make a shooter with a few weapons that feel different, enemies that take cover and flank, and clear hits.", { view: "3d", camera: "first", players: "computer", world: "levels", look: "lowpoly" }],
@@ -174,6 +175,7 @@ export const TEMPLATES: Template[] = [
   ], { who: WHO, style: STYLE }),
 
   ...make("Work", [
+    ["workspace", "Personal workspace", "Private CRUD, sign-in and saved AI settings", "Build a personal task workspace. After sign-in, take me straight to my private list. Let me add, edit, complete, filter and delete tasks. Save my display and OpenRouter model preferences. Include an assistant that only receives what I submit.", { who: "synced" }],
     ["board", "Task board", "Columns, cards and due dates", "Make a task board with columns, drag and drop, due dates, comments and filters.", { who: "shared" }],
     ["customers", "Customer list", "Who you know and what's next", "Make a simple customer database with companies, contacts, deals, notes and reminders to follow up.", { who: "shared", style: "dense" }],
     ["booking", "Booking page", "Let people pick a time", "Make a booking page: I set when I'm free, visitors pick a time in their own time zone without an account, and double bookings are impossible.", { who: "anyone" }],
@@ -261,7 +263,12 @@ export const firstPicks = (t: Template) => Object.fromEntries(Object.entries(t.q
 /** The whole request, in words the person can read and change. */
 export function requestFor(t: Template, picks: Record<string, string>) {
   const chosen = Object.entries(t.questions).map(([k, q]) => q.options[picks[k]]?.[1]).filter(Boolean);
-  return [t.says, chosen.join("\n"), t.group === "Games" ? GAME_ALWAYS : ""].filter(Boolean).join("\n\n");
+  const extra = t.group === "Games"
+    ? [GAME_ALWAYS, picks.pace !== "calm" && "Playtest the real rules with realistic input mistakes and default assists. Report first-try clears and fix shortcuts or impossible sections."]
+    : t.kind === "web" ? ["Design the main workflow from the first visit through a successful result. Include an empty state, validation, loading, retry and a way to undo or correct mistakes.",
+      picks.who && picks.who !== "me" && "Use the built-in account workflow. Test sign-out, return visits and isolation between two accounts. Share only what the user explicitly allows."]
+    : ["Handle restarts, duplicate events, missing credentials, retries with backoff and clear health reports."];
+  return [t.says, chosen.join("\n"), ...extra].filter(Boolean).join("\n\n");
 }
 /** Who may sign up follows from who it's for. */
 export const accessFor = (picks: Record<string, string>) => (picks.who === "anyone" ? "open" : picks.who === "shared" ? "invite" : "");

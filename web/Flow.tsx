@@ -1,6 +1,6 @@
 import { ClipboardList, Database, GitFork, GitPullRequest, Hammer, MessageSquare, Plane, Rocket, ShieldCheck, Users } from "lucide-react";
 import type { Repo, Run } from "../server/types.ts";
-import { GitHubMark, VercelMark } from "./Marks.tsx";
+import { GitHubMark, VercelMark } from "./bits.tsx";
 import { lineOf, passedOf, servicesOf, stepsOf, type StepState } from "./steps.ts";
 
 const LOOK: Record<StepState, string> = {

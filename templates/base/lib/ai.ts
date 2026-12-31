@@ -1,7 +1,7 @@
 import "server-only";
 import { cookies, headers } from "next/headers";
 import { AiError, askPlan, chatgptOffered, renew, type AiRequest, type Plan } from "@/lib/ai-chatgpt";
-import { CHATGPT, COOKIE, cookieOptions, FREE, readLong, seal, unseal, writeLong } from "@/lib/ai-key";
+import { CHATGPT, COOKIE, cookieOptions, FREE, readLong, seal, sessionOf, unseal, writeLong } from "@/lib/ai-key";
 
 export { AiError, type AiRequest };
 
@@ -29,7 +29,10 @@ export const MODELS = {
 /** The most one request may ask for, so a mistake can't empty someone's account. */
 const MAX_TOKENS = 16_000;
 
-const key = async () => unseal((await cookies()).get(COOKIE)?.value);
+const key = async () => {
+  const jar = await cookies();
+  return unseal(jar.get(COOKIE)?.value, sessionOf(jar));
+};
 const plan = async () => (chatgptOffered() ? (JSON.parse(readLong(await cookies(), CHATGPT) ?? "null") as Plan | null) : null);
 
 /** Only something the visitor just did on this site may spend on an account. */

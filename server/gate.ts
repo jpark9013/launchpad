@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { generateAuthenticationOptions, generateRegistrationOptions, verifyAuthenticationResponse, verifyRegistrationResponse, type AuthenticationResponseJSON, type RegistrationResponseJSON } from "@simplewebauthn/server";
+import type { AuthenticationResponseJSON, RegistrationResponseJSON } from "@simplewebauthn/server";
+const webAuthn = () => import("@simplewebauthn/server");
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -106,14 +107,14 @@ gate.use(async (c, next) => (c.req.method !== "GET" && tooMany(c) ? c.json(LATER
 gate.post("/options", async (c) => {
   if (!passkeys().length) throw new Error("This Launchpad has no owner yet. Open the setup link that was shown when it was put online.");
   // Doesn't list the passkeys: a stranger learns nothing, and the device offers the right one itself.
-  return c.json(ask("enter", await generateAuthenticationOptions({ rpID: site!.hostname, userVerification: "required" })));
+  return c.json(ask("enter", await (await webAuthn()).generateAuthenticationOptions({ rpID: site!.hostname, userVerification: "required" })));
 });
 gate.post("/enter", async (c) => {
   const response = Answer.parse(await c.req.json()) as unknown as AuthenticationResponseJSON;
   const p = passkeys().find((x) => x.id === response.id);
   const no = () => c.json({ error: "That passkey isn't one of this Launchpad's." }, 403);
   if (!p) return no();
-  const r = await verifyAuthenticationResponse({
+  const r = await (await webAuthn()).verifyAuthenticationResponse({
     response, expectedChallenge: answers("enter"), expectedOrigin: site!.origin, expectedRPID: site!.hostname, requireUserVerification: true,
     credential: { id: p.id, publicKey: new Uint8Array(Buffer.from(p.key, "base64")), counter: p.counter, transports: p.transports as never },
   }).catch(() => null);
@@ -133,7 +134,7 @@ function mayAdd(c: Context, code: string | undefined) {
 gate.post("/add/options", async (c) => {
   const { code } = z.object({ code: z.string().max(200).optional() }).parse(await c.req.json());
   if (!mayAdd(c, code)) return c.json(code === undefined ? { error: "Confirm it's you first.", prove: true } : { error: "This setup link has been used or replaced." }, code === undefined ? 428 : 403);
-  return c.json(ask("add", await generateRegistrationOptions({
+  return c.json(ask("add", await (await webAuthn()).generateRegistrationOptions({
     ...rp(), userName: "Owner", userDisplayName: "Launchpad owner", userID: new TextEncoder().encode("launchpad-owner"), attestationType: "none",
     excludeCredentials: passkeys().map((p) => ({ id: p.id })), authenticatorSelection: { residentKey: "required", userVerification: "required" },
   })));
@@ -141,7 +142,7 @@ gate.post("/add/options", async (c) => {
 gate.post("/add", async (c) => {
   const { code, answer } = z.object({ code: z.string().max(200).optional(), answer: Answer }).parse(await c.req.json());
   if (!mayAdd(c, code)) return c.json({ error: "That took too long. Start again." }, 403);
-  const r = await verifyRegistrationResponse({ response: answer as unknown as RegistrationResponseJSON, expectedChallenge: answers("add"), expectedOrigin: site!.origin, expectedRPID: site!.hostname, requireUserVerification: true }).catch(() => null);
+  const r = await (await webAuthn()).verifyRegistrationResponse({ response: answer as unknown as RegistrationResponseJSON, expectedChallenge: answers("add"), expectedOrigin: site!.origin, expectedRPID: site!.hostname, requireUserVerification: true }).catch(() => null);
   if (!r?.verified) return c.json({ error: "The passkey couldn't be checked. Try again." }, 400);
   // Asked again, because two answers may have been on their way at once.
   if (!mayAdd(c, code)) return c.json({ error: "This setup link has been used or replaced." }, 403);

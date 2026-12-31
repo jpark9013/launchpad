@@ -1,18 +1,16 @@
 import { Bug, Code2, Columns2, ExternalLink, FolderOpen, Plus, RefreshCw, Rocket, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import Markdown from "react-markdown";
 import type { Attached } from "../server/types.ts";
 import { ago, api, host, minutes, money, useAction, usePoll, type Connections, type LiveRepo, type Repo, type Run, WEB } from "./api.ts";
 import { go } from "./App.tsx";
-import { Dot, Err, gitLine, repoState } from "./bits.tsx";
+import { Dot, Err, gitLine, repoState, GitHubMark, Markdown } from "./bits.tsx";
 import { chatsWith } from "./Chats.tsx";
 import { Composer } from "./Composer.tsx";
 import { Deploy } from "./Deploy.tsx";
 import { DeployStrip } from "./DeployStrip.tsx";
 import { chatKey, read, watch } from "./drafts.ts";
-import { hasModel } from "./Home.tsx";
+import { hasModel } from "./Marketplace.tsx";
 import { Instructions } from "./Instructions.tsx";
-import { GitHubMark } from "./Marks.tsx";
 import { AppIcon, IconChoice } from "./AppIcon.tsx";
 import { waiting } from "./AppList.tsx";
 import { AppAi } from "./AppAi.tsx";
@@ -105,7 +103,7 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
             {side === "Deploy" && <Deploy repo={repo} again={again} />}
             {side === "Instructions" && (
               <div className="max-w-2xl">
-                <p className="mb-4 max-w-prose text-soft">Every model that works on {repo.name} follows these, along with <a className="link" href="#/settings">the ones for every app</a>. Where they conflict, these win.</p>
+                <p className="mb-4 max-w-prose text-soft">Every model that works on {repo.name} follows these, along with <a className="link" href="#/settings/instructions">the ones for every app</a>. Where they conflict, these win.</p>
                 <Instructions value={repo.instructions ?? []} save={async (instructions) => (await api("PATCH", `/api/repos/${id}`, { instructions }), await reload())} />
               </div>
             )}

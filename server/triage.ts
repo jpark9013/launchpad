@@ -1,5 +1,5 @@
-import Anthropic from "@anthropic-ai/sdk";
-import { jsonSchemaOutputFormat } from "@anthropic-ai/sdk/helpers/json-schema";
+import { appShape, guessKind } from "./creation.ts";
+import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { isAiKey } from "./guardrail.ts";
 import { claudeClient } from "./agent/claude.ts";
@@ -26,7 +26,8 @@ export async function askJson<T>(schema: z.ZodType<T>, prompt: string, providers
       let text = "";
       let cost = 0;
       if (provider === "claude") {
-        const r = await claudeClient().messages.create(
+        const { jsonSchemaOutputFormat } = await import("@anthropic-ai/sdk/helpers/json-schema");
+        const r = await (await claudeClient()).messages.create(
           { model: id, max_tokens: 16_000, messages: [{ role: "user", content: forClaude(message) as Anthropic.ContentBlockParam[] }], output_config: { effort: "medium", format: jsonSchemaOutputFormat(json as never) } },
           { signal: limit },
         );
@@ -34,11 +35,11 @@ export async function askJson<T>(schema: z.ZodType<T>, prompt: string, providers
         text = r.content.filter((b): b is Anthropic.TextBlock => b.type === "text").map((b) => b.text).join("");
         cost = priceOf(model, { input: r.usage.input_tokens, cached: 0, output: r.usage.output_tokens });
       } else if (provider === "openai") {
-        const r = await openaiClient().responses.create({ model: id, input: [{ role: "user", content: forOpenAI(message) }], store: false, text: { format: { type: "json_schema", name: "answer", schema: json, strict: true } } }, { signal: limit });
+        const r = await (await openaiClient()).responses.create({ model: id, input: [{ role: "user", content: forOpenAI(message) }], store: false, text: { format: { type: "json_schema", name: "answer", schema: json, strict: true } } }, { signal: limit });
         text = r.output_text;
         cost = priceOf(model, { input: r.usage?.input_tokens ?? 0, cached: 0, output: r.usage?.output_tokens ?? 0 });
       } else if (provider === "gemini") {
-        const r = await geminiClient().models.generateContent({ model: id, contents: [{ role: "user", parts: forGemini(message) }], config: { responseMimeType: "application/json", responseJsonSchema: json, abortSignal: limit } });
+        const r = await (await geminiClient()).models.generateContent({ model: id, contents: [{ role: "user", parts: forGemini(message) }], config: { responseMimeType: "application/json", responseJsonSchema: json, abortSignal: limit } });
         text = r.text ?? "";
         cost = priceOf(model, { input: r.usageMetadata?.promptTokenCount ?? 0, cached: 0, output: (r.usageMetadata?.candidatesTokenCount ?? 0) + (r.usageMetadata?.thoughtsTokenCount ?? 0) });
       } else {
@@ -156,7 +157,7 @@ const Plan = z.object({
 });
 export type Plan = z.infer<typeof Plan>;
 
-export async function planApp(prompt: string, providers: Provider[], signal?: AbortSignal, kind?: Kind, media: Media[] = []): Promise<{ plan: Plan; cost: number }> {
+export async function planApp(prompt: string, providers: Provider[], signal?: AbortSignal, kind?: Kind, media: Media[] = [], context = ""): Promise<{ plan: Plan; cost: number }> {
   const r = await askJson(
     Plan,
     `Plan an app from this request.${kind ? ` The person has settled that kind is "${kind}".` : ""}
@@ -168,7 +169,8 @@ AI features run on each visitor's own AI account, which the web template already
 ${SCALE}
 
 Request:
-${prompt}`,
+${prompt}
+${context}`,
     providers,
     signal,
     media,
@@ -183,13 +185,11 @@ ${prompt}`,
   const s = sizeByRules(prompt, 0, true);
   const guess = kind ?? guessKind(prompt);
   return {
-    plan: { kind: guess, name, slug: slugify(name), description: prompt.split("\n")[0].slice(0, 160), backend: guess === "web" && /\b(account|log ?in|sign ?(in|up)|user|save|database|share|friends?|team|sync|history|store|post)s?\b/i.test(prompt), access: "invite", secrets: [], brief: [], level: Math.round(s.level), size: Math.round(s.size), parts: s.parts },
+    plan: { kind: guess, name, slug: slugify(name), description: prompt.split("\n")[0].slice(0, 160), backend: appShape(prompt, { kind: guess }).backend, access: "invite", secrets: [], brief: [], level: Math.round(s.level), size: Math.round(s.size), parts: s.parts },
     cost: 0,
   };
 }
 
-/** Without a model to ask: words for things that run by themselves, unless it's plainly a site. */
-export const guessKind = (prompt: string): Kind =>
-  /\b(bot|scrap(e|er|es|ing)|crawl(er|s|ing)?|worker|daemon|cron|background (job|service|program)|monitors?|watch(es|er) for|every (\d+ )?(minutes?|hours?|day|night|morning)|24\/7|always[- ]on|backend[- ]only)\b/i.test(prompt) && !/\b(web ?(app|site|page)|site|dashboard|landing page|chat ?bot (page|site))\b/i.test(prompt) ? "service" : "web";
+export { guessKind } from "./creation.ts";
 
 export const slugify = (s: string) => s.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "") || "app";

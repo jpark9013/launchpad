@@ -53,7 +53,7 @@ export function Reviewers({ repos }: { repos: LiveRepo[] }) {
   const on = repos.filter((r) => (r.review ?? prefs.review).every > 0);
   return (
     <>
-      {on.length === 0 ? <p className="text-soft">None are on. Turn one on under Reviewer on an app's page, or for every app in <a className="link" href="#/settings">Settings</a>.</p> : (
+      {on.length === 0 ? <p className="text-soft">None are on. Turn one on under Reviewer on an app's page, or for every app in <a className="link" href="#/settings/automation">Settings</a>.</p> : (
         <>
           <button className="btn" disabled={busy} onClick={() => void act(async () => (await api("PUT", "/api/prefs", { reviewPaused: !prefs.reviewPaused }), await reload()))}>{prefs.reviewPaused ? <><Play className="size-4" /> Resume all</> : <><Pause className="size-4" /> Pause all</>}</button>
           <ul className="mt-4 divide-y divide-line rounded-lg border border-line bg-panel">

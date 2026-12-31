@@ -7,7 +7,6 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { streamSSE } from "hono/streaming";
-import QRCode from "qrcode";
 import { z } from "zod";
 import { analyze } from "./analyze.ts";
 import { DATA_DIR, DESKTOP, DIST, HOST, PORT, WEB } from "./config.ts";
@@ -140,8 +139,9 @@ if (process.env.LAUNCHPAD_DESKTOP) setInterval(() => {
   if (n !== badge) process.send?.({ badge: (badge = n) });
 }, 5000).unref();
 app.get("/api/state", (c) => {
-  void refreshAll(5 * 60_000);
-  return c.json({ parent: parentDir().replace(homedir(), "~"), repos: repos.all().filter((r) => !r.self).map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.recent(30), own: live(source()), folders: folders(), folderIcons: folderIcons(), fix: faults().find((f) => f.work?.state === "open")?.work!.url ?? null });
+  const all = repos.all();
+  void refreshAll(5 * 60_000, all);
+  return c.json({ parent: parentDir(all).replace(homedir(), "~"), repos: all.filter((r) => !r.self).map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.overview(), own: live(source()), folders: folders(), folderIcons: folderIcons(), fix: faults().find((f) => f.work?.state === "open")?.work!.url ?? null });
 });
 app.get("/api/connections", async (c) => c.json(await connections()));
 
@@ -537,7 +537,7 @@ app.get("/api/repos/:id/share", async (c) => {
   if (!repo.liveUrl) return c.json({ url: null });
   const code = repo.template === "fullstack" && repo.access === "invite" ? vault.get(`repo:${repo.id}`, "INVITE_CODE") : null;
   const url = code ? `${repo.liveUrl}/sign-up#code=${encodeURIComponent(code)}` : repo.liveUrl;
-  return c.json({ url, invite: Boolean(code), qr: await QRCode.toDataURL(url, { margin: 1, width: 360 }) });
+  return c.json({ url, invite: Boolean(code), qr: await (await import("qrcode")).default.toDataURL(url, { margin: 1, width: 360 }) });
 });
 app.post("/api/repos/:id/open", async (c) => {
   const repo = theRepo(c.req.param("id"));
@@ -575,8 +575,11 @@ const Files = z.array(z.string()).max(20);
 app.post("/api/runs", async (c) => {
   const req = await body(c, z.object({
     mode: z.enum(["create", "edit", "ask", "ship"]), thread: Thread.optional(), repoId: z.string().optional(), prompt: z.string().trim().max(100_000), files: Files.optional(), plan: z.boolean().optional(), follows: z.string().optional(),
-    priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional(), access: z.enum(["open", "invite"]).optional(), kind: z.enum(["web", "service"]).optional(), debug: z.boolean().optional(),
+    priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional(), access: z.enum(["open", "invite"]).optional(), kind: z.enum(["web", "service"]).optional(),
+    session: z.enum(["memory", "device", "persistent"]).optional(), passwordOnly: z.boolean().optional(), visitorAi: z.boolean().optional(), debug: z.boolean().optional(),
   }));
+  if ((req.session || req.passwordOnly || req.visitorAi) && (req.mode !== "create" || req.kind === "service")) throw new Error("Session choices apply to new web apps only.");
+  if ((req.passwordOnly || req.visitorAi || (req.session && req.access)) && req.session !== "persistent") throw new Error("Choose persistent sessions for account settings.");
   if (req.plan && req.mode !== "ask") throw new Error("A plan is made without changing anything.");
   if (!req.prompt && !req.files?.length && req.mode !== "ship") throw new Error("Write what you want first.");
   notJoining(req.repoId);
@@ -694,7 +697,7 @@ const leave = () => {
 // Online, an unused machine costs money for nothing: ending well stops it, and Fly.io starts it at the next visit.
 const quiet = Number(process.env.LAUNCHPAD_IDLE_MINUTES ?? 0) * 60_000;
 if (WEB && quiet) setInterval(() => {
-  if (Date.now() - lastUse > quiet && !tending && !runs.recent(30).some((r) => r.state === "running")) leave();
+  if (Date.now() - lastUse > quiet && !tending && !going()) leave();
 }, 30_000).unref();
 for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(s, leave);
 // The desktop app says "quit" when it closes; if it crashes, the channel just ends.

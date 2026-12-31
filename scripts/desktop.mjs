@@ -33,6 +33,7 @@ async function fetchNode() {
   writeFileSync(path.join(work, `node.${ext}`), data);
   // Windows' own tar reads zip files; the one from Git doesn't.
   execFileSync(process.platform === "win32" ? path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "tar.exe") : "tar", ["-xf", `node.${ext}`], { cwd: work });
+  rmSync(path.join(work, `node.${ext}`));
   rmSync(out, { recursive: true, force: true });
   renameSync(path.join(work, name), out);
   for (const extra of ["include", "share", "CHANGELOG.md", "README.md"]) rmSync(path.join(out, extra), { recursive: true, force: true });
@@ -57,7 +58,13 @@ await build({
     // The server runs in its own Node, which can't read Electron's archive format.
     asar: false,
     npmRebuild: false,
-    files: ["desktop/main.mjs", "desktop/running.mjs", "desktop/update.mjs", "server", { from: "release/work/dist", to: "dist" }, "package.json"],
+    files: [
+      // On macOS Seatbelt handles sandboxing. ChatGPT installs Codex on demand.
+      ...(process.platform === "darwin" ? ["!node_modules/@openai/**"] : []),
+      // SDK source maps, declarations and duplicate TypeScript are only needed in development.
+      "!node_modules/**/*.{map,d.ts,d.mts,d.cts}",
+      "!node_modules/{openai,@anthropic-ai/sdk}/src/**",
+      "desktop/main.mjs", "desktop/running.mjs", "desktop/update.mjs", "server", { from: "release/work/dist", to: "dist" }, "package.json"],
     extraResources: [{ from: "release/work/node", to: "node" }, { from: "templates", to: "app/templates", filter: ["**/*", "!**/node_modules", "!**/.next", "!**/.data"] }, { from: "library", to: "app/library" }, { from: "skills", to: "app/skills" }],
     artifactName: "Launchpad-${version}-${os}-${arch}.${ext}",
     icon: "desktop/icon.png",

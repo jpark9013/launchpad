@@ -16,9 +16,28 @@ After that it updates itself. New versions download in the background, through t
 
 Or run it from source on a Mac, with Node 24 or newer: `npm install`, then `npm start`. Its **Update** button brings in the newest `main`, rebuilds and restarts in place, as long as that folder is on `main` without changes of its own. The app and the source version share the same data, so only one runs at a time. If a different version is already running when you open the app, it offers to close that one.
 
+## Resource use
+
+Run `node scripts/startup.mjs` on an idle machine to compare revisions. It starts five separate Node processes on ephemeral loopback ports with empty data directories. It records server import time, CPU time through the first 350 ms after import and a garbage collection, and resident and heap memory at that point. The desktop window, external tools and app builds are outside the measurement.
+
+| Apple silicon development measurement | Before | After |
+| --- | ---: | ---: |
+| Median server import | 341 ms | 161 ms |
+| Median CPU time | 567 ms | 303 ms |
+| Median resident memory | 166 MiB | 119 MiB |
+| Median JS heap | 38 MiB | 17 MiB |
+| First web bundle, uncompressed | 577 KiB | 446 KiB |
+| Unpacked macOS app, before optional downloads | 922 MiB | 486 MiB |
+
+The packaging comparison uses the same app and dependencies with the two sets of packaging rules. It excludes npm caches and downloaded tools. The Codex install adds roughly 370 MiB on a Mac that uses ChatGPT.
+
+The server now imports provider SDKs, passkeys and MCP transports when used. Hidden windows pause recurring UI polls. The overview reads a short summary from SQLite and the run page loads details. The web entry defers Markdown and the template picker. Keep these boundaries when adding features. For the next round, profile active builds and the Electron renderer separately. A server rewrite would still need the Node toolchain to build generated apps.
+
 ## Connect
 
-In **Settings**. Each sign-in opens the service's own page in your browser; if this computer is already signed in, one click is enough.
+Open **Settings → AI & GitHub** for model accounts and source control. The **Marketplace** groups hosting, databases, Google sign-in and MCP servers. Search by name or use the Apps, MCP and Connected filters. Opening an integration shows its setup and disconnect controls.
+
+The Mac desktop app downloads a pinned Codex CLI when you first choose ChatGPT. If you used a version that included Codex and ChatGPT is shown as disconnected, choose it again to install the tool. Other desktop platforms still bundle it for sandboxing.
 
 | Service | Needed for | How |
 |---|---|---|
@@ -33,15 +52,19 @@ In **Settings**. Each sign-in opens the service's own page in your browser; if t
 
 **Claude and Google plans** work through those companies' own programs, Claude Code and Antigravity. Launchpad downloads a fixed version of each when you first sign in, and you sign in to that program on its maker's page. Launchpad never sees the sign-in. Each program runs in an empty folder with its own tools for files and commands switched off or refused, and works on your app only through Launchpad's, which are sandboxed and can't open `.env` files. If you already use Claude Code here, that sign-in is found and shared. Which Gemini models you get depends on your Google plan.
 
-**Google sign-in** puts "Continue with Google" in your apps with accounts. Google lets nobody make the credentials for that by program, so Launchpad has you do it once instead of for every app. It puts a small endpoint on your Vercel ([templates/google-sign-in](templates/google-sign-in)), you make a Google client for its address, and all your apps sign people in through it. You can switch to another client in Settings without shipping anything. An app gets the button the next time you ship it. One made before this came with new apps needs a request on its page first.
+**Google sign-in** puts "Continue with Google" in your apps with accounts. Google lets nobody make the credentials for that by program, so Launchpad has you do it once instead of for every app. It puts a small endpoint on your Vercel ([templates/google-sign-in](templates/google-sign-in)), you make a Google client for its address, and all your apps sign people in through it. You can switch to another client in the Marketplace without shipping anything. An app gets the button the next time you ship it. One made before this came with new apps needs a request on its page first.
 
 **Google Chrome or Microsoft Edge**, if installed, is what Launchpad tries your live apps out with. Without either, it can still tell when an app goes down, but not when a button in it stops working.
 
-**Appearance**, at the top of Settings, has light and dark themes, text size and the button color.
+**Appearance**, on its own page in Settings, has light and dark themes, text size and the button color.
 
 ## Starting from a template
 
 **New app** has over a hundred templates: games, everyday life, money, learning, work, community, creative tools, data and maps, AI, websites, developer tools and always-on programs. Pick one and answer a few questions. For a game those are 2D or 3D, camera, players (alone, against the computer, or friends on one device or online), world (rounds, levels, an open map, endless, or new every time), look, pace and how progress is kept. Launchpad writes the request in the box, where you can change every word before building.
+
+You can also choose a session when you write your own prompt. **Memory only** starts fresh on reload. **Save on device** keeps data in the browser. **Persistent · sign in** adds an account, a private database workspace and a choice of open or invite-only registration. Select email and password alone or include the shared Google connection. These choices take priority over the template text.
+
+Try the **Personal workspace** template for a working account flow, a paged task list and per-user preferences. Development uses embedded Postgres. Publishing uses Neon. **Include personal AI settings** adds a page where visitors connect their own provider and choose an OpenRouter model. Credentials belong to the browser session. After signing out and back in, reconnect the provider to use it again. The saved model preference survives. Launchpad's desktop AI sign-ins stay on the builder's machine.
 
 Computer opponents are ordinary code in the game, never an AI model, so nobody has to sign in to play. The templates are in [web/templates.ts](web/templates.ts).
 
@@ -53,10 +76,12 @@ Computer opponents are ordinary code in the game, never an AI model, so nobody h
 
 ## What happens on "Build and launch"
 
+Review the suggested services and MCP tools. Green means set up, red means setup is missing, and unknown means the status could not be loaded. The review uses your prompt, explicit choices and stored connection state. The planner may discover additional requirements. Open any row to configure it and return to your draft. A model is required to start. Publishing can wait, and tools are optional.
+
 1. **Plan.** A small model names the app and decides whether it needs a backend and who may sign up.
 2. **Set up.** Copies `templates/base` (Next.js), plus `templates/fullstack` (accounts, Postgres, rate limits) when there's a backend. A program that runs by itself, such as a chess bot or a scraper, gets `templates/service` instead.
 3. **Build.** The chosen model writes the app.
-4. **Check.** Production build, types, a real boot, and for apps with accounts a refused and an accepted sign-up. Failures go back to the model twice, then to a stronger one. Nothing ships until this passes.
+4. **Check.** Production build, types, a real boot, and for apps with accounts a refused and an accepted sign-up. The workspace starter also tests two accounts for data isolation. New games asking for challenging levels run seeded simulations against the actual rules using the shared difficulty checker. Failures go back to the model twice, then to a stronger one. Nothing ships until this passes.
 5. **Ship.** Secret scan, private GitHub repo, its own Neon database, Vercel. Always-on programs go to one small machine on Fly.io, about $2 a month. A failed deploy goes back to be fixed (see below).
 6. **Live.** Opens the public address the way a stranger's phone would before calling it done, then goes through it in a hidden browser to find what doesn't work.
 
@@ -97,13 +122,13 @@ It also happens by itself while **Debug automatically** is on. If a deploy takes
 
 **Reviewer**, per app or for all of them in Settings, has a model other than the one that built the app look it over for bugs, security, ease of use and simplicity. After the first look it only reads what changed since, at most every few hours, day or week, and skips small changes. It uses your ChatGPT plan if you're signed in; otherwise a look stops at 50¢, and so does making the changes. It either suggests or makes them, and holds off when your AI limits are low. Pause it on the app's page, or all of them under **Running and limits**.
 
-**Instructions for every app**, in Settings, go to every model in every app, such as how the design should and shouldn't look.
+**Settings → Instructions** shows a compact list of rules. Search by title, contents or scope. Expand a row to edit it or use its checkbox to turn it on or off.
 
 **Instructions** are standing rules every model follows. Those for every app are in Settings, and each app has its own on its page, which win where they conflict. They come in separate blocks with a name and a switch, so one can be turned off without deleting it. A block can be for every agent, only for those building or debugging, or, in Settings, only for games. Settings starts with a set you can edit: look up how it's done first, use libraries and game engines, keep it light on processor and memory, smooth and detailed games, and how to debug. When a new version of Launchpad brings another block it's added once, and one you delete stays deleted.
 
 **Skills** are short guides in [skills](skills) that a model opens only when the work calls for one, such as 3D games, accounts or debugging, so they cost almost nothing otherwise. A repo's own `.claude/skills` or `.agents/skills` come first, then yours in `~/.claude/skills`. Models on a Claude or ChatGPT plan can also search the web.
 
-**Tools for every AI**, in Settings, adds MCP servers for every model alike. Paste an address, a command or the `mcpServers` block from a server's instructions. Servers that need a browser sign-in aren't supported, only keys. They run outside the sandbox, so add only ones you trust. One that `npx` downloads is fixed to the exact version it had when you added it, so new code doesn't arrive by itself; to update it, remove it and add it again.
+**Marketplace → Manage MCP servers** adds tools for every model. Paste an address, a command or the `mcpServers` block from a server's instructions. Servers that need a browser sign-in aren't supported, only keys. They run outside the sandbox, so add only ones you trust. One that `npx` downloads is fixed to the exact version it had when you added it, so new code doesn't arrive by itself; to update it, remove it and add it again.
 
 ## Writing a prompt
 
@@ -138,7 +163,7 @@ Both are under **More** at the top of the page of any app that's online. The **S
 
 ## The common library
 
-Your apps share one library, so the same thing isn't written twice. Before a model writes something general it looks there, and what it writes that another app could use goes back. **Settings** lists what's in it and which apps use each piece.
+Your apps share one library, so the same thing isn't written twice. Before a model writes something general it looks there, and what it writes that another app could use goes back. **Settings → Common library** lets you search by piece or app, filter to pieces in use and expand one to see its description and users.
 
 Every app gets its own copy, in `common/<name>`, so it builds anywhere without a private package. When Launchpad next changes an app, copies the app hasn't altered are brought up to date first, and the app's check runs against them. Nothing that's online changes by itself. A piece is only taken in when the run passed the app's check and the piece stands alone, holds nothing that looks like a secret and doesn't reach an AI account. Copies a run didn't touch, such as ones that came with a repo you imported, are never taken in.
 

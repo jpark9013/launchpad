@@ -1,12 +1,15 @@
 import { ArrowUp, ChevronDown, ClipboardList, Hammer, MessageSquare } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { onPlan } from "../server/plans.ts";
-import type { Choice, Effort, Mode, Provider } from "../server/types.ts";
+import type { Setup, Choice, Effort, Mode, Provider } from "../server/types.ts";
 import { api, minutes, money, useAction, type ModelInfo, type Priority, type Route, type Run } from "./api.ts";
 import { Err } from "./bits.tsx";
 import { chatKey } from "./drafts.ts";
-import { Templates, type Start } from "./Templates.tsx";
+import type { Start } from "./Templates.tsx";
+import { SetupReview } from "./Marketplace.tsx";
 import { PromptBox, useDraft, type BuiltIn } from "./PromptBox.tsx";
+
+const Templates = lazy(() => import("./Templates.tsx").then((m) => ({ default: m.Templates })));
 
 const PRIORITIES: [Choice, string][] = [["auto", "Auto"], ["balanced", "Balanced"], ["quality", "Best result"], ["cheap", "Lowest cost"], ["fast", "Fastest"]];
 const AIM: Record<Priority, string> = { balanced: "a balance of quality, cost and speed", quality: "the best result", cheap: "the lowest cost", fast: "speed" };
@@ -43,12 +46,22 @@ export function Composer({ mode, repoId, thread, disabled, onRun, first = "chang
   };
   const [provider, model, effort] = manual.split("|");
   const [agents, setAgents] = useState("");
-  const { access = "", kind = "" } = draft.picks;
+  const [review, setReview] = useState(false);
+  const { access = "", kind = "", session = "", login = "", visitorAi = "" } = draft.picks;
+  const setup: Setup = kind === "service" ? { kind } : {
+    kind: kind === "web" ? kind : undefined,
+    session: session === "memory" || session === "persistent" || session === "device" ? session : undefined,
+    ...(session === "persistent" ? {
+      access: access === "open" ? "open" : "invite",
+      passwordOnly: login === "password",
+      visitorAi: visitorAi === "yes",
+    } : {}),
+  };
   const top = useRef<HTMLDivElement>(null);
   const { template } = draft.picks; // what one wrote: replacing it unchanged loses nothing
   const begin = (s: Start) => {
     if (!draft.empty && prompt !== template && !confirm("Replace what you've written so far?")) return false;
-    draft.pick({ kind: s.kind, access: s.access, template: s.text });
+    draft.pick({ kind: s.kind, access: s.access, session: s.session, login: "", visitorAi: s.visitorAi ? "yes" : "", template: s.text });
     draft.setText(s.text);
     top.current?.scrollIntoView({ block: "center" });
     top.current?.querySelector("textarea")?.focus({ preventScroll: true });
@@ -76,6 +89,7 @@ export function Composer({ mode, repoId, thread, disabled, onRun, first = "chang
     return () => ((live = false), clearTimeout(t));
   }, [prompt, repoId, thread, actual, priority, agents, manual]);
 
+  const submit = () => { if (ready) mode === "create" ? setReview(true) : void send(); };
   const send = async () => {
     if (!ready || sending.current) return;
     sending.current = true; // a second Enter before the first one is answered
@@ -89,8 +103,9 @@ export function Composer({ mode, repoId, thread, disabled, onRun, first = "chang
         if (name === "ship" && (rest.trim() || draft.ids.length)) throw new Error("Send /ship on its own. Send your changes first.");
         const { run } = await api<{ run: Run }>("POST", "/api/runs", name === "ship" ? { mode: "ship", repoId, thread, prompt: "" } : {
           mode: mode === "create" ? "create" : now === "change" ? "edit" : "ask", repoId, thread, prompt: words, files: draft.ids, ...(now === "plan" && mode === "edit" ? { plan: true } : {}), ...(follows && now === "plan" ? { follows } : {}),
-          ...chosen(), ...(mode === "create" && kind ? { kind } : {}), ...(mode === "create" && access && kind !== "service" ? { access } : {}),
+          ...chosen(), ...(mode === "create" ? setup : {}),
         });
+        setReview(false);
         draft.clear();
         onRun(run);
       });
@@ -111,7 +126,7 @@ export function Composer({ mode, repoId, thread, disabled, onRun, first = "chang
         draft={draft}
         repoId={repoId}
         autoFocus={autoFocus}
-        onSend={() => void send()}
+        onSend={submit}
         rows={mode === "create" ? (template && prompt ? 10 : 4) : 3}
         builtIn={mode === "edit" ? COMMANDS : []}
         label={mode === "create" ? "Describe the app" : "Describe the change or question"}
@@ -151,18 +166,35 @@ export function Composer({ mode, repoId, thread, disabled, onRun, first = "chang
               <option value="service">Always-on program</option>
             </select>
           )}
-          {mode === "create" && kind !== "service" && (
-            <select aria-label="Who can create an account" value={access} onChange={(e) => draft.pick({ access: e.target.value })} className="pick">
-              <option value="">Any sign-ups</option>
-              <option value="invite">Invite only</option>
-              <option value="open">Anyone can join</option>
-            </select>
-          )}
           </div>
-          <button className="go" title={goes} disabled={!ready} onClick={() => void send()}>
+          <button className="go" title={goes} disabled={!ready} onClick={submit}>
             <span>{goes}</span> <ArrowUp className="size-4" />
           </button>
       </PromptBox>
+      {mode === "create" && kind !== "service" && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <label className="flex flex-wrap items-center gap-2 font-medium">Session
+            <select aria-label="Session" className="pick" value={session} onChange={(e) => draft.pick({ session: e.target.value })}>
+              <option value="">Decide from prompt</option>
+              <option value="memory">Memory only</option>
+              <option value="device">Save on device</option>
+              <option value="persistent">Persistent · sign in</option>
+            </select>
+          </label>
+          {session === "persistent" && <>
+            <select aria-label="Sign-in methods" value={login} onChange={(e) => draft.pick({ login: e.target.value })} className="pick">
+              <option value="">Email + Google when set up</option>
+              <option value="password">Email and password only</option>
+            </select>
+            <select aria-label="Who can create an account" value={access || "invite"} onChange={(e) => draft.pick({ access: e.target.value })} className="pick">
+              <option value="invite">Invite only</option>
+              <option value="open">Anyone can join</option>
+            </select>
+            <label className="flex min-h-9 items-center gap-2"><input type="checkbox" className="size-4 accent-ink" checked={visitorAi === "yes"} onChange={(e) => draft.pick({ visitorAi: e.target.checked ? "yes" : "" })} />Include personal AI settings</label>
+          </>}
+        </div>
+      )}
+      {review && <SetupReview prompt={prompt} setup={setup} close={() => setReview(false)} proceed={() => void send()} busy={busy} error={error} />}
       {ideas && draft.empty && (
         <p className="mt-3 flex flex-wrap items-center gap-2 text-sm"><span className="text-soft">Or start from one of these:</span>
           {ideas.map((i) => <button key={i} className="min-h-9 rounded-md border border-line px-3 py-1 text-left hover:border-soft" onClick={() => draft.setText(i)}>{i}</button>)}
@@ -199,7 +231,7 @@ export function Composer({ mode, repoId, thread, disabled, onRun, first = "chang
           </div>
         </div>
       )}
-      {templates && <>{templates}<div className="mt-8"><Templates onUse={begin} /></div></>}
+      {templates && <>{templates}<div className="mt-8"><Suspense fallback="Loading templates…"><Templates onUse={begin} /></Suspense></div></>}
     </div>
   );
 }

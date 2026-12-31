@@ -3,11 +3,10 @@ import { useEffect, useState } from "react";
 import type { HostedService } from "../server/types.ts";
 import { ago, api, minutes, useAction, usePoll, type LiveRepo, type Run } from "./api.ts";
 import { go } from "./App.tsx";
-import { Dot, Err } from "./bits.tsx";
+import { Dot, Err, Stop } from "./bits.tsx";
 import { Flow } from "./Flow.tsx";
 import { DEBUG } from "./RunView.tsx";
 import { lineOf, outcomeOf, SERVICES, stripRun, triesToShip } from "./steps.ts";
-import { Stop } from "./Stop.tsx";
 
 /** Where the work on an app stands, across the top of its page: from the plan to each service it goes to. */
 export function DeployStrip({ repo, runs, runId, again }: { repo: LiveRepo; runs: Run[]; /** The run being looked at, if it's a particular one. */ runId?: string; again: () => Promise<void> }) {
@@ -28,7 +27,7 @@ function Strip({ run, repo, chosen, again }: { run: Run; repo: LiveRepo; chosen:
   const [open, setOpen] = useState<boolean | null>(null);
   const running = run.state === "running";
   const { tone, said, to } = outcomeOf(run, repo);
-  const connect = run.needs.map((n) => SERVICES[n as HostedService]).filter(Boolean);
+  const connect = run.needs.filter((n): n is HostedService => Object.hasOwn(SERVICES, n));
   const secrets = run.needs.includes("secrets");
   // A deploy that went well takes one line, and the rest of it a click.
   const fine = tone === "ok" && !connect.length && !secrets;
@@ -63,7 +62,9 @@ function Strip({ run, repo, chosen, again }: { run: Run; repo: LiveRepo; chosen:
               </div>
               {!running && run.error && <p className={`line-clamp-3 max-w-prose break-words whitespace-pre-wrap ${run.state === "failed" ? "text-bad" : "text-soft"}`}>{run.error}</p>}
               {!running && run.mode === "ship" && run.summary && <p className="line-clamp-4 max-w-prose break-words whitespace-pre-wrap">{run.summary}</p>}
-              {connect.length > 0 && <p className="max-w-prose">Connect {connect.join(" and ")} in <a className="link font-medium" href="#/settings">Settings</a>, then press Ship.</p>}
+              {connect.length > 0 && <p className="max-w-prose">Connect {connect.map((id, i) => (
+                <span key={id}>{i > 0 && " and "}<a className="link font-medium" href={id === "github" ? "#/settings/accounts" : "#/marketplace/" + id}>{SERVICES[id]}</a></span>
+              ))}, then press Ship.</p>}
               {secrets && <p className="max-w-prose">Some secrets it needs aren't set. Add them under Secrets, then press Ship.</p>}
               {run.needs.includes("manual-host") && repo.analysis && repo.analysis.target !== "none" && <p className="max-w-prose text-soft">{repo.analysis.title} is the right host for this one, and that part is by hand. The steps are under Deploy.</p>}
               <Err>{error}</Err>

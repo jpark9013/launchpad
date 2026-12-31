@@ -103,7 +103,7 @@ export async function finishSignIn(s: SignInService) {
     const before = via(s);
     settings.set(`${s}Via`, "browser");
     try {
-      if (s === "claude") await claudeClient().models.list({ limit: 1 });
+      if (s === "claude") await (await claudeClient()).models.list({ limit: 1 });
       else remember("vercel", await vercelAccount());
     } catch (e) {
       settings.set(`${s}Via`, before);
@@ -136,9 +136,9 @@ export async function connect(service: keyof typeof KEYS, key: string) {
     }
     vault.set("provider", name, key);
     if (service === "claude") settings.set("claudeVia", "key");
-    if (service === "claude") await claudeClient().models.list({ limit: 1 });
-    else if (service === "openai") await openaiClient().models.list();
-    else await geminiClient().models.list({ config: { pageSize: 1 } });
+    if (service === "claude") await (await claudeClient()).models.list({ limit: 1 });
+    else if (service === "openai") await (await openaiClient()).models.list();
+    else await (await geminiClient()).models.list({ config: { pageSize: 1 } });
   } catch (e) {
     if (service === "claude") settings.set("claudeVia", claudeWas);
     if (previous) vault.set("provider", name, previous);

@@ -3,7 +3,7 @@ import { vault } from "../vault.ts";
 import { api, sleep } from "./http.ts";
 
 const call = <T>(path: string, init?: Parameters<typeof api>[3], key = vault.get("provider", "Neon API key")) => {
-  if (!key) throw new Error("Connect Neon in Settings to create databases.");
+  if (!key) throw new Error("Connect Neon in the Marketplace to create databases.");
   return api<T>("Neon", endpoints.neon + path, key, init);
 };
 

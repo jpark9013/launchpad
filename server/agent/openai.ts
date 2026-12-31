@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import OpenAI from "openai";
-import { toResponseInputItems } from "openai/lib/responses/ResponseInputItems";
+import type OpenAI from "openai";
 import { endpoints } from "../config.ts";
 import { forOpenAI } from "../files.ts";
 import { watched } from "../limits.ts";
@@ -8,14 +7,14 @@ import { vault } from "../vault.ts";
 import { AgentError, arrival, MAX_TURNS, opening, type Session, type SessionOptions } from "./index.ts";
 import { callTool, toolsFor } from "./tools.ts";
 
-export function openaiClient() {
+export async function openaiClient() {
+  const { default: OpenAI } = await import("openai");
   const apiKey = vault.get("provider", "OpenAI API key");
   if (!apiKey) throw new AgentError("Add an OpenAI API key in Settings.");
   return new OpenAI({ apiKey, baseURL: endpoints.openai ?? "https://api.openai.com/v1", maxRetries: 4, fetch: watched("openai") });
 }
 
 export class OpenAISession implements Session {
-  private client = openaiClient();
   private input: OpenAI.Responses.ResponseInput = [];
   private cacheKey = randomUUID();
   o: SessionOptions;
@@ -25,9 +24,11 @@ export class OpenAISession implements Session {
 
   async send(prompt: string) {
     const { o } = this;
+    const client = await openaiClient();
+    const { toResponseInputItems } = await import("openai/lib/responses/ResponseInputItems");
     this.input.push({ role: "user", content: forOpenAI(opening(o, prompt, !this.input.length)) });
     for (let turn = 0; turn < MAX_TURNS; turn++) {
-      const stream = await this.client.responses.create(
+      const stream = await client.responses.create(
         {
           model: o.model.id,
           instructions: o.system,

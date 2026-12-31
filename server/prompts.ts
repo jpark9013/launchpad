@@ -75,7 +75,7 @@ ${request}
 </request>
 
 Name: ${plan.name}
-${plan.kind === "service" ? "It's an always-on program with no screens beyond its status page. Replace the placeholder job in src/main.ts." : plan.backend ? "It has accounts and a Postgres database, both already wired up. Replace the starter page, add your tables to db/schema.ts, and restyle the sign-in and sign-up pages to match." : "It has no backend. Keep any state in the browser."}${plan.kind === "web" ? " Any AI goes through lib/ai.ts, on the visitor's own account." : ""}
+${plan.kind === "service" ? "It's an always-on program with no screens beyond its status page. Replace the placeholder job in src/main.ts." : plan.backend ? "It has accounts and a Postgres database, both already wired up. Adapt the working private list in components/workspace.tsx and app/api/workspace/route.ts to the requested domain. Keep real create, read, update, delete and preferences where relevant. Remove unused examples, add migrations, and match the auth pages to the app. Test loading, empty, invalid, saved, signed-out and second-account isolation states." : "It has no backend. Keep any state in the browser."}${plan.kind === "web" ? " Any AI goes through lib/ai.ts, on the visitor's own account." : ""}
 ${plan.secrets.length ? `Keys that will exist at run time: ${plan.secrets.map((s) => `${s.name} (${s.why})`).join("; ")}. ${plan.kind === "service" ? "It must start without them and say on its status page which is missing" : "The app must build without them and explain on screen when one is missing"}.\n` : ""}${plan.brief.length ? `\nDetails settled during planning. Where they conflict with the request, the request wins:\n${plan.brief.map((b) => `- ${b}`).join("\n")}` : ""}`;
 }
 

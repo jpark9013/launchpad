@@ -1,20 +1,18 @@
-import { GoogleGenAI, ThinkingLevel, type Content, type Part } from "@google/genai";
+import type { Content, Part } from "@google/genai";
 import { endpoints } from "../config.ts";
 import { forGemini } from "../files.ts";
 import { vault } from "../vault.ts";
 import { AgentError, arrival, MAX_TURNS, opening, type Session, type SessionOptions } from "./index.ts";
 import { callTool, toolsFor } from "./tools.ts";
 
-export function geminiClient() {
+export async function geminiClient() {
+  const { GoogleGenAI } = await import("@google/genai");
   const apiKey = vault.get("provider", "Gemini API key");
   if (!apiKey) throw new AgentError("Add a Gemini API key in Settings.");
   return new GoogleGenAI({ apiKey, vertexai: false, httpOptions: { baseUrl: endpoints.gemini, retryOptions: { attempts: 5 } } });
 }
 
-const LEVEL = { low: ThinkingLevel.LOW, medium: ThinkingLevel.MEDIUM, high: ThinkingLevel.HIGH, xhigh: ThinkingLevel.HIGH, max: ThinkingLevel.HIGH };
-
 export class GeminiSession implements Session {
-  private client = geminiClient();
   private contents: Content[] = [];
   o: SessionOptions;
   constructor(o: SessionOptions) {
@@ -23,9 +21,12 @@ export class GeminiSession implements Session {
 
   async send(prompt: string) {
     const { o } = this;
+    const client = await geminiClient();
+    const { ThinkingLevel } = await import("@google/genai");
+    const LEVEL = { low: ThinkingLevel.LOW, medium: ThinkingLevel.MEDIUM, high: ThinkingLevel.HIGH, xhigh: ThinkingLevel.HIGH, max: ThinkingLevel.HIGH };
     this.contents.push({ role: "user", parts: forGemini(opening(o, prompt, !this.contents.length)) });
     for (let turn = 0; turn < MAX_TURNS; turn++) {
-      const stream = await this.client.models.generateContentStream({
+      const stream = await client.models.generateContentStream({
         model: o.model.id,
         contents: this.contents,
         config: {
