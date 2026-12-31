@@ -43,7 +43,7 @@ if cp -Rp "$from" "$new" && mv "$to" "$old"; then mv "$new" "$to" || mv "$old" "
  * Puts the update in place. Everything but the .deb is replaced once Launchpad has closed, by
  * something that outlives it; the .deb needs the person's password, so that happens first.
  */
-export async function install(/** @type {Installation} */ { kind, target }, /** @type {Ready} */ { version, file }, /** @type {string} */ data, reopen = true) {
+export async function install(/** @type {Installation} */ { kind, target }, /** @type {Ready} */ { version, file }, /** @type {string} */ data, reopen = true, waitFor = process.pid) {
   // Read at the next start: still on the old version then means it didn't work.
   mkdirSync(path.join(data, "updates"), { recursive: true });
   writeFileSync(path.join(data, "updates", "tried"), version);
@@ -56,8 +56,8 @@ export async function install(/** @type {Installation} */ { kind, target }, /** 
     return;
   }
   // macOS starts apps afresh, without the settings this one was started with.
-  const settings = Object.entries(process.env).filter(([k]) => /^LAUNCHPAD_/.test(k)).flatMap(([k, v]) => ["--env", `${k}=${v}`]);
+  const settings = Object.entries(process.env).filter(([k]) => /^LAUNCHPAD_/.test(k) && !["LAUNCHPAD_INSTALLED", "LAUNCHPAD_DESKTOP", "LAUNCHPAD_NO_OPEN"].includes(k)).flatMap(([k, v]) => ["--env", `${k}=${v}`]);
   const open = !reopen ? [""] : kind === "mac" ? ["/usr/bin/open", "-n", ...settings, target] : [target, ...process.argv.slice(1).filter((a) => a === "--no-sandbox")];
   if (!existsSync(file)) throw new Error("The downloaded update is gone. It will be downloaded again.");
-  spawn("/bin/sh", ["-c", SWAP, "sh", String(process.pid), file, target, ...open], detached).unref();
+  spawn("/bin/sh", ["-c", SWAP, "sh", String(waitFor), file, target, ...open], detached).unref();
 }

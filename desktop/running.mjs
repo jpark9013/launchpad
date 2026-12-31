@@ -36,3 +36,8 @@ export async function stopRunning(/** @type {Running} */ r) {
   }
   throw new Error("The Launchpad that is already running didn't stop. Press Ctrl+C in its terminal window, then open this one again.");
 }
+
+/** Private pipe to the window. A record separator distinguishes messages from ordinary Node output. */
+export function tell(/** @type {{ link?: string, other?: string, version?: string, working?: number, badge?: number, notice?: import("../server/notices.ts").Notice, message?: string, error?: string }} */ message) {
+  process.stdout.write(`\x1e${JSON.stringify(message)}\n`);
+}
