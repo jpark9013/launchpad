@@ -8,6 +8,9 @@ export const groups = (is: number, hits = 0xffff) => (is << 16) | hits;
 
 export interface Hit { distance: number; point: THREE.Vector3; normal: THREE.Vector3; /** Whatever was given to own(). */ owner: unknown }
 
+/** Started once for the whole page. A second start swaps the memory under everything the first one made, and it breaks. */
+let ready: Promise<void> | undefined;
+
 /** Rules that import only this, walker.ts, car.ts and plane.ts also run in plain Node, so a test can play the real game. That's why these name files with .ts. */
 /** Rapier with what games keep needing: things that follow their bodies smoothly, rays that say what they hit, and walls from models. */
 export class Physics {
@@ -17,7 +20,7 @@ export class Physics {
 
   constructor(gravity: number) { this.world = new RAPIER.World({ x: 0, y: gravity, z: 0 }); }
   static async create(gravity = -22) {
-    await RAPIER.init();
+    await (ready ??= RAPIER.init());
     return new Physics(gravity);
   }
 

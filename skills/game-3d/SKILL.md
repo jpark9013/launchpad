@@ -12,7 +12,7 @@ description: Three.js and Rapier: setup, physics, instancing, level of detail, l
 - Loop: the common library's `game-loop` piece.
 
 ## Set up
-- An engine can't run on the server. Load it with `await import(...)` inside an effect in a client component, and stop there if it unmounted meanwhile. `await RAPIER.init()` first.
+- An engine can't run on the server. Load it with `await import(...)` inside an effect in a client component, and stop there if it unmounted meanwhile. `await RAPIER.init()` first, and only once per page: keep its promise in a module variable, because a second start (React mounts twice in development) breaks every world made before it.
 - Step physics at a fixed 1/60 s and draw between the last two steps, so speed doesn't depend on the screen.
 - Colliders match what's drawn. Fast things need `setCcdEnabled(true)`. Cast a ray to put things on the ground, and to keep the camera out of walls.
 

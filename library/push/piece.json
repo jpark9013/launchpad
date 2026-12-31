@@ -1,0 +1,5 @@
+{
+  "about": "Notifications on phones and computers, also while the app is closed (Web Push). The service worker shows them; on an iPhone the app has to be on the home screen first.",
+  "exports": ["server: canPush, publicKey, isDevice(x), push(devices, message): Promise<string[]> (the ones that are gone)", "client: usePush(publicKey): { state, turnOn(save), turnOff(forget) }"],
+  "packages": { "web-push": ">=4", "react": ">=19" }
+}

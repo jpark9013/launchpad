@@ -13,6 +13,16 @@ self.addEventListener("message", (e) => {
   if (e.data === "forget") e.waitUntil(caches.delete(PHOTOS));
 });
 
+self.addEventListener("push", (e) => {
+  const m = e.data?.json() ?? {};
+  e.waitUntil(self.registration.showNotification(m.title ?? "", { body: m.body, tag: m.tag, renotify: Boolean(m.tag), icon: "/icons/192", data: { url: m.url ?? "/" } }));
+});
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url ?? "/", location.origin);
+  if (url.origin === location.origin) e.waitUntil(self.clients.matchAll({ type: "window" }).then(async ([open]) => (open ? (await open.navigate(url.href).catch(() => {}), open.focus()) : self.clients.openWindow(url.href))));
+});
+
 self.addEventListener("fetch", (e) => {
   const { request } = e, url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== location.origin) return;

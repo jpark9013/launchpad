@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createECDH, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { push } from "../actions.ts";
@@ -12,7 +12,8 @@ import { tooBig } from "../deploy/recipe.ts";
 import * as vercel from "../deploy/vercel.ts";
 import { commitAll, createPrivateRemote, gh, git, githubAccount, goTo, remoteOf, trackedAndNew, assertNoLeaks } from "../git.ts";
 import { aiParts, isAiKey, ownerAi, refusal, WHY } from "../guardrail.ts";
-import { getsGoogle, signInVars } from "../google.ts";
+import { endpointVars, getsEndpoint } from "../endpoint.ts";
+import { roomVars, usesRooms } from "../rooms.ts";
 import { restoreGate } from "../scaffold.ts";
 import { redact } from "../scan.ts";
 import { inShort, tryOut } from "../tryout.ts";
@@ -112,11 +113,9 @@ export abstract class Shipper extends Mender {
       const domain = await vercel.productionDomain(project.id);
       const origin = domain && `${endpoints.liveScheme}://${domain}`;
       if (origin) vault.set(scope, "BETTER_AUTH_URL", origin);
-      for (const [name, value] of Object.entries(signInVars(repo, origin))) {
-        if (value) vault.set(scope, name, value);
-        else if (vault.has(scope, name)) (await vercel.removeEnv(project.id, name), vault.delete(scope, name));
-      }
+      await this.give(repo, project.id, endpointVars(repo, origin));
     }
+    repo = await this.supply(repo, project.id);
     const nameless = repo.template === "fullstack" && !vault.has(scope, "BETTER_AUTH_URL");
     // Vercel keeps this one so that nobody can read it back, and no copy stays here: with it, the owner could decrypt visitors' AI keys.
     if (isWeb(repo)) {
@@ -139,8 +138,43 @@ export abstract class Shipper extends Mender {
       }
       return { ...result, live: { host: "vercel" as const, ref: (d.id ?? d.uid)! } };
     });
-    // Vercel may give out the address only with the first deploy, and Google sign-in goes with the address.
-    if (nameless && getsGoogle(repo) && (await vercel.productionDomain(project.id))) await this.deploy(repos.get(repo.id)!, framework, rootDirectory, github);
+    // Vercel may give out the address only with the first deploy, and signing in with Google and sending email go with the address.
+    if (nameless && getsEndpoint(repo) && (await vercel.productionDomain(project.id))) await this.deploy(repos.get(repo.id)!, framework, rootDirectory, github);
+  }
+
+  private async give(repo: Repo, projectId: string, vars: Record<string, string | null>) {
+    const scope = `repo:${repo.id}` as const;
+    for (const [name, value] of Object.entries(vars)) {
+      if (value) vault.set(scope, name, value);
+      else if (vault.has(scope, name)) (await vercel.removeEnv(projectId, name), vault.delete(scope, name));
+    }
+  }
+
+  /** What the parts from the common library need to work online. */
+  private async supply(repo: Repo, projectId: string) {
+    const scope = `repo:${repo.id}` as const, has = (file: string) => existsSync(path.join(repo.path, file));
+    if (has("common/push/server.ts") && !vault.has(scope, "PUSH_PRIVATE_KEY")) {
+      // Devices know the app by these, so they stay the same for good.
+      const key = createECDH("prime256v1");
+      key.generateKeys();
+      vault.set(scope, "PUSH_PUBLIC_KEY", key.getPublicKey("base64url"));
+      vault.set(scope, "PUSH_PRIVATE_KEY", key.getPrivateKey("base64url").padStart(43, "A"));
+    }
+    // An imported project may have set its own on Vercel.
+    if (isWeb(repo) && has("vercel.json") && /"(schedules|crons)"/.test(readFileSync(path.join(repo.path, "vercel.json"), "utf8")) && !vault.has(scope, "CRON_SECRET")) vault.set(scope, "CRON_SECRET", randomBytes(32).toString("hex"));
+    const live = roomVars(repo);
+    await this.give(repo, projectId, live);
+    if (usesRooms(repo) && !live.ROOMS_URL) this.notice("People can't meet in this app's live rooms yet. Set up Live rooms in the Marketplace, then press Ship again.", "warn");
+    if (has("common/files/index.ts") && !repo.blobStoreId) {
+      this.log("Creating a private store for this app's photos and files…");
+      try {
+        return repos.update(repo.id, { blobStoreId: await vercel.createStore(`${slugOf(repo)}-files`, projectId) });
+      } catch (e) {
+        this.signal.throwIfAborted();
+        this.notice(`Vercel didn't give this app a store for photos and files: ${(e as Error).message.slice(0, 200)} Everything else works, and the next Ship tries again.`, "warn");
+      }
+    }
+    return repo;
   }
 
   /** For programs that have to keep running: one small machine on Fly.io, with the repo's own secrets and nothing else. */

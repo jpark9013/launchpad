@@ -1,10 +1,11 @@
-import { ArrowLeft, Boxes, KeyRound, Plug, ClipboardPaste, Copy, Search, X } from "lucide-react";
+import { ArrowLeft, Bell, Boxes, Image, KeyRound, Mail, MapPin, Megaphone, MessagesSquare, Plug, ClipboardPaste, Copy, Search, Users, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Setup, Service, SignIn, GoogleSignIn } from "../server/types.ts";
+import type { Setup, Service, SignIn, Endpoint, Rooms } from "../server/types.ts";
 import { appShape } from "../server/creation.ts";
 import { api, useAction, WEB, type Connections } from "./api.ts";
 import { Dot, Err, Page, Section, SERVICE_ICONS } from "./bits.tsx";
-import { Google } from "./Google.tsx";
+import { EndpointPart } from "./Endpoint.tsx";
+import { BUILT_IN, BuiltInPart, isBuiltIn, RoomsPart } from "./Rooms.tsx";
 
 interface Info { name: string; about: string; key?: string; button?: string; forget?: string }
 export const SERVICES: Record<Service, Info> = {
@@ -185,14 +186,24 @@ const APPS = [
   { id: "fly", icon: SERVICE_ICONS.fly, category: "Hosting", about: "Run bots, workers and scheduled jobs." },
   { id: "neon", icon: SERVICE_ICONS.neon, category: "Data", about: "Store accounts and app data in Postgres." },
   { id: "google", icon: KeyRound, category: "Authentication", about: "Let visitors sign in with Google." },
+  { id: "discord", icon: MessagesSquare, category: "Authentication", about: "Let visitors sign in with Discord." },
+  { id: "mail", icon: Mail, category: "Email", about: "Password resets, invitations and reminders, from your Gmail." },
+  { id: "rooms", icon: Users, category: "Live", about: "Friends play or work together at the same moment." },
+  { id: "files", icon: Image, category: "Built in", about: BUILT_IN.files.about },
+  { id: "push", icon: Bell, category: "Built in", about: BUILT_IN.push.about },
+  { id: "places", icon: MapPin, category: "Built in", about: BUILT_IN.places.about },
+  { id: "discord-posts", icon: Megaphone, category: "Built in", about: BUILT_IN["discord-posts"].about },
 ] as const;
 
+const PARTS = { google: "Google sign-in", discord: "Discord sign-in", mail: "Email" };
+const isPart = (id: string): id is keyof typeof PARTS => Object.hasOwn(PARTS, id);
+
 function useAddons() {
-  const [data, setData] = useState<{ google: GoogleSignIn | null; servers: Server[] }>();
+  const [data, setData] = useState<{ endpoint: Endpoint | null; rooms: Rooms; servers: Server[] }>();
   const { error, act } = useAction();
   useEffect(() => void act(async () => {
-    const [g, m] = await Promise.all([api<{ google: GoogleSignIn | null }>("GET", "/api/google"), api<{ servers: Server[] }>("GET", "/api/mcp")]);
-    setData({ ...g, ...m });
+    const [g, r, m] = await Promise.all([api<{ endpoint: Endpoint | null }>("GET", "/api/endpoint"), api<{ rooms: Rooms }>("GET", "/api/rooms"), api<{ servers: Server[] }>("GET", "/api/mcp")]);
+    setData({ ...g, ...r, ...m });
   }), []);
   return { data, error };
 }
@@ -200,8 +211,8 @@ function useAddons() {
 type Entry = { name: string; href: string; ok?: boolean; category: string; about: string; icon: React.ComponentType<{ className?: string }> };
 function catalog(c: Connections, data: ReturnType<typeof useAddons>["data"]): Entry[] {
   const apps = APPS.map(({ id, ...app }) => ({
-    ...app, name: id === "google" ? "Google sign-in" : SERVICES[id].name, href: "#/marketplace/" + id,
-    ok: id === "google" ? data && Boolean(data.google?.client) : c[id].ok,
+    ...app, name: isPart(id) ? PARTS[id] : id === "rooms" ? "Live rooms" : isBuiltIn(id) ? BUILT_IN[id].name : SERVICES[id].name, href: "#/marketplace/" + id,
+    ok: isPart(id) ? data && Boolean(data.endpoint?.[id].on) : id === "rooms" ? data && Boolean(data.rooms.on) : isBuiltIn(id) ? !BUILT_IN[id].needs || c.vercel.ok : c[id].ok,
   }));
   const installed = data?.servers ?? [];
   const matched = new Set<string>();
@@ -236,7 +247,7 @@ export function Marketplace({ c, reload, item }: { c: Connections; reload: () =>
             <Section title="MCP servers" note="These tools run outside the sandbox and can see what models send them. Only add servers you trust. Enabling a server makes its tools available across apps.">
               <Mcp />
             </Section>
-          ) : id === "google" ? <Google c={c} /> : id && (
+          ) : id && isPart(id) ? <EndpointPart key={id} c={c} part={id} /> : id === "rooms" ? <RoomsPart c={c} /> : id && isBuiltIn(id) ? <BuiltInPart id={id} c={c} /> : id && (
             <Section key={id} title={SERVICES[id].name}>
               <div className="rounded-lg border border-line bg-panel"><ServiceRow id={id} c={c} reload={reload} /></div>
               {!c[id].ok && signsIn(id) && <details className="mt-3"><summary className="link">Use a key instead</summary><ServiceRow id={id} c={c} reload={reload} byKey /></details>}
@@ -314,7 +325,7 @@ export function SetupReview({ prompt, setup, close, proceed, busy, error }: { pr
   const { kind, backend } = appShape(prompt, setup);
   const web = kind === "web";
   const entries = c ? catalog(c, data) : [];
-  const services = entries.filter((x) => x.category === "Hosting" ? x.href.endsWith(web ? "/vercel" : "/fly") : backend && (x.category === "Data" || (x.category === "Authentication" && !setup.passwordOnly)));
+  const services = entries.filter((x) => x.category === "Hosting" ? x.href.endsWith(web ? "/vercel" : "/fly") : backend && (x.category === "Data" || x.category === "Email" || (x.name === PARTS.google && !setup.passwordOnly)));
   const tools = suggestedTools(entries, prompt, web, backend, Boolean(data));
   const ai = c && hasModel(c);
   const rows = (title: string, items: Pick<Entry, "name" | "about" | "href" | "ok">[]) => (
@@ -343,8 +354,8 @@ export function SetupReview({ prompt, setup, close, proceed, busy, error }: { pr
           {!ai && <p className="mt-2 text-sm text-bad">Connect an AI model to start building.</p>}
           {setup.visitorAi && <p className="mt-2 text-sm text-soft">Visitors connect their own OpenRouter account inside the app.</p>}
           {tools.length ? rows("Suggested MCP tools · optional", tools) : <a className="link mt-4 inline-block" href="#/marketplace/mcp">Browse optional MCP tools</a>}
-          {data && !setup.passwordOnly && backend && !data.google?.client && <p className="mt-3 text-sm text-soft">Email and password work while Google sign-in is off.</p>}
-          {ai && (!c.github.ok || services.some((x) => !x.ok && x.category !== "Authentication")) && <p className="mt-3 text-sm">You can build locally. Connect missing hosting, database or GitHub services before publishing.</p>}
+          {data && !setup.passwordOnly && backend && !data.endpoint?.google.on && <p className="mt-3 text-sm text-soft">Email and password work while Google sign-in is off.</p>}
+          {ai && (!c.github.ok || services.some((x) => !x.ok && x.category !== "Authentication" && x.category !== "Email")) && <p className="mt-3 text-sm">You can build locally. Connect missing hosting, database or GitHub services before publishing.</p>}
         </>}
         <Err>{error || problem || offline}</Err>
       </div>

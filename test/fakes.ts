@@ -1,5 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { createHash } from "node:crypto";
+import signIn from "../templates/endpoint/api/[step].mjs";
+import mail from "../templates/endpoint/api/mail.mjs";
 
 /** Stand-ins for every outside service, recording what they were sent. */
 export interface Turn {
@@ -10,7 +12,7 @@ export interface Turn {
 export type Script = (turn: { provider: string; model: string; body: any; n: number }) => Turn | Promise<Turn>;
 
 export async function fakes(script: Script, plan: () => object) {
-  const seen = { requests: [] as { path: string; method: string; body: any }[], uploads: new Map<string, string>(), env: {} as Record<string, string>, fly: { apps: ["taken"], secrets: {} as Record<string, string | null>, state: "started", events: [] as object[], image: () => undefined as string | undefined, auth: new Set<string>() }, gone: [] as string[], power: [] as string[], limits: {} as Record<string, string>, siteHeaders: { "content-type": "text/html" } as Record<string, string>, site: {} as Record<string, [number, string]>, envTargets: [] as any[], deploys: [] as any[], online: "", named: true, promoted: [] as string[], models: [] as string[], openrouter: { limit: 5 as number | null, left: 5 } };
+  const seen = { stores: [] as any[], requests: [] as { path: string; method: string; body: any }[], uploads: new Map<string, string>(), env: {} as Record<string, string>, fly: { apps: ["taken"], secrets: {} as Record<string, string | null>, state: "started", events: [] as object[], image: () => undefined as string | undefined, auth: new Set<string>() }, gone: [] as string[], power: [] as string[], limits: {} as Record<string, string>, siteHeaders: { "content-type": "text/html" } as Record<string, string>, site: {} as Record<string, [number, string]>, envTargets: [] as any[], deploys: [] as any[], online: "", named: true, promoted: [] as string[], models: [] as string[], openrouter: { limit: 5 as number | null, left: 5 } };
   let n = 0;
   let failBuilds = 0;
   const read = async (q: IncomingMessage) => {
@@ -114,6 +116,8 @@ export async function fakes(script: Script, plan: () => object) {
       return json({ created: [], failed: [] }, 201);
     }
     if (p.startsWith("/vercel/v9/projects/prj_1/env/") && q.method === "DELETE") return delete seen.env[p.split("/").at(-1)!], json({});
+    if (p === "/vercel/storage/stores/blob") return seen.stores.push(body), json({ store: { id: `store_${seen.stores.length}` } });
+    if (p.startsWith("/vercel/storage/stores/blob/") && q.method === "DELETE") return seen.gone.push(p.split("/").at(-1)!), json({ id: "x" });
     if (p === "/vercel/v2/files") {
       if (createHash("sha1").update(raw).digest("hex") !== q.headers["x-vercel-digest"]) return json({ error: { message: "bad digest" } }, 400);
       seen.uploads.set(q.headers["x-vercel-digest"] as string, raw.toString("latin1"));
@@ -124,10 +128,16 @@ export async function fakes(script: Script, plan: () => object) {
     if (/events$/.test(p)) return json([{ created: 1, type: "stdout", text: "Installing…" }]);
     if (p === "/vercel/v6/deployments") return json({ deployments: seen.deploys.map((_, i) => ({ uid: `dpl_${i + 1}`, url: "x.vercel.app", readyState: "READY", target: "production", created: Date.now() })) });
     if (p === "/google/token") return json({ error: new URLSearchParams(raw.toString()).get("client_secret") === "right-secret" ? "invalid_grant" : "invalid_client" }, 400);
-    if (p === "/api/authorize") return s.writeHead(302, { location: `https://accounts.google.com/?client_id=${seen.env.GOOGLE_CLIENT_ID}` }).end();
+    if (p === "/discord/oauth2/token") return new URLSearchParams(raw.toString()).get("client_secret") === "right-secret" ? json({ access_token: "a" }) : json({ error: "invalid_client" }, 401);
+    // The endpoint itself, with what Launchpad set for it on Vercel.
+    if (p === "/api/authorize" || p === "/api/mail") {
+      for (const name of ["GOOGLE_CLIENT_ID", "DISCORD_CLIENT_ID", "MAIL_USER", "MAIL_PASS", "SIGN_IN_KEY", "SIGN_IN_URL"]) if (seen.env[name]) process.env[name] = seen.env[name]; else delete process.env[name];
+      const r: Response = await (p === "/api/mail" ? mail : signIn).fetch(new Request(`http://127.0.0.1${q.url}`, { method: q.method, headers: q.headers as Record<string, string>, ...(raw.length && { body: new Uint8Array(raw) }) }));
+      return s.writeHead(r.status, Object.fromEntries(r.headers)).end(Buffer.from(await r.arrayBuffer()));
+    }
     // The "live site"
     if (seen.site[p]) return s.writeHead(seen.site[p][0], seen.site[p][1].startsWith("<") ? seen.siteHeaders : { "content-type": "application/json" }).end(seen.site[p][1]);
-    if (p === "/") return s.writeHead(200, seen.siteHeaders).end("ok");
+    if (p === "/" || p === "/health") return s.writeHead(200, seen.siteHeaders).end("ok");
     if (p === "/api/auth/sign-in/email") return json({ message: "Invalid email or password" }, 401);
     json({ error: { message: `unhandled ${q.method} ${p}` } }, 404);
   });

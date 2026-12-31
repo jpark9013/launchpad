@@ -35,7 +35,7 @@ The server now imports provider SDKs, passkeys and MCP transports when used. Hid
 
 ## Connect
 
-Open **Settings → AI & GitHub** for model accounts and source control. The **Marketplace** groups hosting, databases, Google sign-in and MCP servers. Search by name or use the Apps, MCP and Connected filters. Opening an integration shows its setup and disconnect controls.
+Open **Settings → AI & GitHub** for model accounts and source control. The **Marketplace** groups hosting, databases, sign-in, email and MCP servers. Search by name or use the Apps, MCP and Connected filters. Opening an integration shows its setup and disconnect controls.
 
 The Mac desktop app downloads a pinned Codex CLI when you first choose ChatGPT. If you used a version that included Codex and ChatGPT is shown as disconnected, choose it again to install the tool. Other desktop platforms still bundle it for sandboxing.
 
@@ -52,7 +52,16 @@ The Mac desktop app downloads a pinned Codex CLI when you first choose ChatGPT. 
 
 **Claude and Google plans** work through those companies' own programs, Claude Code and Antigravity. Launchpad downloads a fixed version of each when you first sign in, and you sign in to that program on its maker's page. Launchpad never sees the sign-in. Each program runs in an empty folder with its own tools for files and commands switched off or refused, and works on your app only through Launchpad's, which are sandboxed and can't open `.env` files. If you already use Claude Code here, that sign-in is found and shared. Which Gemini models you get depends on your Google plan.
 
-**Google sign-in** puts "Continue with Google" in your apps with accounts. Google lets nobody make the credentials for that by program, so Launchpad has you do it once instead of for every app. It puts a small endpoint on your Vercel ([templates/google-sign-in](templates/google-sign-in)), you make a Google client for its address, and all your apps sign people in through it. You can switch to another client in the Marketplace without shipping anything. An app gets the button the next time you ship it. One made before this came with new apps needs a request on its page first.
+**Google sign-in, Discord sign-in and email** come to all your apps with accounts through one small endpoint on your Vercel ([templates/endpoint](templates/endpoint)). None of the three can be set up by program for each app, so you do each once, in the Marketplace, and only the ones you want:
+
+- **Google** and **Discord** need a client you make for the endpoint's address. They put "Continue with Google" and "Continue with Discord" on the sign-in pages.
+- **Email** needs a Gmail address and an app password for it. It adds "Forgot your password?", and lets shared apps email an invitation. Gmail allows about 500 a day for all your apps together. An app can only send a password reset, an invitation or a reminder, in fixed words, with a link to itself.
+
+An app gets them the next time you ship it. One made before they came with new apps needs a request on its page first. You can change what they use without shipping anything.
+
+**Live rooms** let friends play or work together at the same moment. Direct connections between two phones often fail, so all your apps share one small server on your Fly.io ([templates/rooms](templates/rooms)), which you set up with one press in the Marketplace. It passes messages on, keeps who's there and a few values for whoever joins later, and stops when nobody is in a room: about $2.20 a month if someone always is. One player's device runs a game's rules, so rooms are fair among friends, not among strangers.
+
+**Nothing to set up** for these: photos and files (a private Vercel Blob store for each app that needs one), phone notifications and reminders, dates in people's own calendar, maps, weather, and messages to a Discord channel. Shared everyday apps have the first few built in. The others are pieces in the common library that models use when you ask for them.
 
 **Google Chrome or Microsoft Edge**, if installed, is what Launchpad tries your live apps out with. Without either, it can still tell when an app goes down, but not when a button in it stops working.
 
@@ -242,9 +251,12 @@ What isn't there: importing a folder, opening files in an editor, updating itsel
 - **On Windows** the sandbox works by changing folder permissions, so runs in different repos take turns. The first run asks an administrator to approve setting it up.
 - **Sign-ins** go through each service's own command-line tool, downloaded at a fixed version and checked against a known hash if you don't have it. Launchpad never sees a password.
 - **Generated apps** share the same sign-in code but not data: each has its own users, database and keys. They come with security headers, rate-limited sign-in and sign-up, a honeypot, and invite-only sign-up by default. Say "anyone can join" in a request, or change it in **Options**, to open it.
-- **Google sign-in** stores nothing at the endpoint the apps share. Each app has credentials that only work for its own address, and what it gets back about a person can't be used by another. An invite-only app still asks newcomers for the code. Google's client secret is kept only on your Vercel. When you turn it off, Launchpad keeps the address until no app sends people there, because whoever took it over could sign in as anyone.
+- **The endpoint for sign-in and email** stores nothing. Each app has credentials that only work for its own address, and what it gets back about a person can't be used by another. An invite-only app still asks newcomers for the code. Google's and Discord's client secrets and the Gmail app password are kept only on your Vercel. When you turn all of it off, Launchpad keeps the address until no app uses it, because whoever took it over could sign in as anyone.
 
-Limits: there's no email service, so generated apps can't verify addresses or reset passwords. Sandboxed commands can reach other servers on your computer and local network.
+- **Live rooms** let in only who an app has let in: its server signs a ticket for one person and one room, which lasts a minute. The room server keeps nothing on disk and knows apps by a number.
+- **An app's files** are private. They're read only through the app, which checks who's asking.
+
+Limits: generated apps don't verify email addresses, and can reset passwords only once email is set up. Sandboxed commands can reach other servers on your computer and local network.
 
 ## Development
 

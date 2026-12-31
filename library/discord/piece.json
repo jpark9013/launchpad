@@ -1,0 +1,5 @@
+{
+  "about": "Posts messages to a Discord channel through a webhook address its owner pasted. Checks the address, can't ping everyone, and says when the webhook is gone.",
+  "exports": ["isDiscordHook(address)", "postToDiscord(address, { text?, title?, url?, color?, image?, as? }): \"sent\" | \"gone\" | \"later\""],
+  "packages": {}
+}

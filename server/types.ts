@@ -88,6 +88,8 @@ export interface Repo {
   from?: string;
   vercelProjectId: string | null;
   neonProjectId: string | null;
+  /** Its private store for photos and other files, on Vercel. */
+  blobStoreId?: string | null;
   flyApp?: string | null;
   /** Where the person wants it to run, when that isn't the recommendation. */
   host?: "vercel" | "fly" | null;
@@ -368,17 +370,33 @@ export type FreeAi = { waiting: boolean; error: string | null } & ({ on: false }
   monthly: boolean;
 });
 
-/** The endpoint that signs people in with Google for every app. */
-export interface GoogleSignIn {
-  /** The address Google has to be told. */
-  callback: string;
-  /** The Google client in use, once there is one. */
-  client: string | null;
-  /** Opens a sign-in with no app behind it. */
-  tryIt: string | null;
-  /** The apps online with the button. */
+/** One part of the endpoint that all apps with accounts share: Google sign-in, Discord sign-in or email. */
+export interface EndpointPart {
+  /** What it uses: a client ID, or for email the Gmail address. Null while it's off. */
+  on: string | null;
+  /** The apps online with it. */
   apps: string[];
-  /** Apps with accounts, made before the button came with them. */
+  /** Apps with accounts, made before it came with them. */
+  without: string[];
+  /** Opens a sign-in with no app behind it. */
+  tryIt?: string | null;
+}
+export interface Endpoint {
+  /** The address Google and Discord have to be told. */
+  callback: string;
+  google: EndpointPart;
+  discord: EndpointPart;
+  mail: EndpointPart;
+}
+
+/** The server all apps' live rooms share. */
+export interface Rooms {
+  /** Its name on Fly.io, or null while it isn't set up. */
+  on: string | null;
+  /** Launchpad has a newer one than what's online. */
+  old: boolean;
+  /** The apps online with it, and those that have rooms in their code but were shipped without it. */
+  apps: string[];
   without: string[];
 }
 

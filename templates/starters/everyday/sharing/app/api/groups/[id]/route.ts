@@ -1,8 +1,9 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { removeFiles } from "@/common/files";
 import { db, schema } from "@/db";
 import { read, route } from "@/lib/api";
-import { newInvite, placeIn, Refused } from "@/lib/groups";
+import { newInvite, photoFile, placeIn, Refused } from "@/lib/groups";
 
 type P = { id: string };
 /** Renames it, or replaces the link so that the old one stops working. */
@@ -16,5 +17,7 @@ export const PATCH = route<P>(async ({ request, user, params }) => {
 }, { max: 20 });
 export const DELETE = route<P>(async ({ user, params }) => {
   if ((await placeIn(params.id, user.id)).role !== "owner") throw new Refused("Only the owner can delete it.");
+  const photos = await db.select({ id: schema.photo.id }).from(schema.photo).where(eq(schema.photo.spaceId, params.id));
   await db.delete(schema.space).where(eq(schema.space.id, params.id));
+  await removeFiles(photos.map((p) => photoFile(params.id, p.id)));
 }, { max: 10 });

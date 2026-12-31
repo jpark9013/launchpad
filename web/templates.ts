@@ -36,7 +36,7 @@ const GAME: Record<string, Question> = {
     allies: ["With computer teammates", "Computer teammates play beside you against computer opponents. Both are ordinary code inside the game, never an AI model, with Easy, Medium and Hard."],
     same: ["Two on one device", "Two people play on the same device, each with their own controls or taking turns."],
     turns: ["Online, taking turns", "Friends play online by sending a link, one turn at a time. The server keeps the game and checks every move, so nobody can cheat, and you can leave and come back."],
-    live: ["Online, at the same time", "Two to four friends play online at the same time by joining a room with a short code. Connect the players directly to each other (WebRTC), use the server to let them find each other, let one player's game settle disputes, and say so plainly if a connection can't be made."],
+    live: ["Online, at the same time", "Two to four friends play online at the same time by joining a room with a short code. Build it on common/rooms from the common library: the host's game runs the rules and settles disputes, the others send what they want to do, and whoever becomes host next carries on from what the room keeps. Someone who drops out gets back into the same game."],
     choice: ["Computer or a friend", "Choose between playing the computer and playing a friend on the same device. The computer opponent is ordinary code inside the game, never an AI model, with Easy, Medium and Hard."],
   } },
   world: { ask: "World", options: {

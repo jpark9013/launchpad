@@ -20,6 +20,25 @@ CREATE TABLE "action_limit" (
 	"reset_at" timestamp with time zone NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "alert" (
+	"space_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"changes" boolean DEFAULT true NOT NULL,
+	"remind_hour" integer,
+	"zone" text DEFAULT 'UTC' NOT NULL,
+	"told_at" timestamp with time zone,
+	"reminded_on" text,
+	CONSTRAINT "alert_space_id_user_id_pk" PRIMARY KEY("space_id","user_id")
+);
+--> statement-breakpoint
+CREATE TABLE "device" (
+	"endpoint" text PRIMARY KEY NOT NULL,
+	"user_id" text NOT NULL,
+	"p256dh" text NOT NULL,
+	"auth" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE "event" (
 	"id" serial PRIMARY KEY NOT NULL,
 	"space_id" text NOT NULL,
@@ -48,7 +67,7 @@ CREATE TABLE "photo" (
 	"id" text NOT NULL,
 	"by" text NOT NULL,
 	"size" integer NOT NULL,
-	"file" "bytea" NOT NULL,
+	"file" "bytea",
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "photo_space_id_id_pk" PRIMARY KEY("space_id","id")
 );
@@ -117,6 +136,9 @@ CREATE TABLE "verification" (
 );
 --> statement-breakpoint
 ALTER TABLE "account" ADD CONSTRAINT "account_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "alert" ADD CONSTRAINT "alert_space_id_space_id_fk" FOREIGN KEY ("space_id") REFERENCES "public"."space"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "alert" ADD CONSTRAINT "alert_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "device" ADD CONSTRAINT "device_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "event" ADD CONSTRAINT "event_space_id_space_id_fk" FOREIGN KEY ("space_id") REFERENCES "public"."space"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "member" ADD CONSTRAINT "member_space_id_space_id_fk" FOREIGN KEY ("space_id") REFERENCES "public"."space"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "member" ADD CONSTRAINT "member_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -124,6 +146,7 @@ ALTER TABLE "photo" ADD CONSTRAINT "photo_space_id_space_id_fk" FOREIGN KEY ("sp
 ALTER TABLE "session" ADD CONSTRAINT "session_user_id_user_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "thing" ADD CONSTRAINT "thing_space_id_space_id_fk" FOREIGN KEY ("space_id") REFERENCES "public"."space"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "account_user_idx" ON "account" USING btree ("user_id");--> statement-breakpoint
+CREATE INDEX "device_user_idx" ON "device" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "event_space_idx" ON "event" USING btree ("space_id","id");--> statement-breakpoint
 CREATE INDEX "event_thing_idx" ON "event" USING btree ("space_id","thing_id");--> statement-breakpoint
 CREATE INDEX "member_user_idx" ON "member" USING btree ("user_id");--> statement-breakpoint

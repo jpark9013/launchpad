@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { type FormEvent, useEffect, useState } from "react";
+import type { Way } from "@/components/other-ways";
 import { remember } from "@/data/local";
 import { call } from "@/data/sync";
 import { app } from "@/lib/app";
@@ -11,7 +12,7 @@ import { Button, Field, Input } from "@/ui/controls";
 interface Found { id: string; name: string; people: { id: string; name: string }[]; me: { name: string } | null; already: boolean }
 
 /** Where an invitation ends up: whose it is, and one field to be in. */
-export function Join({ google }: { google: boolean }) {
+export function Join({ ways }: { ways: Way[] }) {
   const [link, setLink] = useState(""), [found, setFound] = useState<Found>(), [problem, setProblem] = useState(""), [name, setName] = useState(""), [tried, setTried] = useState(false), [busy, setBusy] = useState(false);
   useEffect(() => {
     const at = location.hash.slice(1) || sessionStorage.getItem("invite") || "";
@@ -45,7 +46,7 @@ export function Join({ google }: { google: boolean }) {
         {problem && <p role="alert" className="font-medium text-bad">{problem}</p>}
         <Button type="submit" look="main" busy={busy} className="min-h-13 w-full text-lg">{found.already ? "Open it" : found.me ? `Join as ${found.me.name}` : "Join"}</Button>
       </form>
-      {!found.me && <p className="text-soft">Have an account? <Link href="/sign-in?then=join" className="font-semibold text-ink underline underline-offset-4">Sign in</Link>{google ? " with your email or Google" : ""} first.</p>}
+      {!found.me && <p className="text-soft">Have an account? <Link href="/sign-in?then=join" className="font-semibold text-ink underline underline-offset-4">Sign in</Link>{ways.length > 0 && ` with your email${ways.length > 1 ? "," : " or"} ${ways.map((w) => w[0].toUpperCase() + w.slice(1)).join(" or ")}`} first.</p>}
     </main>
   );
 }

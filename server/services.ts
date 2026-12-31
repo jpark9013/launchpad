@@ -22,7 +22,15 @@ const address = (r: Repo, left: string | null | undefined) => (left ? r.liveUrl 
 
 const HANDLES: Record<HostedService, Handle> = {
   fly: { id: (r) => r.flyApp, power: fly.power, remove: fly.deleteApp, gone: (r) => ({ flyApp: null, lives: [], liveUrl: address(r, r.vercelProjectId) }) },
-  vercel: { id: (r) => r.vercelProjectId, power: vercel.power, remove: vercel.deleteProject, gone: (r) => ({ vercelProjectId: null, lives: [], liveUrl: address(r, r.flyApp) }) },
+  vercel: {
+    id: (r) => r.vercelProjectId, power: vercel.power,
+    async remove(id, r) {
+      // Nothing else can read it once the project is gone.
+      if (r.blobStoreId) await vercel.deleteStore(r.blobStoreId).catch((e) => { if (!(e instanceof ApiError && e.status === 404)) throw e; });
+      await vercel.deleteProject(id);
+    },
+    gone: (r) => ({ vercelProjectId: null, blobStoreId: null, lives: [], liveUrl: address(r, r.flyApp) }),
+  },
   neon: {
     id: (r) => r.neonProjectId, power: neon.power,
     async remove(id, r) {

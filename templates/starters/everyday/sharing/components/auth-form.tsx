@@ -5,29 +5,23 @@ import { call } from "@/data/sync";
 import { signIn, signUp } from "@/lib/auth-client";
 import { Button, Field, Input } from "@/ui/controls";
 import { Honeypot } from "./honeypot";
-
-/** Why someone came back from Google without being signed in. */
-const REFUSED = new Map([
-  ["access_denied", "Google sign-in was cancelled."],
-  ["signup_disabled", "There's no account for that Google address yet. Create one first."],
-  ["account_not_linked", "There's already an account with that email. Sign in with its password."],
-]);
+import { OtherWays, refusedBecause, type Way } from "./other-ways";
 
 /** `name` is a guest's, who came through a link and is now adding an address: their place in the group is their invite. */
-export function AuthForm({ mode, name, needsInvite = false, google = false }: { mode: "sign-in" | "sign-up"; name?: string; needsInvite?: boolean; google?: boolean }) {
+export function AuthForm({ mode, name, needsInvite = false, ways = [], canReset = false }: { mode: "sign-in" | "sign-up"; name?: string; needsInvite?: boolean; ways?: Way[]; canReset?: boolean }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
   const [invited, setInvited] = useState(Boolean(name));
   const creating = mode === "sign-up";
 
-  // Invite links look like /sign-up#code=... so the code never reaches server logs. This tab keeps it, because going to Google and back drops it.
+  // Invite links look like /sign-up#code=... so the code never reaches server logs. This tab keeps it, because going to Google or Discord and back drops it.
   useEffect(() => {
     const given = new URLSearchParams(window.location.hash.slice(1)).get("code") ?? sessionStorage.getItem("invite") ?? "";
     (setCode(given), setInvited((i) => i || Boolean(given)));
     if (name) void call<{ groups: { invite: string }[] }>("GET", "/api/groups").then((r) => r.groups[0] && setCode(r.groups[0].invite), () => {});
     const refused = new URLSearchParams(window.location.search).get("error");
-    if (refused) setError(REFUSED.get(refused) ?? "Google sign-in didn't work. Try again, or use your email and password.");
+    if (refused) setError(refusedBecause(refused, sessionStorage.getItem("way") as Way));
   }, [name]);
   /** Someone on their way into a group goes on to it. */
   const next = () => (!name && sessionStorage.getItem("invite")?.length === 22 ? "/join" : "/");
@@ -57,15 +51,16 @@ export function AuthForm({ mode, name, needsInvite = false, google = false }: { 
     window.location.assign(next());
   }
 
-  async function withGoogle() {
+  async function withOther(provider: Way) {
     setBusy(true);
     setError("");
     if (code.trim()) sessionStorage.setItem("invite", code.trim());
+    sessionStorage.setItem("way", provider);
     const { error } = await signIn.social(
-      { provider: "google", requestSignUp: creating, callbackURL: next(), errorCallbackURL: creating ? "/sign-up" : "/sign-in" },
+      { provider, requestSignUp: creating, callbackURL: next(), errorCallbackURL: creating ? "/sign-up" : "/sign-in" },
       { headers: { "x-invite-code": code.trim() } },
     );
-    setBusy(false); // the browser is on its way to Google, and may come back to this page
+    setBusy(false); // the browser is on its way there, and may come back to this page
     if (error) explain(error);
   }
 
@@ -79,13 +74,8 @@ export function AuthForm({ mode, name, needsInvite = false, google = false }: { 
       {creating && <Honeypot />}
       {error && <p role="alert" className="font-medium text-bad">{error}{creating && invited && /invite code/.test(error) && <> <button type="button" className="underline" onClick={() => (setInvited(false), setError(""))}>Enter another</button></>}</p>}
       <Button type="submit" look="main" busy={busy} className="min-h-13 w-full text-lg">{creating ? "Create account" : "Sign in"}</Button>
-      {google && (
-        // Google asks for its logo in colour, on a plain light button.
-        <button type="button" disabled={busy} onClick={withGoogle} className="pressable flex min-h-13 w-full items-center justify-center gap-2.5 rounded-(--radius-s) border border-[#747775] bg-white px-4 font-medium text-[#1f1f1f] disabled:opacity-60">
-          <img src="/google.png" alt="" width={20} height={20} />
-          Continue with Google
-        </button>
-      )}
+      <OtherWays ways={ways} busy={busy} go={withOther} className="pressable min-h-13 rounded-(--radius-s)" />
+      {!creating && canReset && <p><Link href="/reset" className="font-semibold text-ink underline underline-offset-4">Forgot your password?</Link></p>}
       <p className="text-soft">
         {name ? "" : creating ? "Already have an account? " : "New here? "}
         <Link href={name ? "/" : creating ? "/sign-in" : "/sign-up"} className="font-semibold text-ink underline underline-offset-4">

@@ -59,8 +59,8 @@ function layOver(dir: string, over: string) {
   writeFileSync(path.join(dir, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`);
   writeFileSync(path.join(dir, "AGENTS.md"), readFileSync(path.join(dir, "AGENTS.md"), "utf8") + readFileSync(path.join(over, "AGENTS.append.md"), "utf8"));
 }
-/** What the 3D starter takes from the common library. */
-const PIECES = ["game-loop", "drag-stick", "pointer-lock", "local-store"];
+/** What a starter takes from the common library. */
+const lend = (dir: string, pieces: string[]) => { for (const p of pieces) cpSync(path.join(APP_DIR, "library", p), path.join(dir, "common", p), { recursive: true }); };
 /** A 3D game that already plays: the engine around it, one of its sample games, and the art those name. */
 function startGame(dir: string, sample: Sample, accounts: boolean) {
   const over = path.join(TEMPLATES, "starters/game-3d");
@@ -69,9 +69,7 @@ function startGame(dir: string, sample: Sample, accounts: boolean) {
   cpSync(path.join(over, "samples", sample), path.join(dir, "game"), { recursive: true });
   mkdirSync(path.join(dir, "test"), { recursive: true });
   renameSync(path.join(dir, "game/difficulty.mjs"), path.join(dir, "test/difficulty.mjs"));
-  for (const p of [...PIECES, "difficulty"]) cpSync(path.join(APP_DIR, "library", p), path.join(dir, "common", p), { recursive: true });
-  // The rules import each other the way Node wants it, so that bots can play them without a browser.
-  replaceIn(path.join(dir, "tsconfig.json"), /"compilerOptions": \{/, '"compilerOptions": {\n    "allowImportingTsExtensions": true,');
+  lend(dir, ["game-loop", "drag-stick", "pointer-lock", "local-store", "difficulty"]);
   const code = ["game", "engine"].flatMap((d) => readdirSync(path.join(dir, d)).map((f) => readFileSync(path.join(dir, d, f), "utf8")));
   copyAssets(dir, namedIn(code));
 }
@@ -86,9 +84,8 @@ function startEveryday(dir: string, kit: Kit, accounts: boolean) {
   }
   layOver(dir, path.join(from, "kit"));
   if (accounts) {
-    cpSync(path.join(from, "sharing"), dir, { recursive: true, filter: (p) => path.basename(p) !== "AGENTS.append.md" });
-    writeFileSync(guide, readFileSync(guide, "utf8") + readFileSync(path.join(from, "sharing/AGENTS.append.md"), "utf8"));
-    cpSync(path.join(from, "kit/package-lock.accounts.json"), path.join(dir, "package-lock.json"));
+    layOver(dir, path.join(from, "sharing"));
+    lend(dir, ["files", "push", "calendar-feed"]);
   }
   replaceIn(path.join(dir, "app/globals.css"), /themes\/\w+\.css/, `themes/${kit.theme}.css`);
   const app = path.join(dir, "lib/app.ts");

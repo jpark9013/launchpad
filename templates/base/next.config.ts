@@ -10,7 +10,7 @@ const csp = [
   "img-src 'self' https: data: blob:",
   "media-src 'self' https: blob:",
   "font-src 'self' data:",
-  "connect-src 'self' https:" + (dev ? " ws:" : ""),
+  "connect-src 'self' https: wss:" + (dev ? " ws:" : ""),
   "worker-src 'self' blob:",
   // Launchpad, on your own computer, shows a preview of the app beside its page.
   "frame-ancestors 'self' http://127.0.0.1:*",

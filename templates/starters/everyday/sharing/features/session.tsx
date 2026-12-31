@@ -14,7 +14,7 @@ import { Welcome } from "./welcome";
 export { People } from "./people";
 export interface Person { id: string; name: string; here?: boolean }
 export interface Group { id: string; name: string; role: "owner" | "member"; invite: string }
-interface Who { me: { id: string; name: string; guest: boolean }; groups: Group[] }
+interface Who { me: { id: string; name: string; guest: boolean }; groups: Group[]; /** Whether this app can send email. */ mail?: boolean }
 interface Now extends Who { group: Group; people: Someone[]; open: (id: string) => void; reload: () => Promise<void>; leave: () => Promise<void> }
 
 const Context = createContext<Now | null>(null);
@@ -44,7 +44,12 @@ export function Session({ children }: { children: ReactNode }) {
     }
   }, []);
   useEffect(() => {
-    void Promise.all([recall<Who | null>("who", null), recall("open", "")]).then(([w, last]) => { (w && setWho((x) => x ?? w), setAt(last)); });
+    void Promise.all([recall<Who | null>("who", null), recall("open", "")]).then(([w, last]) => {
+      // A notification opens the group it's about.
+      const about = new URLSearchParams(location.search).get("in");
+      if (about) (history.replaceState(null, "", location.pathname + location.hash), void remember("open", about));
+      (w && setWho((x) => x ?? w), setAt(about ?? last));
+    });
     void reload();
   }, [reload]);
 
@@ -67,10 +72,13 @@ export function Session({ children }: { children: ReactNode }) {
   const open = useCallback((next: string) => { (setAt(next), void remember("open", next)); }, []);
   const leave = useCallback(async () => {
     if (store.status.unsent && !(await ask("Sign out without sending?", "Sign out", "Some changes haven't been sent yet, and would be lost."))) return;
+    // The next person on this device shouldn't get their notifications.
+    const has = await navigator.serviceWorker?.getRegistration().then((r) => r?.pushManager?.getSubscription()).catch(() => null);
+    if (has && who?.groups[0]) await call("DELETE", `/api/groups/${who.groups[0].id}/alerts`, { endpoint: has.endpoint }).then(() => has.unsubscribe(), () => {});
     const { error } = await signOut();
     if (error) return say("Signing out didn't work. Check your connection and try again.");
     (await forgetAll(), navigator.serviceWorker?.controller?.postMessage("forget"), location.replace("/"));
-  }, []);
+  }, [who]);
   const now = useMemo(() => (who && group ? { ...who, group, people: people.some((p) => p.id === who.me.id) ? people : [{ id: who.me.id, name: who.me.name, owner: group.role === "owner", here: true, left: false }], open, reload, leave } : null), [who, group, people, open, reload, leave]);
 
   if (out) return <Welcome />;

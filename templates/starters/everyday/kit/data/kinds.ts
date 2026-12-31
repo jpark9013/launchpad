@@ -24,6 +24,15 @@ export const kinds = {
 export type Kind = keyof typeof kinds;
 export type Data<K extends Kind> = z.infer<(typeof kinds)[K]>;
 
+/**
+ * What's due on a day ("2026-03-09"), for a reminder that morning. `who` is the id of the one it's for;
+ * without it, everyone in the group hears it. Leave a kind out if nothing in it is ever due.
+ */
+export const due: { [K in Kind]?: (now: Data<K>, day: string) => { text: string; who?: string | null } | null } = {};
+
+/** What belongs in people's own calendars: `start` and `end` are days, or moments in milliseconds. */
+export const dates: { [K in Kind]?: (now: Data<K>) => { title: string; start: string | number; end?: string | number; place?: string; note?: string } | null } = {};
+
 /** What the activity list says happened, after the person's name. Null leaves it out. */
 export const told: { [K in Kind]: (now: Data<K>, did: { added?: boolean; removed?: boolean; set: Partial<Data<K>> }) => string | null } = {
   section: (s, d) => (d.added ? `added the section ${s.name}` : d.removed ? `removed the section ${s.name}` : d.set.name ? `renamed a section to ${s.name}` : null),

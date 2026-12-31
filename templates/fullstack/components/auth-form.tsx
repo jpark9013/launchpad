@@ -3,27 +3,21 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { signIn, signUp } from "@/lib/auth-client";
 import { Honeypot } from "./honeypot";
-
-/** Why someone came back from Google without being signed in. */
-const REFUSED = new Map([
-  ["access_denied", "Google sign-in was cancelled."],
-  ["signup_disabled", "There's no account for that Google address yet. Create one first."],
-  ["account_not_linked", "There's already an account with that email. Sign in with its password."],
-]);
+import { OtherWays, refusedBecause, type Way } from "./other-ways";
 
 const field = "mt-1 block w-full rounded-md border border-current/25 bg-transparent px-3 py-2.5 text-base";
 
-export function AuthForm({ mode, needsInvite = false, google = false }: { mode: "sign-in" | "sign-up"; needsInvite?: boolean; google?: boolean }) {
+export function AuthForm({ mode, needsInvite = false, ways = [], canReset = false }: { mode: "sign-in" | "sign-up"; needsInvite?: boolean; ways?: Way[]; canReset?: boolean }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
   const creating = mode === "sign-up";
 
-  // Invite links look like /sign-up#code=... so the code never reaches server logs. This tab keeps it, because going to Google and back drops it.
+  // Invite links look like /sign-up#code=... so the code never reaches server logs. This tab keeps it, because going to Google or Discord and back drops it.
   useEffect(() => {
     setCode(new URLSearchParams(window.location.hash.slice(1)).get("code") ?? sessionStorage.getItem("invite") ?? "");
     const refused = new URLSearchParams(window.location.search).get("error");
-    if (refused) setError(REFUSED.get(refused) ?? "Google sign-in didn't work. Try again, or use your email and password.");
+    if (refused) setError(refusedBecause(refused, sessionStorage.getItem("way") as Way));
   }, []);
 
   function explain(error: { status: number; message?: string }) {
@@ -51,15 +45,16 @@ export function AuthForm({ mode, needsInvite = false, google = false }: { mode: 
     window.location.assign("/");
   }
 
-  async function withGoogle() {
+  async function withOther(provider: Way) {
     setBusy(true);
     setError("");
     sessionStorage.setItem("invite", code.trim());
+    sessionStorage.setItem("way", provider);
     const { error } = await signIn.social(
-      { provider: "google", requestSignUp: creating, callbackURL: "/", errorCallbackURL: creating ? "/sign-up" : "/sign-in" },
+      { provider, requestSignUp: creating, callbackURL: "/", errorCallbackURL: creating ? "/sign-up" : "/sign-in" },
       { headers: { "x-invite-code": code.trim() } },
     );
-    setBusy(false); // the browser is on its way to Google, and may come back to this page
+    setBusy(false); // the browser is on its way there, and may come back to this page
     if (error) explain(error);
   }
 
@@ -97,13 +92,8 @@ export function AuthForm({ mode, needsInvite = false, google = false }: { mode: 
       <button disabled={busy} className="min-h-11 w-full rounded-md bg-foreground px-4 font-medium text-background disabled:opacity-60">
         {busy ? "One moment…" : creating ? "Create account" : "Sign in"}
       </button>
-      {google && (
-        // Google asks for its logo in colour, on a plain light button.
-        <button type="button" disabled={busy} onClick={withGoogle} className="flex min-h-11 w-full items-center justify-center gap-2.5 rounded-md border border-[#747775] bg-white px-4 font-medium text-[#1f1f1f] disabled:opacity-60">
-          <img src="/google.png" alt="" width={20} height={20} />
-          Continue with Google
-        </button>
-      )}
+      <OtherWays ways={ways} busy={busy} go={withOther} className="min-h-11 rounded-md" />
+      {!creating && canReset && <p className="text-sm"><Link href="/reset" className="underline underline-offset-4">Forgot your password?</Link></p>}
       <p className="text-sm">
         {creating ? "Already have an account? " : "New here? "}
         <Link href={creating ? "/sign-in" : "/sign-up"} className="underline underline-offset-4">

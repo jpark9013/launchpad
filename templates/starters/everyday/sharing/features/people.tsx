@@ -12,6 +12,7 @@ import { Button, Choose, Field, IconButton, Input } from "@/ui/controls";
 import { ModeChoice } from "@/ui/mode";
 import { ask, Menu, Sheet } from "@/ui/sheet";
 import { say } from "@/ui/toast";
+import { Alerts } from "./alerts";
 import { usePeople, useSession } from "./session";
 
 const inviteUrl = (invite: string) => `${location.origin}/join#${invite}`;
@@ -45,7 +46,7 @@ function About({ open, close }: { open: boolean; close: () => void }) {
 }
 
 function Members() {
-  const { group, me, reload } = useSession(), { people } = usePeople(), [copied, setCopied] = useState(false);
+  const { group, me, mail, reload } = useSession(), { people } = usePeople(), [copied, setCopied] = useState(false), [to, setTo] = useState(""), [busy, setBusy] = useState(false);
   const url = inviteUrl(group.invite), mine = group.role === "owner";
   const copy = () => attempt(async () => { (await navigator.clipboard.writeText(url), setCopied(true), setTimeout(() => setCopied(false), 2000)); });
   const send = () => void navigator.share({ title: app.name, text: `Join ${group.name} on ${app.name}`, url }).catch((e: Error) => e.name !== "AbortError" && copy());
@@ -59,6 +60,11 @@ function Members() {
           <Button className="flex-1" onClick={() => void copy()}>{copied ? <Check className="size-4.5" aria-hidden /> : <Copy className="size-4.5" aria-hidden />}{copied ? "Copied" : "Copy link"}</Button>
           {mine && <Menu label="More about the link" items={[{ text: "Replace the link", does: async () => { if (await ask("Replace the link?", "Replace", "The old one stops working. Everyone who's in stays in.") && (await attempt(() => call("PATCH", `/api/groups/${group.id}`, { newLink: true })))) (await reload(), say("The old link no longer works")); } }]} />}
         </div>
+        {mail && !me.guest && (
+          <form className="mt-4" onSubmit={async (e) => { e.preventDefault(); setBusy(true); if (await attempt(() => call("POST", `/api/groups/${group.id}/invite`, { to: to.trim() }))) (say(`Sent to ${to.trim()}`), setTo("")); setBusy(false); }}>
+            <Field label="Or email it to someone">{(p) => <div className="flex gap-2"><Input {...p} type="email" required autoComplete="off" value={to} onChange={(e) => setTo(e.target.value)} /><Button type="submit" busy={busy}>Send</Button></div>}</Field>
+          </form>
+        )}
       </section>
       <ul className="divide-y divide-line">
         {people.map((p) => (
@@ -123,6 +129,7 @@ function Settings({ close }: { close: () => void }) {
           ))}
         </section>
       )}
+      <Alerts />
       <section><h3 className="mb-2 text-lg">Look</h3><ModeChoice /></section>
       <section className="border-t border-line pt-4">
         <p className="mb-2 text-soft">Signed in as {me.name}</p>

@@ -1,0 +1,5 @@
+{
+  "about": "Keeps uploaded files (photos, documents) in the app's own private Vercel Blob store, or in .data/files while working locally. Nobody reads one without going through a route of the app.",
+  "exports": ["canStore", "saveFile(name, bytes, type)", "openFile(name): { body, type } | null", "removeFiles(names)"],
+  "packages": { "@vercel/blob": ">=3" }
+}

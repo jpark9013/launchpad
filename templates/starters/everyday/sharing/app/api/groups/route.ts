@@ -3,12 +3,13 @@ import { read, reply, route } from "@/lib/api";
 import { app } from "@/lib/app";
 import { getUser } from "@/lib/auth";
 import { groupsOf, makeGroup, Refused } from "@/lib/groups";
+import { canMail } from "@/lib/mail";
 
 const first = (name: string) => (app.solo ? app.name : `${name.split(" ")[0].slice(0, 30)}${/s$/i.test(name.split(" ")[0]) ? "'" : "'s"} ${app.group}`);
 const mine = route(async ({ user }) => {
   let groups = await groupsOf(user.id);
   if (!groups.length && !user.isAnonymous) (await makeGroup(user.id, first(user.name)), (groups = await groupsOf(user.id)));
-  return { me: { id: user.id, name: user.name, guest: Boolean(user.isAnonymous) }, groups };
+  return { me: { id: user.id, name: user.name, guest: Boolean(user.isAnonymous) }, groups, mail: canMail };
 });
 /** Who's asking and the groups they're in. The first one is made for them, so the app opens on the thing itself. Nobody signed in is an answer too, not an error. */
 export const GET: typeof mine = async (request, context) => ((await getUser()) ? mine(request, context) : reply({ me: null, groups: [] }));

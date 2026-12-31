@@ -1,4 +1,4 @@
-import { usesGoogle } from "./google.ts";
+import { usesGoogle } from "./endpoint.ts";
 import { SIGN_IN } from "./guardrail.ts";
 import { forEveryApp, inWords, isGame } from "./instructions.ts";
 import { catalogue } from "./library.ts";
@@ -20,7 +20,7 @@ Include only components and sign-ins that a feature actually uses. Computer oppo
 const GOOGLE = `Google sign-in, if it's asked for, goes through one endpoint that Launchpad runs for all of this person's apps, never through a Google client of the app's own. Launchpad sets SIGN_IN_URL, SIGN_IN_ID and SIGN_IN_SECRET at Ship. When they're there, give genericOAuth from better-auth/plugins/generic-oauth a provider with the id google, the other two as its client, and /api/authorize, /api/token and /api/user at SIGN_IN_URL. Unless ACCESS_MODE is open, set disableImplicitSignUp and have the invite code hook cover /sign-in/social with requestSignUp as well. Only show "Continue with Google" when SIGN_IN_URL is set. Send requestSignUp and the invite code along from the sign-up page, and say what went wrong when someone comes back with ?error=.`;
 
 /** Launchpad's part of an app with accounts. Without this, models look for a file or a screen to change. */
-const ACCESS = `Whether anyone can create an account or only people with an invite code is a setting in Launchpad, on the app's Options page. Launchpad sets ACCESS_MODE to it at Ship, together with INVITE_CODE and the SIGN_IN_ variables for Google, and has already changed the setting if the request asks for that. Make sure the app works either way. Don't write these values into files or ask the person to set them.`;
+const ACCESS = `Whether anyone can create an account or only people with an invite code is a setting in Launchpad, on the app's Options page. Launchpad sets ACCESS_MODE to it at Ship, together with INVITE_CODE, the SIGN_IN_ variables for Google and Discord and the MAIL_ ones for email, and has already changed the setting if the request asks for that. Make sure the app works either way. Don't write these values into files or ask the person to set them.`;
 
 /** What the person wants of every app and of this one, whichever model is working. */
 const core = (repo: Repo, debugging: boolean) => {
