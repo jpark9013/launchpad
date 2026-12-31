@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, setPriority } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { APP_DIR, DATA_DIR, PORT } from "./config.ts";
@@ -351,7 +351,10 @@ async function runNow(o: Parameters<typeof runSandboxed>[0]) {
     args = [...first, "sandbox", ...(await codexPermissions({ id: o.repoId, path: repo }, { readOnly: false, network: true, readEnv: o.readEnv })), "-P", "launchpad", "-C", repo, "--", bash(), script];
   }
   const env = { ...cleanEnv(home), ...o.env, ...(SEATBELT ? {} : { CODEX_HOME: sandboxHome("codex") }) };
-  return collect(spawn(file, args, { cwd: repo, env, detached: OS !== "windows", stdio: ["ignore", "pipe", "pipe"] }), o);
+  const child = spawn(file, args, { cwd: repo, env, detached: OS !== "windows", stdio: ["ignore", "pipe", "pipe"] });
+  // A build or a game's own bots can take every core, so Launchpad and whatever else is open go first. What it starts inherits this.
+  try { if (child.pid) setPriority(child.pid, 10); } catch {} // it may have ended already
+  return collect(child, o);
 }
 
 let checked: Promise<{ problem: string | null; fixable: boolean }> | undefined;

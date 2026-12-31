@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { APP_DIR, DATA_DIR } from "./config.ts";
+import { copyAssets, namedIn } from "./assets.ts";
+import { type Kit, type Sample, THEMES } from "./creation.ts";
 import { AI_BUTTON, AI_FILES, aiParts } from "./guardrail.ts";
 import { nearestRegion } from "./deploy/recipe.ts";
 import { cloneDir } from "./platform.ts";
@@ -14,7 +16,7 @@ const TEMPLATES = path.join(APP_DIR, "templates");
 /** These values land inside string literals and JSX, so keep only harmless characters. */
 const plain = (s: string, max: number) => s.replace(/["`\\{}<>\n\r]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 
-export function writeTemplate(dir: string, plan: Pick<Plan, "name" | "slug" | "description" | "backend" | "kind">, setup: Setup & { playtest?: boolean } = {}) {
+export function writeTemplate(dir: string, plan: Pick<Plan, "name" | "slug" | "description" | "backend" | "kind">, setup: Setup & { playtest?: boolean; sample?: Sample | null; kit?: Kit | null } = {}) {
   mkdirSync(path.dirname(dir), { recursive: true });
   mkdirSync(dir, { recursive: false });
   const from = path.join(TEMPLATES, plan.kind === "service" ? "service" : "base");
@@ -24,14 +26,10 @@ export function writeTemplate(dir: string, plan: Pick<Plan, "name" | "slug" | "d
   } });
   renameSync(path.join(dir, "gitignore"), path.join(dir, ".gitignore"));
   if (plan.backend) {
-    const over = path.join(TEMPLATES, "fullstack");
-    cpSync(over, dir, { recursive: true, filter: (p) => !/(package\.patch\.json|AGENTS\.append\.md|[\\/]node_modules)$/.test(p) });
-    const pkg = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8"));
-    const patch = JSON.parse(readFileSync(path.join(over, "package.patch.json"), "utf8"));
-    for (const k of Object.keys(patch)) pkg[k] = { ...pkg[k], ...patch[k] };
-    writeFileSync(path.join(dir, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`);
-    writeFileSync(path.join(dir, "AGENTS.md"), readFileSync(path.join(dir, "AGENTS.md"), "utf8") + readFileSync(path.join(over, "AGENTS.append.md"), "utf8"));
+    layOver(dir, path.join(TEMPLATES, "fullstack"));
   }
+  if (setup.sample) startGame(dir, setup.sample, plan.backend);
+  else if (setup.kit) startEveryday(dir, setup.kit, plan.backend);
   if (setup.playtest) {
     cpSync(path.join(APP_DIR, "library/difficulty"), path.join(dir, "common/difficulty"), { recursive: true });
     const guide = path.join(dir, "AGENTS.md");
@@ -51,6 +49,53 @@ export function writeTemplate(dir: string, plan: Pick<Plan, "name" | "slug" | "d
     const after = before.replace(/__APP_(NAME|SLUG|DESCRIPTION)__/g, (m) => values[m]);
     if (after !== before) writeFileSync(file, after);
   }
+}
+
+/** Puts a template on top of another: its files, its packages and what it has to say. */
+function layOver(dir: string, over: string) {
+  cpSync(over, dir, { recursive: true, filter: (p) => !/^(package\.patch\.json|package-lock\.accounts\.json|AGENTS\.append\.md|node_modules|samples)$/.test(path.relative(over, p)) });
+  const pkg = JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8")), patch = JSON.parse(readFileSync(path.join(over, "package.patch.json"), "utf8"));
+  for (const k of Object.keys(patch)) pkg[k] = { ...pkg[k], ...patch[k] };
+  writeFileSync(path.join(dir, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`);
+  writeFileSync(path.join(dir, "AGENTS.md"), readFileSync(path.join(dir, "AGENTS.md"), "utf8") + readFileSync(path.join(over, "AGENTS.append.md"), "utf8"));
+}
+/** What the 3D starter takes from the common library. */
+const PIECES = ["game-loop", "drag-stick", "pointer-lock", "local-store"];
+/** A 3D game that already plays: the engine around it, one of its sample games, and the art those name. */
+function startGame(dir: string, sample: Sample, accounts: boolean) {
+  const over = path.join(TEMPLATES, "starters/game-3d");
+  layOver(dir, over);
+  if (accounts) cpSync(path.join(over, "package-lock.accounts.json"), path.join(dir, "package-lock.json"));
+  cpSync(path.join(over, "samples", sample), path.join(dir, "game"), { recursive: true });
+  mkdirSync(path.join(dir, "test"), { recursive: true });
+  renameSync(path.join(dir, "game/difficulty.mjs"), path.join(dir, "test/difficulty.mjs"));
+  for (const p of [...PIECES, "difficulty"]) cpSync(path.join(APP_DIR, "library", p), path.join(dir, "common", p), { recursive: true });
+  // The rules import each other the way Node wants it, so that bots can play them without a browser.
+  replaceIn(path.join(dir, "tsconfig.json"), /"compilerOptions": \{/, '"compilerOptions": {\n    "allowImportingTsExtensions": true,');
+  const code = ["game", "engine"].flatMap((d) => readdirSync(path.join(dir, d)).map((f) => readFileSync(path.join(dir, d, f), "utf8")));
+  copyAssets(dir, namedIn(code));
+}
+
+/** An app that keeps, undoes and works offline, and with accounts one that people share. The sample in it is a list. */
+function startEveryday(dir: string, kit: Kit, accounts: boolean) {
+  const from = path.join(TEMPLATES, "starters/everyday"), guide = path.join(dir, "AGENTS.md");
+  if (accounts) {
+    // It has groups, tables and tests of its own instead of the private list.
+    for (const f of ["drizzle", "components/workspace.tsx", "app/api/workspace"]) rmSync(path.join(dir, f), { recursive: true });
+    writeFileSync(guide, readFileSync(guide, "utf8").split("\n").filter((l) => !/workspace|requireUser\(\)/.test(l)).join("\n"));
+  }
+  layOver(dir, path.join(from, "kit"));
+  if (accounts) {
+    cpSync(path.join(from, "sharing"), dir, { recursive: true, filter: (p) => path.basename(p) !== "AGENTS.append.md" });
+    writeFileSync(guide, readFileSync(guide, "utf8") + readFileSync(path.join(from, "sharing/AGENTS.append.md"), "utf8"));
+    cpSync(path.join(from, "kit/package-lock.accounts.json"), path.join(dir, "package-lock.json"));
+  }
+  replaceIn(path.join(dir, "app/globals.css"), /themes\/\w+\.css/, `themes/${kit.theme}.css`);
+  const app = path.join(dir, "lib/app.ts");
+  replaceIn(app, /color: "[^"]+"/, `color: "${THEMES[kit.theme]}"`);
+  replaceIn(app, /group: "\w+"/, `group: "${kit.group}"`);
+  replaceIn(app, /groups: "\w+"/, `groups: "${kit.groups}"`);
+  if (kit.solo) replaceIn(app, /solo: false/, "solo: true");
 }
 
 /** First app installs from npm; later ones clone that install (copy-on-write, about a second). */

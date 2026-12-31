@@ -1,10 +1,11 @@
 import "server-only";
+import type { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePg, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "./schema";
 
 type Db = NodePgDatabase<typeof schema>;
-const globals = globalThis as unknown as { __db?: Db };
+const globals = globalThis as unknown as { __db?: Db; __local?: Promise<PGlite> };
 
 /** Postgres when DATABASE_URL is set; otherwise an embedded Postgres for local work. */
 async function connect(): Promise<Db> {
@@ -16,11 +17,17 @@ async function connect(): Promise<Db> {
   const { drizzle } = await import("drizzle-orm/pglite");
   const { migrate } = await import("drizzle-orm/pglite/migrator");
   const { mkdirSync } = await import("node:fs");
-  const dir = process.env.PGLITE_DIR ?? ".data/dev";
-  mkdirSync(dir, { recursive: true });
-  const local = drizzle(new PGlite(dir), { schema });
-  await migrate(local, { migrationsFolder: "drizzle" });
-  return local as unknown as Db;
+  // Only one process can have it open, and Next also loads routes in others just to look at them. So it opens at the first query.
+  const open = async () => {
+    const dir = process.env.PGLITE_DIR ?? ".data/dev";
+    mkdirSync(dir, { recursive: true });
+    const local = new PGlite(dir);
+    await migrate(drizzle(local), { migrationsFolder: "drizzle" });
+    return local;
+  };
+  const opened = () => (globals.__local ??= open());
+  const later = Object.fromEntries((["query", "exec", "transaction"] as const).map((k) => [k, async (...a: unknown[]) => ((await opened())[k] as (...a: unknown[]) => unknown)(...a)]));
+  return drizzle(later as unknown as PGlite, { schema }) as unknown as Db;
 }
 
 // `next build` imports every route in parallel workers; none of them may open a database.

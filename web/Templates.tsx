@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { Kind } from "../server/types.ts";
 import { accessFor, findTemplates, firstPicks, GROUPS, requestFor, type Template } from "./templates.ts";
 
-export interface Start { text: string; kind: Kind; access: "" | "open" | "invite"; session: "" | "persistent" | "device" | "memory"; visitorAi: boolean }
+export interface Start { id: string; text: string; kind: Kind; access: "" | "open" | "invite"; session: "" | "persistent" | "device" | "memory"; visitorAi: boolean }
 
 /** Something to start from. It only writes the request; the person can change every word before building. */
 export function Templates({ onUse }: { onUse: (s: Start) => boolean }) {
@@ -53,7 +53,7 @@ function Choices({ t, back, onUse }: { t: Template; back: () => void; onUse: (s:
           </label>
         ))}
       </div>
-      <button className="btn-go mt-5" onClick={() => onUse({ text: requestFor(t, picks), kind: t.kind, access: accessFor(picks),
+      <button className="btn-go mt-5" onClick={() => onUse({ id: t.id, text: requestFor(t, picks), kind: t.kind, access: accessFor(picks),
         session: (picks.who && picks.who !== "me") || ["board", "account"].includes(picks.keep) || ["turns", "live"].includes(picks.players) ? "persistent" : picks.keep === "none" ? "memory" : picks.keep === "device" || picks.who === "me" ? "device" : "",
         visitorAi: t.group === "AI" || t.id === "workspace" }) && back()}>Use this template</button>
       <p className="mt-2 text-sm text-soft">This writes the request in the box above. Nothing is built until you say so{/\[/.test(t.says) ? ", and the parts in [brackets] are for you to fill in" : ""}.</p>

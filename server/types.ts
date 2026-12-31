@@ -19,6 +19,8 @@ export interface Setup {
   session?: "memory" | "device" | "persistent";
   passwordOnly?: boolean;
   visitorAi?: boolean;
+  /** The template the request came from, by its id. */
+  from?: string;
 }
 
 export interface Analysis {
@@ -82,6 +84,8 @@ export interface Repo {
   access: Access | null;
   passwordOnly?: boolean;
   playtest?: boolean;
+  /** The template it was made from, which says what's expected of it. */
+  from?: string;
   vercelProjectId: string | null;
   neonProjectId: string | null;
   flyApp?: string | null;

@@ -3,10 +3,11 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { push } from "../actions.ts";
 import { analyze } from "../analyze.ts";
-import { appShape, gameRequest, needsPlaytest, setupBrief } from "../creation.ts";
+import { fetchKit } from "../assets.ts";
+import { appShape, gameRequest, kitFor, needsPlaytest, sampleFor, setupBrief } from "../creation.ts";
 import { parentDir, repos, runs, settings } from "../db.ts";
 import * as fly from "../deploy/fly.ts";
-import { pointsFor } from "../checklists.ts";
+import { flowsFor, pointsFor } from "../checklists.ts";
 import { noteFault } from "../faults.ts";
 import { forEveryApp, inWords } from "../instructions.ts";
 import { changedSince, commitAll, gh, git, githubAccount, initRepo, isRepo, trackedAndNew } from "../git.ts";
@@ -102,10 +103,13 @@ export class Job extends Shipper {
     this.stage("scaffold", `${plan.name}, ${plan.kind === "service" ? "an always-on program" : plan.backend ? "with accounts and a database" : "front end only"}`);
     const dir = path.join(parentDir(), slug);
     const playtest = plan.kind === "web" && needsPlaytest(this.request);
-    writeTemplate(dir, plan, { ...this.req, playtest });
+    const sample = plan.kind === "web" ? await this.sample() : null;
+    const kit = plan.kind === "web" && !sample ? kitFor(this.request, this.req) : null;
+    if (kit) this.notice(`Starting from an app that already keeps${plan.backend ? ", shares" : ""} and undoes things, and works offline.`);
+    writeTemplate(dir, plan, { ...this.req, playtest: playtest || Boolean(sample), sample, kit });
     const repo = repos.insert({
       id: randomUUID().slice(0, 8), name: plan.name, path: dir, origin: "created", description: plan.description, createdAt: Date.now(), github: null, autoShip: true,
-      template: plan.kind === "service" ? "service" : plan.backend ? "fullstack" : "base", access, playtest, passwordOnly: this.req.passwordOnly, vercelProjectId: null, neonProjectId: null, flyApp: null, host: null, liveUrl: null, checkCommand: "npm run check",
+      template: plan.kind === "service" ? "service" : plan.backend ? "fullstack" : "base", access, playtest: playtest || Boolean(sample), passwordOnly: this.req.passwordOnly, from: this.req.from, vercelProjectId: null, neonProjectId: null, flyApp: null, host: null, liveUrl: null, checkCommand: "npm run check",
       neededSecrets: plan.secrets, analysis: null, status: null, acceptedFindings: [],
     });
     active.get(this.id)!.repoId = repo.id;
@@ -116,9 +120,24 @@ export class Job extends Shipper {
     placeFiles(dir, this.files());
 
     if (plan.kind === "service") runs.update(this.id, { stages: this.run.stages.filter((s) => s !== "try") });
-    await this.build(repo, plan, 6000, providers, createPrompt(request, plan, pointsFor(repo)));
+    await this.build(repo, plan, 6000, providers, createPrompt(request, plan, pointsFor(repo), flowsFor(repo), sample, kit));
     repos.update(repo.id, { analysis: await analyze(dir) });
     await this.ship(repo.id, `Build ${plan.name}`);
+  }
+
+  /** Which finished sample a new game begins from. Without its art there's none, and the game is made from nothing. */
+  private async sample() {
+    const sample = sampleFor(this.request);
+    if (!sample) return null;
+    try {
+      this.notice("Starting from a 3D game that already plays, with art and sound from Launchpad's kit.");
+      await fetchKit(this.signal);
+      return sample;
+    } catch (e) {
+      this.signal.throwIfAborted();
+      this.notice(`${(e as Error).message} The game starts from an empty page instead.`, "warn");
+      return null;
+    }
   }
 
   protected async edit() {
@@ -252,7 +271,7 @@ export function start(req: RunRequest): Run {
   const stages = req.back ? BACK : req.outage ? RECOVER : repo?.self && req.mode === "edit" ? [...PLAN.edit, "commit" as const] : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : req.mode === "ship" && repo?.checkCommand ? ["check" as const, ...PLAN.ship] : PLAN[req.mode];
   const run = runs.insert({
     ...blank(), thread: planned?.thread ?? req.thread, repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, auto: req.auto, plan: req.plan, follows: req.follows, resumes: req.resumes,
-    asked: { priority: req.priority, agents: req.agents, manual: req.manual, cap: req.cap, access: req.access, kind: req.kind, session: req.session, passwordOnly: req.passwordOnly, visitorAi: req.visitorAi, debug: req.debug, weaker: req.weaker },
+    asked: { priority: req.priority, agents: req.agents, manual: req.manual, cap: req.cap, access: req.access, kind: req.kind, session: req.session, passwordOnly: req.passwordOnly, visitorAi: req.visitorAi, from: req.from, debug: req.debug, weaker: req.weaker },
     stages, services: req.back ? [req.back.host] : repo && stages.includes("live") ? servicesOf(repo) : undefined,
   });
   const abort = new AbortController();

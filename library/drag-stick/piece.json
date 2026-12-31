@@ -1,0 +1,5 @@
+{
+  "about": "On-screen thumbstick for touch games: drag anywhere in its area and the stick appears under the finger. Brings no styling.",
+  "exports": ["DragStick({ onMove(x, y), className?, baseClassName?, knobClassName?, reach? })"],
+  "packages": { "react": ">=18" }
+}

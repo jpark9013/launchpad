@@ -34,3 +34,38 @@ export const needsPlaytest = (prompt: string) =>
   gameRequest(prompt) &&
   /\b(hard|difficult(y|ies)?|expert|increasing challenge|levels that get harder|challenging|harder maps?)\b/i.test(prompt) &&
   !/\b(no way to lose|no difficulty|relaxing|no fail|peaceful sandbox)\b/i.test(prompt);
+
+/** A small finished game to begin from. Each kind of 3D game has the one that moves the way it does. */
+export type Sample = "walk" | "drive" | "fly";
+export function sampleFor(prompt: string): Sample | null {
+  if (!gameRequest(prompt)) return null;
+  const said = /\b(3-?d|three\.?js|first[- ]person|third[- ]person|fps)\b/i.test(prompt), flat = /\b(2(\.5)?-?d|isometric|pixel art|phaser|text[- ](only|based|adventure)|top[- ]down|side[- ]scroll\w*|board game|card game|played in text)\b/i.test(prompt);
+  // "It's 3D" is an answer to that question, so it wins over a passing mention of the other.
+  if (flat && !/\bit'?s 3-?d\b/i.test(prompt)) return null;
+  const drive = /\b(rac(e|ing) (game|cars?|track)|racing|cars?|karts?|driv(e|ing)|drift\w*|motorbikes?|trucks?|rally)\b/i, fly = /\b(flying|flight|(air)?planes?|aircraft|jets?|space ?ships?|starships?|helicopters?|dogfights?|drones?|gliders?)\b/i;
+  // Judged by how it opens, since a long description mentions everything.
+  const start = prompt.slice(0, 200), shoot = /\b(shooter|shooting game|fps)\b/i;
+  if (!said && !shoot.test(start) && !/\bracing\b/i.test(start) && !/\bflight|flying game\b/i.test(start)) return null;
+  if (/\b(shooter|fps|horror|sandbox|sports?|football|tennis|golf|basketball|surf|parkour|on foot)\b/i.test(start)) return "walk";
+  return fly.test(start) ? "fly" : drive.test(start) ? "drive" : "walk";
+}
+
+/** How an everyday app begins: one of the kit's looks, and what people share in it. */
+export interface Kit { theme: keyof typeof THEMES; group: string; groups: string; /** One person on all their devices. */ solo: boolean }
+/** Each look's own colour, which its icon has too. */
+export const THEMES = { pantry: "#176c36", enamel: "#1d37c4", trail: "#a8380a", dusk: "#a83a1f", ledger: "#0a5bd3", almanac: "#7b2450", party: "#bb1852" };
+const KITS: Record<string, [theme: Kit["theme"], group?: string, groups?: string]> = {
+  groceries: ["pantry"], meals: ["pantry", "kitchen", "kitchens"], plants: ["pantry", "home", "homes"], habits: ["dusk"], workout: ["trail"], journal: ["almanac", "journal", "journals"],
+  trip: ["trail", "trip", "trips"], chores: ["enamel", "household", "households"], family: ["almanac", "family", "families"], events: ["party", "event", "events"],
+  split: ["ledger", "group", "groups"], board: ["ledger", "board", "boards"], customers: ["ledger", "team", "teams"], stock: ["ledger", "stockroom", "stockrooms"], wiki: ["almanac", "wiki", "wikis"], chat: ["dusk", "chat", "chats"], whiteboard: ["enamel", "board", "boards"],
+};
+/** Words for things people keep, tick off and share, for requests that began without a template. */
+const EVERYDAY = /\b(track(er|ing)|planner|(shopping|grocery|packing|reading|wish|to-?do) ?lists?|to-?dos?|chores?|habits?|recipes?|meal plan\w*|journal|diary|log ?book|(workout|training) log|budget|expenses?|split (the )?(bills?|costs?)|inventory|household|family tree|wiki|kanban|task board|bookings?|rota|potluck)\b/i;
+/** Null where the kit would only be in the way: games, sites, things that keep nothing, and AI apps, which have a start of their own. */
+export function kitFor(prompt: string, setup: Setup): Kit | null {
+  const known = KITS[setup.from ?? ""], start = prompt.slice(0, 200);
+  if (setup.kind === "service" || setup.session === "memory" || setup.visitorAi || gameRequest(start)) return null;
+  if (!known && (setup.from || !EVERYDAY.test(start) || /\b(landing page|website|blog|portfolio|dashboard|api|extension)\b/i.test(start))) return null;
+  const [theme, group = "list", groups = "lists"] = known ?? ["enamel"];
+  return { theme: /\bIt looks bold\b/i.test(prompt) ? "enamel" : /\bIt looks warm\b/i.test(prompt) && theme !== "party" ? "pantry" : /\bIt's compact\b/i.test(prompt) ? "ledger" : theme, group, groups, solo: /\bjust for me\b/i.test(prompt) };
+}

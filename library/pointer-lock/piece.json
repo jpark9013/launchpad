@@ -1,0 +1,5 @@
+{
+  "about": "Captures the mouse for looking around: raw movement where the browser supports it, with a second try for the pause browsers impose after Escape.",
+  "exports": ["lockPointer(element): Promise<boolean>"],
+  "packages": {}
+}

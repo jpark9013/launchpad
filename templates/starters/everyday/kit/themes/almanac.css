@@ -1,0 +1,24 @@
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/newsreader";
+
+:root {
+  --bg: light-dark(#f4f3f7, #16151b);
+  --surface: light-dark(#fdfdfe, #1f1e26);
+  --raised: light-dark(#ffffff, #2a2833);
+  --ink: light-dark(#221f2e, #edebf3);
+  --soft: light-dark(#5f5a70, #aaa5bb);
+  --line: light-dark(#dcd9e4, #35323f);
+  --accent: light-dark(#7b2450, #eb9fc1);
+  --on-accent: light-dark(#ffffff, #34071d);
+  --tint: light-dark(#f3dfe9, #46263a);
+  --mark: light-dark(#2d6a72, #83c5cd);
+  --font: "Geist Variable", system-ui, sans-serif;
+  --display: "Newsreader Variable", Georgia, serif;
+  --display-weight: 500;
+  --display-tracking: -0.02em;
+  --radius: .5rem;
+  --radius-s: .4rem;
+  --border: 1px;
+  --shadow: none;
+  --row: 3.5rem;
+}

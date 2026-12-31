@@ -129,6 +129,10 @@ test("sandbox: background processes end with the command, and time limits hold",
   expect(existsSync(path.join(root, "late.txt"))).toBe(false);
 });
 
+test("what an app runs gives way to everything else on the computer", { timeout: patient(30_000) }, async () => {
+  expect((await run(`node -e 'const { execFileSync } = require("child_process"); console.log("at " + execFileSync(process.execPath, ["-p", "os.getPriority()"]))'`)).output).toMatch(/at (10|7)\b/); // Windows has steps, not numbers
+});
+
 test("file tools can't leave the repo", async () => {
   if (!existsSync(path.join(root, "out"))) symlinkSync(other, path.join(root, "out"), "junction");
   mkdirSync(path.join(root, "sub"), { recursive: true });

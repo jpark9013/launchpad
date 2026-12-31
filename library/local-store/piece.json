@@ -1,0 +1,5 @@
+{
+  "about": "Read and write JSON in the browser's local storage without ever throwing: falls back when storage is blocked, full, or holds something unexpected.",
+  "exports": ["loadLocal<T>(key, fallback, valid?: (value: unknown) => boolean): T", "saveLocal(key, value): boolean", "dropLocal(key): void"],
+  "packages": {}
+}
