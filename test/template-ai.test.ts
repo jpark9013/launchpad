@@ -145,3 +145,16 @@ test.each(["chatgpt", "openrouter", "free"])("AI on %s refuses other sites and p
   await expect(ai.aiText(ask)).rejects.toMatchObject({ status: 403 });
   expect(calls).toEqual([]);
 });
+
+test("AI connections belong to the current app login, including on shared devices", async () => {
+  const cookie = "__Secure-better-auth.session_token";
+  shared.jar.set(cookie, "first-session");
+  shared.jar.set("ai", keys.seal("sk-or-visitor", keys.sessionOf(jar())));
+  withChatgpt();
+  expect(await ai.aiAccess()).toMatchObject({ chatgpt: true, openrouter: true });
+  shared.jar.set(cookie, "second-session");
+  expect(await ai.aiAccess()).toMatchObject({ chatgpt: false, openrouter: false });
+  shared.jar.delete(cookie);
+  expect(await ai.aiAccess()).toMatchObject({ chatgpt: false, openrouter: false });
+  expect(calls).toHaveLength(0);
+});

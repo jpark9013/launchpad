@@ -70,3 +70,17 @@ export const actionLimit = pgTable("action_limit", {
 });
 
 /* ---------- App tables go below. Every row a user owns needs a userId column. ---------- */
+
+export const preference = pgTable("preference", {
+  userId: text("user_id").primaryKey().references(() => user.id, { onDelete: "cascade" }),
+  compact: boolean("compact").notNull().default(false),
+  model: text("model").notNull().default("claude"),
+});
+
+export const item = pgTable("item", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  done: boolean("done").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (t) => [index("item_owner_created_idx").on(t.userId, t.createdAt)]);

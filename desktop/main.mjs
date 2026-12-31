@@ -195,9 +195,23 @@ function fail(/** @type {unknown} */ e) {
   app.exit(1);
 }
 
+/** A newer one shows up in the window, which is also where it's installed from. */
+async function lookForUpdate() {
+  if (!origin) return;
+  show();
+  const token = readFileSync(path.join(DATA, "session-token"), "utf8").trim();
+  /** @type {{ version: string, update: { stage: string, problem?: string } }} */
+  const { version, update: u } = await fetch(`${origin}/api/update/check`, { method: "POST", headers: { cookie: `launchpad=${token}`, "x-launchpad": "1" }, signal: AbortSignal.timeout(30_000) }).then((r) => r.json()).then((j) => (j.error ? Promise.reject(new Error(j.error)) : j)).catch((e) => ({ version: "", update: { stage: "problem", problem: e.message } }));
+  if (u.stage === "none") await dialog.showMessageBox({ message: `Launchpad ${version} is the newest version.` });
+  else if (u.stage === "problem") await dialog.showMessageBox({ type: "warning", message: "Couldn't check for updates", detail: u.problem });
+}
+
 function menu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    ...(process.platform === "darwin" ? [{ role: /** @type {const} */ ("appMenu") }] : []),
+    ...(process.platform === "darwin" ? [{ label: "Launchpad", submenu: /** @type {import("electron").MenuItemConstructorOptions[]} */ ([
+      { role: "about" }, { label: "Check for Updates…", click: () => void lookForUpdate() }, { type: "separator" }, { role: "services" }, { type: "separator" },
+      { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" },
+    ]) }] : []),
     { role: "fileMenu" }, { role: "editMenu" },
     { label: "View", submenu: [{ role: "reload" }, { type: "separator" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
     { role: "windowMenu" },

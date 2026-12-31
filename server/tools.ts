@@ -63,7 +63,7 @@ const RELEASES = {
   },
 } as const;
 /** `claude` is Anthropic's Claude Code, for using a Claude plan. Always this version, since what it's told depends on it. */
-const PACKAGES = { vercel: "vercel@69.10.0", neon: "neon@9.23.0", claude: "@anthropic-ai/claude-code@2.1.358" } as const;
+const PACKAGES = { codex: "@openai/codex@0.180.0", vercel: "vercel@69.10.0", neon: "neon@9.23.0", claude: "@anthropic-ai/claude-code@2.1.358" } as const;
 const versionOf = (name: keyof typeof PACKAGES) => PACKAGES[name].slice(PACKAGES[name].lastIndexOf("@") + 1);
 /** The tests put scripts in place of the programs that would use somebody's plan. */
 const STAND_IN: Partial<Record<ToolName, string | undefined>> = { claude: process.env.LAUNCHPAD_CLAUDE_CLI, antigravity: process.env.LAUNCHPAD_GOOGLE_CLI };
@@ -87,6 +87,7 @@ export function installed(name: ToolName): [string, ...string[]] | null {
   if (script) return [process.execPath, script];
   const own = ownHome(name);
   if (own) return existsSync(path.join(own, exe(name))) ? [path.join(own, exe(name))] : null;
+  if (name === "codex") return npmEntry(name);
   if (name !== "claude" && hasTool(name)) return [name];
   return name in PACKAGES ? npmEntry(name as keyof typeof PACKAGES) : null;
 }
@@ -125,6 +126,11 @@ async function fromRelease(name: keyof typeof RELEASES): Promise<[string, ...str
 const npmHome = path.join(DATA_DIR, "tools-npm");
 function npmEntry(name: keyof typeof PACKAGES): [string, ...string[]] | null {
   const version = versionOf(name);
+  if (name === "codex") {
+    const root = path.join(npmHome, `codex-${version}`, "node_modules/@openai");
+    const cli = path.join(root, "codex/bin/codex.js");
+    return existsSync(cli) && existsSync(path.join(root, `codex-${process.platform}-${process.arch}/vendor`)) ? [process.execPath, cli] : null;
+  }
   if (name === "claude") {
     // The program itself. The package's own command needs an install script, and those are off.
     const file = path.join(npmHome, `claude-${version}`, "node_modules/@anthropic-ai", `claude-code-${process.platform}-${process.arch}`, exe("claude"));

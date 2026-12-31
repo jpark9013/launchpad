@@ -53,6 +53,13 @@ if (readFileSync("app/page.tsx", "utf8").includes("LAUNCHPAD_PLACEHOLDER")) {
   fail("app/page.tsx is still the template placeholder");
   process.exit(1);
 }
+if (existsSync("test/difficulty.mjs") && existsSync("common/difficulty/index.ts")) {
+  step("first-attempt clears by skill level", ["--input-type=module", "-e", `
+    import { checkDifficulty } from "./common/difficulty/index.ts";
+    import { levels, play } from "./test/difficulty.mjs";
+    console.table(await checkDifficulty(levels, play));
+  `]);
+}
 // Through Node, because Windows can't start the shims in node_modules/.bin directly.
 const next = "node_modules/next/dist/bin/next";
 if (fullstack) step("migrations match db/schema.ts", ["node_modules/drizzle-kit/bin.cjs", "generate"]);
@@ -103,6 +110,37 @@ try {
     if (signedIn.status >= 400) throw new Error(`GET / while signed in returned ${signedIn.status}`);
     const session = await (await get("/api/auth/get-session", { headers: { cookie } })).json();
     if (!session?.user) throw new Error("no session after sign-up");
+
+    if (existsSync("app/api/workspace/route.ts") && readFileSync("app/api/workspace/route.ts", "utf8").includes("Launchpad workspace v1")) {
+      const other = await signUp(invite);
+      if (!other.ok) throw new Error("Could not register a second test account.");
+      const second = other.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+      const workspace = (who, body) => get("/api/workspace", {
+        method: body ? "POST" : "GET",
+        headers: { cookie: who, origin: base, "content-type": "application/json" },
+        body: body && JSON.stringify(body),
+      });
+      const expect = (ok, message) => { if (!ok) throw new Error("Workspace check failed. " + message); };
+      expect((await workspace("")).status === 401, "Signed-out data was accessible.");
+      const create = { action: "create", title: "Test record" };
+      expect((await workspace(cookie, { ...create, userId: "someone" })).status === 400, "An owner was accepted from the client.");
+      const forged = await get("/api/workspace", { method: "POST", headers: { cookie, origin: "https://other.invalid", "content-type": "application/json" }, body: JSON.stringify(create) });
+      expect(forged.status === 403, "An unrelated origin could write records.");
+      expect((await get("/api/workspace?page=-1", { headers: { cookie } })).status === 400, "Invalid page accepted.");
+      const created = await workspace(cookie, create);
+      expect(created.status === 201, "Could not create a record.");
+      const { id } = await created.json();
+      const edit = { action: "edit", title: "Edited", done: true, id };
+      const drop = { action: "delete", id };
+      expect((await workspace(second, edit)).status === 404 && (await workspace(second, drop)).status === 404, "Another account could change the record.");
+      expect((await workspace(cookie, edit)).ok, "The owner could not edit.");
+      expect((await workspace(cookie, { action: "settings", compact: true, model: "gemini" })).ok, "Could not save preferences.");
+      const mine = await (await workspace(cookie)).json();
+      const theirs = await (await workspace(second)).json();
+      expect(mine.items[0]?.title === "Edited" && mine.items[0].done && mine.settings.compact && mine.settings.model === "gemini", "Saved data was missing.");
+      expect(!theirs.items.length && !theirs.settings.compact && theirs.settings.model !== "gemini", "Private data crossed accounts.");
+      expect((await workspace(cookie, drop)).ok && !(await (await workspace(cookie)).json()).items.length, "Delete did not persist.");
+    }
 
     /** Where someone ends up after Google, or the status if the app doesn't send them there. */
     const google = async (requestSignUp, code = "") => {

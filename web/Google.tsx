@@ -50,7 +50,7 @@ export function Google({ c }: { c: Connections }) {
   return (
     <Section title="Google sign-in" note={'Puts "Continue with Google" in your apps with accounts. They all go through one small endpoint on your Vercel, so Google needs setting up once, here, and not again for each app.'}>
       {g === undefined ? !error && <p className="text-soft">Loading…</p>
-        : !g ? !c.vercel.ok ? <p>Connect Vercel above first. The endpoint runs there.</p> : (
+        : !g ? !c.vercel.ok ? <p>Connect <a href="#/marketplace/vercel" className="link">Vercel</a> first. The endpoint runs there.</p> : (
           <form onSubmit={(e) => (e.preventDefault(), void call("POST", { name }))}>
             <label className="font-medium" htmlFor="endpoint">Name in the endpoint's address</label>
             <div className="mt-1 flex max-w-md gap-2"><input id="endpoint" className="field" maxLength={40} spellCheck={false} value={name} onChange={(e) => setTyped(e.target.value)} /><button className="btn min-h-10" disabled={busy || !name.trim()}>{busy ? "Putting it online…" : "Set it up"}</button></div>
@@ -59,7 +59,7 @@ export function Google({ c }: { c: Connections }) {
         ) : g.client ? (
           <div className="space-y-2">
             <p className="flex items-center gap-2.5"><Dot state="ok" /><span className="font-medium">On</span></p>
-            <p className="max-w-prose">{g.apps.length ? `${and(g.apps)} ${g.apps.length > 1 ? "have" : "has"} the button. Other apps with accounts get it` : "No app has the button yet. Apps with accounts get it"} the next time you ship them.</p>
+            <p className="max-w-prose">{g.apps.length ? `${and(g.apps)} ${g.apps.length > 1 ? "have" : "has"} the button. Other eligible apps get it` : "No app has the button yet. Apps with accounts get it"} the next time you ship them.</p>
             {g.without.length > 0 && <p className="max-w-prose">{and(g.without)} {g.without.length > 1 ? "were" : "was"} made before new apps came with this. Ask for "Continue with Google" on {g.without.length > 1 ? "their pages" : "its page"} first.</p>}
             <p className="flex flex-wrap items-center gap-x-5">
               <a className="link inline-flex min-h-9 items-center" href={g.tryIt!} target="_blank" rel="noreferrer">Try it</a>

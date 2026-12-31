@@ -1,15 +1,16 @@
-import { Activity, Columns2, FolderInput, Plus, Settings2, Wrench } from "lucide-react";
+import { Activity, Blocks, Columns2, FolderInput, Plus, Settings2, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { usePoll, WEB, type Connections, type LiveRepo, type Run } from "./api.ts";
 import { AppList, Unsent, Waiting, waiting } from "./AppList.tsx";
 import { Chats, chatsWith } from "./Chats.tsx";
-import { hasModel, Home } from "./Home.tsx";
+import { Home } from "./Home.tsx";
 import { Import } from "./Import.tsx";
 import { OwnPage } from "./Own.tsx";
 import { RepoPage } from "./RepoPage.tsx";
 import { Running } from "./Running.tsx";
 import { RunView } from "./RunView.tsx";
-import { UpdateButton, useAbout } from "./Update.tsx";
+import { UpdateButton, useAbout, Version } from "./Update.tsx";
+import { hasModel, Marketplace } from "./Marketplace.tsx";
 import { SettingsPage } from "./Settings.tsx";
 import { ShipAll } from "./ShipAll.tsx";
 
@@ -18,7 +19,7 @@ export const go = (to: string) => (window.location.hash = to);
 export interface State {
   parent: string;
   repos: LiveRepo[];
-  runs: Run[];
+  runs: (Pick<Run, "id" | "repoId" | "mode" | "state" | "finishedAt"> & { message: string })[];
   /** Launchpad's own source, for the person who may change it. */
   own: LiveRepo | null;
   folders: string[];
@@ -34,8 +35,8 @@ export function App() {
     window.addEventListener("hashchange", f);
     return () => window.removeEventListener("hashchange", f);
   }, []);
-  const state = usePoll<State>("/api/state", 5000);
-  const links = usePoll<Connections>("/api/connections", 60_000);
+  const state = usePoll<State>("/api/state", 5000, (s) => s.runs.some((r) => r.state === "running") ? 5000 : s.own ? 20_000 : 8000);
+  const links = usePoll<Connections>("/api/connections", 180_000);
   useEffect(() => {
     if (!links.data?.checking) return;
     const t = setTimeout(() => void links.reload(), 3000);
@@ -62,7 +63,7 @@ export function App() {
     for (const r of now) {
       if (r.state === "running" || !was.current.has(r.id) || quiet) continue;
       const repo = state.data!.repos.find((x) => x.id === r.repoId)?.name ?? "Launchpad";
-      new Notification(`${repo}: ${{ succeeded: "done", failed: "failed", cancelled: "stopped" }[r.state]}`, { body: (r.error ?? r.summary ?? r.prompt).slice(0, 160), tag: r.id }).onclick = () => (window.focus(), go(`/run/${r.id}`));
+      new Notification(`${repo}: ${{ succeeded: "done", failed: "failed", cancelled: "stopped" }[r.state]}`, { body: r.message, tag: r.id }).onclick = () => (window.focus(), go(`/run/${r.id}`));
     }
     was.current = new Set(now.filter((r) => r.state === "running").map((r) => r.id));
   }, [state.data]);
@@ -96,6 +97,11 @@ export function App() {
         </div>
         <ul className="min-h-0 flex-1 overflow-y-auto px-2 max-md:flex max-md:gap-1 max-md:pb-3">
           <li className="shrink-0">
+            <a href="#/marketplace" aria-current={page === "marketplace" ? "page" : undefined} className="flex min-h-9 items-center gap-2 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
+              <Blocks className="size-4 shrink-0" /> Marketplace
+            </a>
+          </li>
+          <li className="shrink-0">
             <a href="#/running" aria-current={page === "running" ? "page" : undefined} className="flex min-h-9 items-center gap-2 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
               <Activity className="size-4 shrink-0" /> <span className="whitespace-nowrap">Running and limits</span>
               {going > 0 && <span className="ml-auto rounded bg-go px-1.5 text-sm font-semibold text-go-ink" aria-label={`${going} running`}>{going}</span>}
@@ -121,7 +127,7 @@ export function App() {
           {about && <UpdateButton about={about} reload={lookAgain} />}
           {s.fix && <a href={s.fix} target="_blank" rel="noreferrer" className="btn w-full text-center whitespace-normal">Launchpad wrote a fix for itself. Look it over</a>}
           <a href="#/import" className="btn w-full"><FolderInput className="size-4" /> Import a repo</a>
-          {about && <p className="text-center text-sm text-soft">Version {about.version}</p>}
+          {about && !WEB && <Version about={about} reload={lookAgain} />}
         </div>
       </nav>
       <main className="min-w-0">
@@ -134,8 +140,10 @@ export function App() {
           <div className="mx-auto max-w-4xl p-5 md:p-8"><RunView key={id} id={id} onChange={reload} /></div>
         ) : page === "chats" ? (
           <Chats ids={(id ?? "").split(",")} repos={all} connections={c} onChange={reload} />
-        ) : page === "settings" || (WEB && !hasModel(c) && !run) ? (
-          <SettingsPage connections={c} reload={() => void links.reload()} />
+        ) : page === "settings" || (WEB && page !== "marketplace" && !hasModel(c) && !run) ? (
+          <SettingsPage section={page === "settings" ? id : undefined} connections={c} reload={links.reload} />
+        ) : page === "marketplace" ? (
+          <Marketplace item={id} c={c} reload={links.reload} />
         ) : page === "running" ? (
           <Running repos={all} />
         ) : page === "import" ? (

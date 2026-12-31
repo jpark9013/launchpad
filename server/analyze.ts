@@ -114,7 +114,7 @@ export async function analyze(root: string): Promise<Analysis> {
     const extra = `${database && !/sqlite/.test(database) ? " Its database is separate: add the connection string under Secrets." : ""}${forgets ? " Its SQLite file would be lost on each deploy unless fly.toml gives it a volume." : ""}`;
     return set({
       target: "fly", title: "Fly.io", why: `${why} It costs about $2 to $4 a month while it runs; Fly.io's free plan covers the first $5 once you add a card.${extra}`, automatic: how !== null,
-      steps: how ? ["Connect Fly.io in Settings.", "Press Ship."] : ["Launchpad can't tell how this program starts. Ask for a Dockerfile in the box above.", "Press Ship."],
+      steps: how ? ["Connect Fly.io in the Marketplace.", "Press Ship."] : ["Launchpad can't tell how this program starts. Ask for a Dockerfile in the box above.", "Press Ship."],
     });
   };
   if (has("fly.toml")) return fly("It already has a fly.toml, so it's set up for Fly.io.");

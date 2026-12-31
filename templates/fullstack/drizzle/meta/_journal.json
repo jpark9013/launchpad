@@ -8,6 +8,13 @@
       "when": 1798176810363,
       "tag": "0000_naive_patch",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798701614290,
+      "tag": "0001_workspace",
+      "breakpoints": true
     }
   ]
 }

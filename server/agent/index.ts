@@ -135,9 +135,17 @@ const LONGEST = 120_000;
 export function keep(chat: string, k: Omit<Kept, "at">) {
   kept.delete(chat);
   if (holds(k.session) > LONGEST) return;
-  kept.set(chat, { ...k, at: Date.now() });
+  const entry = { ...k, at: Date.now() };
+  kept.set(chat, entry);
+  // Don't retain the conversation in the timer closure after eviction.
+  expire(chat, entry.at, MINUTES[k.route.provider]);
   // Each holds a whole conversation in memory.
   while (kept.size > 12) kept.delete(kept.keys().next().value!);
+}
+function expire(chat: string, at: number, minutes: number) {
+  setTimeout(() => {
+    if (kept.get(chat)?.at === at) kept.delete(chat);
+  }, minutes * 60_000).unref();
 }
 /** The conversation a request in this chat could go on with. */
 export function keptFor(chat: string, readOnly: boolean, told: string): Kept | null {

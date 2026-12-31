@@ -145,9 +145,10 @@ async function work(id: string): Promise<Repo> {
   return repos.update(id, { ...found, status: { ...blank, isGit: true, ...local, waiting, health, deployments, problem: problems[0] ?? null } });
 }
 
-export async function refreshAll(maxAgeMs: number) {
-  const stale = repos.all().filter((r) => Date.now() - (r.status?.checkedAt ?? 0) > maxAgeMs);
-  await Promise.all(Array.from({ length: 4 }, async () => {
+export async function refreshAll(maxAgeMs: number, all = repos.all()) {
+  const before = Date.now() - maxAgeMs;
+  const stale = all.filter((r) => (r.status?.checkedAt ?? 0) < before);
+  await Promise.all(Array.from({ length: Math.min(4, stale.length) }, async () => {
     for (let r = stale.pop(); r; r = stale.pop()) await refresh(r.id).catch((e) => console.warn(`Refresh of ${r!.name} failed:`, e.message));
   }));
 }

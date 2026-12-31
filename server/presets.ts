@@ -53,6 +53,10 @@ export const PRESETS: Instruction[] = [
 - It's finished as a game: a start, a goal, rising difficulty, a pause, a way to try again, and controls that explain themselves.`,
   },
   {
+    id: "difficulty", title: "Games: prove the challenge", on: true, for: "game",
+    text: "For games with difficulty tiers, measure first-attempt clears with real game rules and varied inputs. Test idle, casual, regular and expert players. Check each map for shortcuts with default assists, then check every checkpoint is recoverable. Show the measured results and distinguish simulations from human playtests. Use the difficulty piece and test/difficulty.mjs.",
+  },
+  {
     id: "light", title: "Light on CPU and memory", on: true,
     text: `Don't waste the computer it runs on:
 - Do nothing while there's nothing to do: no busy loops or needless polling, and no animation in a hidden tab.

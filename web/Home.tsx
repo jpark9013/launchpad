@@ -6,9 +6,7 @@ import { Composer } from "./Composer.tsx";
 import { AppIcon } from "./AppIcon.tsx";
 import { inFolder, Waiting, waiting } from "./AppList.tsx";
 import { SandboxWarning } from "./Settings.tsx";
-
-const AI = ["chatgpt", "claudeplan", "googleplan", "claude", "openai", "gemini"] as const;
-export const hasModel = (c: Connections) => AI.some((s) => c[s].ok);
+import { hasModel } from "./Marketplace.tsx";
 
 const IDEAS = ["A shared grocery list for my apartment", "A tip splitter that remembers our usual group", "A bot that plays chess on Lichess all day"];
 
@@ -17,20 +15,18 @@ export function Home({ fresh, state, connections: c, onChange, onConnect }: { fr
   const missing = [
     !hasModel(c) && "an AI model",
     !c.github.ok && "GitHub",
-    !c.vercel.ok && "Vercel (hosting)",
-    !c.neon.ok && "Neon (databases)",
   ].filter(Boolean) as string[];
   const notice = missing.length > 0 && (
     <p className="mt-3 rounded-md border border-line bg-panel px-4 py-3">
-        Not connected yet: {missing.join(", ")}.{" "}
-        {hasModel(c) && "You can build now; going online waits until these are connected. "}
-        <a href="#/settings" className="link font-medium">Open Settings</a>
+      Connect {missing.join(" and ")}.{" "}
+      {hasModel(c) && "You can build locally while GitHub is disconnected. "}
+      <a href="#/settings/accounts" className="link font-medium">Open Settings</a>
     </p>
   );
   return (
     <Page title="Create a new app" note="Describe it in a sentence or two. Launchpad makes the folder, writes and tests the code, keeps it in a private GitHub repo and puts it online.">
       <SandboxWarning c={c} reload={onConnect} />
-      <Composer mode="create" ideas={fresh ? undefined : IDEAS} templates={fresh && <>{notice}</>} autoFocus={fresh} disabled={hasModel(c) ? undefined : "Connect an AI model in Settings to start building."} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
+      <Composer mode="create" ideas={fresh ? undefined : IDEAS} templates={fresh && <>{notice}</>} autoFocus={fresh} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
       {fresh ? <p className="mt-8 border-t border-line pt-5">Already have the code? <a href="#/import" className="link font-medium">Import a folder or GitHub repo</a> instead.</p> : (
         <>
           {notice}

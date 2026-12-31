@@ -41,7 +41,7 @@ test("every screen opens at every width", { timeout: patient(120_000) }, async (
   if (!browser) return skip("There's no browser here.");
   await Promise.all([1280, 1024, 390].map(async (width) => {
     const page = await open(width);
-    for (const to of ["/", "/new", "/running", "/import", "/settings", "/chats", `/repo/${id}`]) {
+    for (const to of ["/", "/new", "/running", "/import", "/settings", "/settings/instructions", "/settings/library", "/marketplace", "/marketplace/mcp", "/marketplace/google", "/chats", `/repo/${id}`]) {
       await page.goto(`${app.base}/#${to}`);
       await settle(page);
       if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) wrong.push(`${to} is wider than ${width}`);
@@ -58,13 +58,13 @@ test("every screen opens at every width", { timeout: patient(120_000) }, async (
 test("a mistake on the page is noted, with a word about it in Settings", { timeout: patient(60_000) }, async ({ skip }) => {
   if (!browser) return skip("There's no browser here.");
   const page = await open(1280);
-  await page.goto(`${app.base}/#/settings`);
+  await page.goto(`${app.base}/#/settings/about`);
   await page.evaluate(() => void setTimeout(() => { throw new TypeError("made up for the test"); }));
   await settle(page);
   await page.reload();
   const row = page.getByRole("list", { name: "Faults" }).getByRole("listitem");
   await row.waitFor();
-  expect(await row.innerText()).toMatch(/made up for the test[\s\S]*The page #\/settings[\s\S]*Once/);
+  expect(await row.innerText()).toMatch(/made up for the test[\s\S]*The page #\/settings\/about[\s\S]*Once/);
   if (process.env.SHOTS) (await row.scrollIntoViewIfNeeded(), await page.screenshot({ path: path.join(process.env.SHOTS, "self.png") }));
   await page.context().close();
   expect(wrong.splice(0)).toEqual([expect.stringMatching(/made up for the test/)]);
@@ -77,14 +77,16 @@ test("instructions come in blocks, for every app and for one, and are saved whil
   const saved = async () => (await app.call("GET", "/api/prefs")).json.instructions as { title: string; text: string; on: boolean; for?: string }[];
   expect((await saved()).map((i) => i.title)).toContain("Debugging"); // set from the start
   await app.call("PUT", "/api/prefs", { instructions: [] });
-  await page.goto(`${app.base}/#/settings`);
+  await page.goto(`${app.base}/#/settings/instructions`);
+  await page.getByText("Add a preset").click();
   await page.getByRole("button", { name: 'Add "No generic AI look"' }).click();
   await page.getByRole("button", { name: "Add instructions" }).click();
   await page.getByLabel("Name of block 2").fill("Spelling");
   await page.getByLabel("Text of Spelling").fill("Use British spelling.");
   await page.getByLabel("Who follows Spelling").selectOption("debug");
-  // Nothing is cut off: a block is as tall as its text.
-  expect(await page.getByLabel("Text of No generic AI look").evaluate((e) => e.scrollHeight - e.clientHeight)).toBeLessThanOrEqual(1);
+  expect(await page.getByLabel("Text of No generic AI look").count()).toBe(0);
+  await page.getByRole("button", { name: /No generic AI look/ }).click();
+  expect(await page.getByLabel("Text of No generic AI look").inputValue()).toContain("Frontends");
   await page.getByLabel("Use No generic AI look").uncheck();
   if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "blocks.png") });
   await page.goto(`${app.base}/#/repo/${id}`); // straight away: leaving saves it
@@ -95,7 +97,8 @@ test("instructions come in blocks, for every app and for one, and are saved whil
   await page.getByText("Saved", { exact: true }).waitFor();
   if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "blocks-app.png") });
   expect((await app.call("GET", `/api/repos/${id}`)).json.repo.instructions).toMatchObject([{ title: "", text: "Prices are in euros.", on: true }]);
-  await page.goto(`${app.base}/#/settings`);
+  await page.goto(`${app.base}/#/settings/instructions`);
+  await page.getByRole("button", { name: /Spelling/ }).click();
   await page.getByRole("button", { name: "Remove Spelling" }).click();
   await page.getByText("Saved", { exact: true }).waitFor();
   expect(await saved()).toHaveLength(1);
@@ -166,7 +169,7 @@ test("a chat has tabs, and the model can be picked by hand and stays picked", { 
   await how.selectOption("auto");
   await page.getByText(/^Will likely use/).waitFor();
   // Leaving an app's page used to take all of Launchpad down with it.
-  await page.goto(`${app.base}/#/settings`);
+  await page.goto(`${app.base}/#/settings/instructions`);
   await page.getByText("Instructions for every app").first().waitFor();
   const phone = await open(390);
   await phone.goto(`${app.base}/#/repo/${id}`);
@@ -207,7 +210,7 @@ test("the owner switches free uses on by approving a key", { timeout: patient(60
 test("Settings puts signing in first and keeps keys folded away", { timeout: patient(60_000) }, async ({ skip }) => {
   if (!browser) return skip("There's no browser here.");
   const page = await open(1280);
-  await page.goto(`${app.base}/#/settings`);
+  await page.goto(`${app.base}/#/settings/accounts`);
   for (const name of ["Sign in with ChatGPT", "Sign in to Claude", "Sign in to Google"]) await page.getByRole("button", { name }).waitFor();
   const metered = page.getByText("Gemini API", { exact: true });
   expect(await metered.isVisible()).toBe(false);
@@ -215,6 +218,19 @@ test("Settings puts signing in first and keeps keys folded away", { timeout: pat
   await metered.waitFor();
   await page.getByRole("button", { name: "Replace key" }).waitFor();
   if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "settings-open.png") });
+  await page.context().close();
+  expect(wrong).toEqual([]);
+});
+
+test("a click under the menu looks for an update there and then, and says when it looked", { timeout: patient(60_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const page = await open(1280);
+  await page.goto(app.base);
+  const asked = page.waitForResponse((r) => r.url().endsWith("/api/update/check"));
+  await page.getByRole("button", { name: "Check for updates" }).click();
+  expect((await asked).status()).toBe(200);
+  await page.getByText(/^None as of \d/).waitFor();
+  if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, "check.png") });
   await page.context().close();
   expect(wrong).toEqual([]);
 });
@@ -227,7 +243,8 @@ test("non-AI apps skip AI settings and the owner sees what the apps share", { ti
   await page.getByRole("tab", { name: "Options" }).waitFor();
   expect(await page.getByRole("tab", { name: "Services" }).count()).toBe(0);
   expect(await page.getByRole("tab", { name: "AI", exact: true }).count()).toBe(0);
-  await page.goto(`${app.base}/#/settings`);
+  await page.goto(`${app.base}/#/settings/library`);
+  await page.locator("#common-library summary").first().click();
   const library = page.getByText("No app uses it yet").first();
   await library.waitFor();
   if (process.env.SHOTS) (await library.scrollIntoViewIfNeeded(), await page.screenshot({ path: path.join(process.env.SHOTS, "library.png") }));
@@ -434,4 +451,50 @@ test("the steps of a run are joined by arrows, spread out to each service and fi
   };
   await Promise.all([show("live", "succeeded", "done"), show("deploy", "failed", "failed"), show("hosting", "running", "now")]);
   expect(wrong).toEqual([]);
+});
+
+test("creation reviews relevant integrations before starting, including from Enter, and preserves choices across setup", { timeout: patient(60_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const page = await open(390);
+  let sent: Record<string, unknown> | undefined;
+  await page.route("**/api/runs", async (route) => {
+    sent = route.request().postDataJSON();
+    await route.fulfill({ json: { run: { id: "new-test" } } });
+  });
+  await page.goto(`${app.base}/#/new`);
+  const box = page.getByLabel("Describe the app");
+  const dialog = page.getByRole("dialog");
+  await box.fill("A project notebook");
+  await page.getByLabel("Session", { exact: true }).selectOption("persistent");
+  await page.getByLabel("Who can create an account").selectOption("open");
+  await page.getByLabel("Include personal AI settings").check();
+  await box.press("Enter");
+  await dialog.getByText("Google sign-in", { exact: true }).waitFor();
+  expect(await dialog.innerText()).toMatch(/GitHub[\s\S]*Set up[\s\S]*Vercel[\s\S]*Neon[\s\S]*Not set up[\s\S]*Playwright/);
+  expect(await dialog.evaluate((d) => d.scrollWidth <= d.clientWidth)).toBe(true);
+  expect(sent).toBeUndefined();
+  await dialog.getByRole("link", { name: /Neon/ }).click();
+  await page.getByRole("heading", { name: "Neon" }).waitFor();
+  await page.getByRole("link", { name: "Back to new app" }).click();
+  expect(await box.inputValue()).toBe("A project notebook");
+  await page.getByLabel("Sign-in methods").selectOption("password");
+  await page.getByRole("button", { name: "Build and launch" }).click();
+  await dialog.getByText("Neon", { exact: true }).waitFor();
+  expect(await dialog.innerText()).not.toContain("Google sign-in");
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  await box.fill("A bot using the Slack MCP");
+  await page.getByLabel("What to build").selectOption("service");
+  await page.getByRole("button", { name: "Build and launch" }).click();
+  await dialog.getByText("Slack", { exact: true }).waitFor();
+  expect(await dialog.getByRole("link", { name: /Slack/ }).innerText()).toContain("Not set up");
+  await dialog.getByText("Fly.io", { exact: true }).waitFor();
+  expect(await dialog.innerText()).not.toMatch(/Vercel|Neon/);
+  await page.keyboard.press("Escape");
+  await box.fill("A project notebook");
+  await page.getByLabel("What to build").selectOption("web");
+  await page.getByRole("button", { name: "Build and launch" }).click();
+  await dialog.getByRole("button", { name: "Start build" }).click();
+  await page.waitForURL("**/#/run/new-test");
+  expect(sent).toMatchObject({ prompt: "A project notebook", kind: "web", mode: "create", session: "persistent", access: "open", passwordOnly: true, visitorAi: true });
+  await page.context().close();
 });

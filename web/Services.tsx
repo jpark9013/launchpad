@@ -1,8 +1,7 @@
-import { SERVICE_ICONS } from "./Marks.tsx";
 import { Ellipsis, Pause, Play, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, useAction, type HostedService, type LiveRepo } from "./api.ts";
-import { Dot, Err } from "./bits.tsx";
+import { Dot, Err, SERVICE_ICONS } from "./bits.tsx";
 
 const ABOUT: Record<HostedService, { label: string; name: (r: LiveRepo) => string | null | undefined; paused: string; loses: (r: LiveRepo) => string }> = {
   vercel: { label: "Vercel", name: (r) => r.vercelProjectId && "website", paused: "Visitors see a page saying it's paused.", loses: () => "The website goes offline, with its past deployments, settings and domain connections." },

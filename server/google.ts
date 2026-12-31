@@ -45,7 +45,7 @@ export function googleSignIn(): GoogleSignIn | null {
 }
 
 /** Whether an app gets the button at its next Ship. */
-export const getsGoogle = (repo: Repo) => Boolean(endpoint()?.client) && usesGoogle(repo);
+export const getsGoogle = (repo: Repo) => !repo.passwordOnly && Boolean(endpoint()?.client) && usesGoogle(repo);
 
 /** What an app is given at Ship. It goes with the app's address, so it changes when that does. Null means take it away. */
 export function signInVars(repo: Repo, origin: string | null): Record<string, string | null> {

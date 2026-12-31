@@ -31,26 +31,49 @@ export async function api<T>(method: string, url: string, body?: unknown, again 
 }
 
 /** Loads a URL and reloads it on an interval while the window is visible. */
-export function usePoll<T>(url: string | null, ms: number) {
+export function usePoll<T>(url: string | null, ms: number, interval?: (data: T) => number) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
+  const sequence = useRef(0);
   const current = useRef(url);
   current.current = url;
   const reload = useCallback(async () => {
     if (!url) return;
+    const request = ++sequence.current;
     try {
       const d = await api<T>("GET", url);
-      if (current.current === url) (setData(d), setError(""));
+      if (current.current === url && request === sequence.current) (setData(d), setError(""));
     } catch (e) {
-      if (current.current === url) setError((e as Error).message);
+      if (current.current === url && request === sequence.current) setError((e as Error).message);
     }
   }, [url]);
   useEffect(() => {
     setData(null);
     void reload();
-    const t = setInterval(() => document.visibilityState === "visible" && void reload(), ms);
-    return () => clearInterval(t);
-  }, [reload, ms]);
+    return () => { sequence.current++; };
+  }, [reload]);
+  const delay = data && interval ? interval(data) : ms;
+  useEffect(() => {
+    if (!url) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let active = true;
+    const schedule = () => {
+      clearTimeout(timer);
+      if (active && !document.hidden) timer = setTimeout(tick, delay);
+    };
+    const tick = () => void reload().finally(schedule);
+    const visibility = () => {
+      clearTimeout(timer);
+      if (!document.hidden) tick();
+    };
+    schedule();
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  }, [reload, url, delay]);
   return { data, error, reload };
 }
 

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, expect, test, vi } from "vitest";
+import { checkDifficulty, type Level } from "../library/difficulty/index.ts";
 import { advance, START, startLoop, type Timing } from "../library/game-loop/index.ts";
 import { repos } from "../server/db.ts";
 import { catalogue, LIBRARY, pieces, putBack, shelve, SHELF, takeOut } from "../server/library.ts";
@@ -184,4 +185,14 @@ test("a new app's security headers let WebAssembly start, but not eval", async (
   const [{ headers }] = await (await import(file)).default.headers();
   const scripts = headers.find((h: { key: string }) => h.key === "Content-Security-Policy").value.split("; ").find((d: string) => d.startsWith("script-src"));
   expect(scripts).toBe("script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'");
+});
+
+test("difficulty tests catch trivial shortcuts, flat progression and impossible levels", async () => {
+  const levels: Level[] = [{ id: "first", tier: "easy" }, { id: "last", tier: "hard" }];
+  await expect(checkDifficulty(levels, () => true)).rejects.toThrow(/without input/);
+  await expect(checkDifficulty(levels, (_, player) => player !== "idle")).rejects.toThrow(/skill separation/);
+  await expect(checkDifficulty(levels, () => false)).rejects.toThrow(/winning route/);
+  const report = await checkDifficulty(levels, (level, player, seed) =>
+    player === "expert" || (player !== "idle" && level.tier === "easy") || (player === "regular" && seed <= 3));
+  expect(report[1]).toMatchObject({ regular: 3, expert: 12, casual: 0, idle: 0 });
 });

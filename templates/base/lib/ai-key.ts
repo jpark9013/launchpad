@@ -17,17 +17,23 @@ function secret() {
   if (!s) throw new Error("AI_COOKIE_SECRET is missing. Press Ship in Launchpad to set it.");
   return createHash("sha256").update(s).digest();
 }
-export function seal(value: string) {
+/** Bind credentials to the app login on a shared browser. Anonymous apps keep their existing cookies. */
+export const sessionOf = (jar: Jar) =>
+  jar.get("__Secure-better-auth.session_token")?.value ?? jar.get("better-auth.session_token")?.value ?? "";
+
+export function seal(value: string, session = "") {
   const iv = randomBytes(12);
   const c = createCipheriv("aes-256-gcm", secret(), iv);
+  if (session) c.setAAD(Buffer.from(session));
   const body = Buffer.concat([c.update(value, "utf8"), c.final()]);
   return Buffer.concat([iv, c.getAuthTag(), body]).toString("base64url");
 }
-export function unseal(sealed: string | undefined): string | null {
+export function unseal(sealed: string | undefined, session = ""): string | null {
   if (!sealed) return null;
   try {
     const raw = Buffer.from(sealed, "base64url");
     const d = createDecipheriv("aes-256-gcm", secret(), raw.subarray(0, 12), { authTagLength: 16 });
+    if (session) d.setAAD(Buffer.from(session));
     d.setAuthTag(raw.subarray(12, 28));
     return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString("utf8");
   } catch {
@@ -40,7 +46,7 @@ export const cookieOptions = (seconds = DAYS * 86_400) => ({ httpOnly: true, sec
 const PART = 3500;
 const PARTS = 4;
 interface Jar { get(name: string): { value: string } | undefined }
-interface WritableJar { set(name: string, value: string, options: ReturnType<typeof cookieOptions>): unknown; delete(name: string): unknown }
+interface WritableJar extends Jar { set(name: string, value: string, options: ReturnType<typeof cookieOptions>): unknown; delete(name: string): unknown }
 export function readLong(jar: Jar, name: string) {
   let all = "";
   for (let i = 0; i < PARTS; i++) {
@@ -48,10 +54,10 @@ export function readLong(jar: Jar, name: string) {
     if (!part) break;
     all += part;
   }
-  return unseal(all);
+  return unseal(all, sessionOf(jar));
 }
-export function writeLong(jar: WritableJar, name: string, value: string | null) {
-  const sealed = value === null ? "" : seal(value);
+export function writeLong(jar: WritableJar, name: string, value: string | null, session = sessionOf(jar)) {
+  const sealed = value === null ? "" : seal(value, session);
   if (sealed.length > PART * PARTS) throw new Error("The sign-in is too long to keep in cookies.");
   for (let i = 0; i < PARTS; i++) {
     const part = sealed.slice(i * PART, (i + 1) * PART);

@@ -1,3 +1,4 @@
+import { appShape, needsPlaytest, setupBrief } from "../server/creation.ts";
 import { settings } from "../server/db.ts";
 import { AI_BUTTON, AI_FILES, aiParts } from "../server/guardrail.ts";
 import { restoreGate, writeTemplate } from "../server/scaffold.ts";
@@ -13,7 +14,7 @@ import { nearestRegion, recipe, tooBig } from "../server/deploy/recipe.ts";
 import { signInVars } from "../server/google.ts";
 import { editPrompt, systemFor } from "../server/prompts.ts";
 import { scanFiles } from "../server/scan.ts";
-import { slugify } from "../server/triage.ts";
+import { planApp, slugify } from "../server/triage.ts";
 import type { Instruction, Run } from "../server/types.ts";
 import { vault } from "../server/vault.ts";
 import endpoint from "../templates/google-sign-in/api/[step].mjs";
@@ -218,6 +219,7 @@ test("every app signs people in with Google through one endpoint, and none can p
   const old = tmp();
   expect(vars("https://shop.example", old)).toEqual(none);
   expect([old, dir].map((d) => systemFor(repo(d, { template: "fullstack" }), "edit").includes("SIGN_IN_ID"))).toEqual([true, false]);
+  expect(signInVars(repo(dir, { passwordOnly: true }), "https://shop.example")).toEqual(none);
   const [shop, other] = ["https://shop.example", "https://other.example"].map((o) => vars(o));
 
   let nonce = "", state = "";
@@ -288,4 +290,34 @@ test("the debugging preset asks for the cause and checks security", () => {
   expect(debug.for).toBe("debug");
   expect(debug.text).toMatch(/cybersecurity|secret leaks/i);
   expect(debug.text).toMatch(/npm audit/);
+});
+
+test("creation settings override a conflicting prediction and choose a working scaffold", () => {
+  expect(appShape("A shared calendar", { session: "memory" }, { kind: "web", backend: true })).toEqual({ kind: "web", backend: false });
+  expect(appShape("A discord bot", { session: "persistent" }, { kind: "service", backend: false })).toEqual({ kind: "web", backend: true });
+  expect(appShape("A shared notebook", {})).toEqual({ kind: "web", backend: true });
+  expect(appShape("A bot for my team", {})).toEqual({ kind: "service", backend: false });
+  expect(setupBrief({ session: "device" })).toMatch(/device only/);
+  expect(setupBrief({ session: "memory" })).toMatch(/reload starts fresh/);
+  const plan = { kind: "web" as const, name: "Things", description: "", slug: "things", backend: true };
+  for (const visitorAi of [true, false]) {
+    const dir = path.join(tmp(), "things");
+    writeTemplate(dir, plan, { session: "persistent", visitorAi });
+    expect(existsSync(path.join(dir, "app/api/workspace/route.ts"))).toBe(true);
+    expect(existsSync(path.join(dir, "drizzle/0001_workspace.sql"))).toBe(true);
+    expect(existsSync(path.join(dir, "app/assistant/page.tsx"))).toBe(visitorAi);
+    for (const f of [...AI_FILES, AI_BUTTON]) expect(existsSync(path.join(dir, f))).toBe(visitorAi);
+  }
+  expect(needsPlaytest("3D ramp game with hard maps")).toBe(true);
+  expect(needsPlaytest("a calm game with no way to lose")).toBe(false);
+  expect(needsPlaytest("a hard maths test")).toBe(false);
+  const dir = path.join(tmp(), "game");
+  writeTemplate(dir, { ...plan, backend: false }, { playtest: true });
+  expect(existsSync(path.join(dir, "common/difficulty/index.ts"))).toBe(true);
+  expect(restoreGate(dir, { template: "base", name: "Ramp", playtest: true }, [])).toContain("test/difficulty.mjs");
+});
+
+test("planning a local timer does not read app requirements out of the global rules", async () => {
+  const { plan } = await planApp("A timer", [], undefined, undefined, [], "Use sign-in for shared apps. Run a bot every hour if needed.");
+  expect(plan).toMatchObject({ kind: "web", backend: false });
 });

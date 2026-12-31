@@ -5,6 +5,7 @@ import path from "node:path";
 import { AgentError, forget, goOn, holds, keep, keptFor, openSession, type Arrival, type Kept, type Session } from "./agent/index.ts";
 import { push } from "./actions.ts";
 import { analyze } from "./analyze.ts";
+import { appShape, gameRequest, needsPlaytest, setupBrief } from "./creation.ts";
 import { DATA_DIR, endpoints } from "./config.ts";
 import { availableProviders } from "./connections.ts";
 import { events, parentDir, repos, runs, settings } from "./db.ts";
@@ -34,14 +35,14 @@ import { lend } from "./skills.ts";
 import { refresh } from "./tracker.ts";
 import { inFull, inShort, tryOut } from "./tryout.ts";
 import { askedAccess, planApp, settle, sizeEdit, toTask, type Size } from "./triage.ts";
-import type { Access, Analysis, Attached, Candidate, Choice, Fault, HostedService, Kind, Live, Mode, Note, Priority, Provider, Repo, Route, Run, RunEvent, Stage, TeamMember } from "./types.ts";
+import type { Setup, Access, Analysis, Attached, Candidate, Choice, Fault, HostedService, Kind, Live, Mode, Note, Priority, Provider, Repo, Route, Run, RunEvent, Stage, TeamMember } from "./types.ts";
 import { vault } from "./vault.ts";
 import { z } from "zod";
 
 export const bus = new EventEmitter().setMaxListeners(0);
 const active = new Map<string, { abort: AbortController; repoId: string | null }>();
 
-export interface RunRequest {
+export interface RunRequest extends Setup {
   thread?: string;
   mode: Run["mode"];
   repoId?: string;
@@ -57,9 +58,6 @@ export interface RunRequest {
   agents?: number;
   cap?: number | null;
   manual?: Manual;
-  access?: Access;
-  /** For a new app. Leave out to have it decided. */
-  kind?: Kind;
   /** Set when Launchpad started this by itself. */
   auto?: Run["auto"];
   /** The run that stopped part-way and is carried on here. */
@@ -223,7 +221,7 @@ export function start(req: RunRequest): Run {
   const stages = req.back ? BACK : req.outage ? RECOVER : repo?.self && req.mode === "edit" ? [...PLAN.edit, "commit" as const] : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : req.mode === "ship" && repo?.checkCommand ? ["check" as const, ...PLAN.ship] : PLAN[req.mode];
   const run = runs.insert({
     ...blank(), thread: planned?.thread ?? req.thread, repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, auto: req.auto, plan: req.plan, follows: req.follows, resumes: req.resumes,
-    asked: { priority: req.priority, agents: req.agents, manual: req.manual, cap: req.cap, access: req.access, kind: req.kind, debug: req.debug },
+    asked: { priority: req.priority, agents: req.agents, manual: req.manual, cap: req.cap, access: req.access, kind: req.kind, session: req.session, passwordOnly: req.passwordOnly, visitorAi: req.visitorAi, debug: req.debug },
     stages, services: req.back ? [req.back.host] : repo && stages.includes("live") ? servicesOf(repo) : undefined,
   });
   const abort = new AbortController();
@@ -379,7 +377,13 @@ class Job {
   private async create() {
     const providers = await this.providers();
     this.stage("plan", "Working out what to build");
-    const { plan, cost } = await planApp([this.request, inWords(forEveryApp()) && `The person wants this of every app:\n${inWords(forEveryApp())}`, describe(this.files(), undefined, false)].filter(Boolean).join("\n\n"), providers, this.signal, this.req.kind, mediaOf(this.files()));
+    const choices = setupBrief(this.req);
+    const request = choices ? this.request + "\n\nUse these explicit creation settings wherever the description differs. " + choices : this.request;
+    const rules = inWords(forEveryApp(), "build", gameRequest(this.request));
+    const context = [rules && "The person wants this of every app:\n" + rules, describe(this.files(), undefined, false)].filter(Boolean).join("\n\n");
+    const { plan, cost } = await planApp(request, providers, this.signal, this.req.kind ?? (choices ? "web" : undefined), mediaOf(this.files()), context);
+    Object.assign(plan, appShape(this.request, this.req, plan));
+    if (this.req.access) plan.access = this.req.access;
     this.spend({ cost, input: 0, output: 0 });
     const owner = await githubAccount();
     let slug = plan.slug;
@@ -389,10 +393,11 @@ class Job {
 
     this.stage("scaffold", `${plan.name}, ${plan.kind === "service" ? "an always-on program" : plan.backend ? "with accounts and a database" : "front end only"}`);
     const dir = path.join(parentDir(), slug);
-    writeTemplate(dir, plan);
+    const playtest = plan.kind === "web" && needsPlaytest(this.request);
+    writeTemplate(dir, plan, { ...this.req, playtest });
     const repo = repos.insert({
       id: randomUUID().slice(0, 8), name: plan.name, path: dir, origin: "created", description: plan.description, createdAt: Date.now(), github: null, autoShip: true,
-      template: plan.kind === "service" ? "service" : plan.backend ? "fullstack" : "base", access, vercelProjectId: null, neonProjectId: null, flyApp: null, host: null, liveUrl: null, checkCommand: "npm run check",
+      template: plan.kind === "service" ? "service" : plan.backend ? "fullstack" : "base", access, playtest, passwordOnly: this.req.passwordOnly, vercelProjectId: null, neonProjectId: null, flyApp: null, host: null, liveUrl: null, checkCommand: "npm run check",
       neededSecrets: plan.secrets, analysis: null, status: null, acceptedFindings: [],
     });
     active.get(this.id)!.repoId = repo.id;
@@ -402,7 +407,7 @@ class Job {
     await commitAll(repo, "Start from the Launchpad template");
     placeFiles(dir, this.files());
 
-    await this.build(repo, plan, 6000, providers, createPrompt(this.request, plan));
+    await this.build(repo, plan, 6000, providers, createPrompt(request, plan));
     repos.update(repo.id, { analysis: await analyze(dir) });
     await this.ship(repo.id, `Build ${plan.name}`);
   }
@@ -823,11 +828,11 @@ class Job {
     }
     if (!vault.has("provider", "Vercel token")) {
       this.need("vercel");
-      return this.notice("The code is ready. Connect Vercel in Settings, then press Ship to put it online.", "warn");
+      return this.notice("The code is ready. Connect Vercel in the Marketplace, then press Ship to put it online.", "warn");
     }
     if (repo.template === "fullstack" && !vault.has(`repo:${repo.id}`, "DATABASE_URL") && !vault.has("provider", "Neon API key")) {
       this.need("neon");
-      return this.notice("This app needs a database. Connect Neon in Settings, then press Ship to put it online.", "warn");
+      return this.notice("This app needs a database. Connect Neon in the Marketplace, then press Ship to put it online.", "warn");
     }
     await this.deploy(repo, plan.framework ?? (repo.template ? "nextjs" : null), plan.rootDirectory, github);
   }
@@ -899,7 +904,7 @@ class Job {
   private async shipToFly(repo: Repo, github: string | null) {
     if (!vault.has("provider", "Fly.io token")) {
       this.need("fly");
-      return this.notice("The code is ready. Connect Fly.io in Settings, then press Ship to put it online.", "warn");
+      return this.notice("The code is ready. Connect Fly.io in the Marketplace, then press Ship to put it online.", "warn");
     }
     const plan = async (files: string[]) => {
       const how = howToRun(repo, files);

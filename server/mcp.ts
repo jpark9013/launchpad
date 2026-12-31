@@ -1,8 +1,6 @@
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { z } from "zod";
 import { DATA_DIR } from "./config.ts";
 import { settings } from "./db.ts";
@@ -131,9 +129,10 @@ async function dial(s: McpServer, secrets: Record<string, string>) {
   const values = { ...s.plain, ...secrets };
   const cwd = path.join(DATA_DIR, "mcp");
   mkdirSync(cwd, { recursive: true, mode: 0o700 });
+  const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const transport = s.url
-    ? new StreamableHTTPClientTransport(new URL(s.url), { requestInit: { headers: values } })
-    : new StdioClientTransport({ command: s.command!, args: s.args, cwd, stderr: "ignore", env: { ...basics(), ...values } });
+    ? new (await import("@modelcontextprotocol/sdk/client/streamableHttp.js")).StreamableHTTPClientTransport(new URL(s.url), { requestInit: { headers: values } })
+    : new (await import("@modelcontextprotocol/sdk/client/stdio.js")).StdioClientTransport({ command: s.command!, args: s.args, cwd, stderr: "ignore", env: { ...basics(), ...values } });
   const client = new Client({ name: "launchpad", version: "1.0.0" });
   try {
     await client.connect(transport, { timeout: 60_000 }); // the first npx has to download it
