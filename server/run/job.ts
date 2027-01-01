@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { push } from "../actions.ts";
+import { sweepHomes } from "../cleanup.ts";
 import { analyze } from "../analyze.ts";
 import { fetchKit } from "../assets.ts";
 import { appShape, gameRequest, kitFor, needsPlaytest, sampleFor, setupBrief } from "../creation.ts";
@@ -59,6 +60,7 @@ export class Job extends Shipper {
       if (closed) this.flush();
       runs.update(this.id, closed ? { closed } : { state, finishedAt: Date.now(), ...(state === "failed" ? {} : { waiting: null }) });
       active.delete(this.id);
+      void sweepHomes(() => !active.size);
       if (closed) return;
       this.emit("done", { state });
       if (repo) refresh(repo.id).catch(() => {});

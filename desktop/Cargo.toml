@@ -1,0 +1,18 @@
+[package]
+name = "launchpad"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[build-dependencies]
+tauri-build = "2"
+cc = "1"
+
+[dependencies]
+tauri = "2"
+rfd = "0.16"
+serde_json = "1"
+
+[profile.release]
+strip = true
+opt-level = "s"

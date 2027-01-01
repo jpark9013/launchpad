@@ -1,3 +1,4 @@
+import { copy, paste } from "./native.ts";
 import { ArrowLeft, Bell, Boxes, Image, KeyRound, Mail, MapPin, Megaphone, MessagesSquare, Plug, ClipboardPaste, Copy, Search, Users, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Setup, Service, SignIn, Endpoint, Rooms } from "../server/types.ts";
@@ -88,7 +89,7 @@ export function Waiting({ flow, name }: { flow: SignIn; name: string }) {
         <span className="mt-2 flex flex-wrap items-center gap-3">
           <span>Enter this code:</span>
           <code className="rounded bg-sunk px-2 py-1 font-mono text-lg font-semibold tracking-wider select-all">{flow.code}</code>
-          <button className="btn" onClick={() => void navigator.clipboard.writeText(flow.code!).then(() => setCopied(true), () => {})}><Copy className="size-4" /> {copied ? "Copied" : "Copy"}</button>
+          <button className="btn" onClick={() => void copy(flow.code!).then(() => setCopied(true), () => {})}><Copy className="size-4" /> {copied ? "Copied" : "Copy"}</button>
         </span>
       )}
       {flow.url && <a href={flow.url} target="_blank" rel="noreferrer" className="link mt-1 inline-flex min-h-9 items-center">{WEB ? `Open the ${name} page` : "Page didn't open? Open it here"}</a>}
@@ -100,9 +101,9 @@ function KeyForm({ id, name, url, done }: { id: Service; name: string; url: stri
   const [key, setKey] = useState("");
   const { busy, error, act } = useAction();
   const save = (value: string) => act(async () => (await api("PUT", `/api/connections/${id}`, { key: value.trim() }), setKey(""), done()));
-  const paste = () =>
+  const useKey = () =>
     act(async () => {
-      const text = (await navigator.clipboard.readText().catch(() => Promise.reject(new Error("The browser didn't allow reading the clipboard. Paste into the box instead.")))).trim();
+      const text = (await paste().catch(() => Promise.reject(new Error("The browser didn't allow reading the clipboard. Paste into the box instead.")))).trim();
       if (text.length < 10 || text.length > 5000 || /\s/.test(text.replace(/^FlyV1 /, ""))) throw new Error("What you copied doesn't look like a key.");
       await api("PUT", `/api/connections/${id}`, { key: text });
       done();
@@ -111,7 +112,7 @@ function KeyForm({ id, name, url, done }: { id: Service; name: string; url: stri
     <form className="mt-3 space-y-2" onSubmit={(e) => (e.preventDefault(), void save(key))}>
       <div className="flex flex-wrap items-center gap-2">
         <a href={url} target="_blank" rel="noreferrer" className="btn">1. Create a key</a>
-        <button type="button" className="btn" disabled={busy} onClick={() => void paste()}><ClipboardPaste className="size-4" /> 2. Use the copied key</button>
+        <button type="button" className="btn" disabled={busy} onClick={() => void useKey()}><ClipboardPaste className="size-4" /> 2. Use the copied key</button>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <input type="password" autoComplete="off" className="field flex-1 basis-60" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Or paste the key here" aria-label={`${name} key`} />

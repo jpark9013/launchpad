@@ -9,7 +9,7 @@
     "test": "vitest run",
     "quick": "npm run --silent typecheck && vitest run test/router.test.ts test/release.test.ts test/repo.test.ts test/lean.test.ts",
     "check": "npm run --silent typecheck && vitest run",
-    "desktop": "npm run --silent build && electron .",
+    "desktop": "npm run --silent build && node scripts/desktop.mjs --dev",
     "package": "node scripts/desktop.mjs",
     "prepare": "node scripts/hooks.mjs"
   },
@@ -37,8 +37,6 @@
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.4.0",
-    "electron": "^45.8.2",
-    "electron-builder": "^26.18.0",
     "lucide-react": "^1.96.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -53,7 +51,6 @@
   "engines": {
     "node": ">=24"
   },
-  "main": "desktop/main.mjs",
   "author": "jpark9013 <jpark9013@users.noreply.github.com>",
   "homepage": "https://github.com/jpark9013/launchpad",
   "repository": {

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { permission } from "./native.ts";
+import { useEffect, useState } from "react";
 import { Section } from "./bits.tsx";
 
 interface Look { theme: "system" | "light" | "dark"; accent: "yellow" | "coral" | "mint" | "sky" | "lilac"; size: "small" | "normal" | "large" | "huge" }
@@ -26,14 +27,15 @@ export function Appearance() {
   );
 }
 
-/** The desktop app may always show them. A browser asks once, after a click. */
+/** Ask only when the person turns them on. */
 function Notices() {
-  const [now, setNow] = useState(() => ("Notification" in window ? Notification.permission : "denied"));
+  const [now, setNow] = useState<NotificationPermission>();
+  useEffect(() => { void permission().then(setNow); }, []);
   return (
     <div>
       <p className="font-medium">Notifications</p>
       <p className="mt-0.5 max-w-prose text-soft">{now === "granted" ? "On. You're told when a request finishes or an app becomes ready to ship while you're elsewhere." : now === "denied" ? "Turned off for this page in your browser or system settings." : "Be told when a request finishes or an app becomes ready to ship while you're elsewhere."}</p>
-      {now === "default" && <button className="btn mt-2" onClick={() => void Notification.requestPermission().then(setNow)}>Turn on notifications</button>}
+      {now === "default" && <button className="btn mt-2" onClick={() => void permission(true).then(setNow)}>Turn on notifications</button>}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
 import { DATA_DIR, DEFAULT_PARENT } from "./config.ts";
+import type { RunSummary } from "./notices.ts";
 import type { Repo, Run, RunEvent } from "./types.ts";
 
 // Another process may be writing, such as a Launchpad that is just closing: wait instead of failing.
@@ -95,7 +96,7 @@ export const runs = {
   overview: () => db.prepare(`select id, repo_id as repoId, data ->> 'mode' as mode,
     data ->> 'state' as state, data ->> 'finishedAt' as finishedAt,
     substr(coalesce(data ->> 'error', data ->> 'summary', data ->> 'prompt', ''), 1, 160) as message
-    from runs order by started_at desc, rowid desc limit 30`).all(),
+    from runs order by started_at desc, rowid desc limit 30`).all() as RunSummary[],
   recent: (limit = 200) => db.prepare("select data from runs order by started_at desc limit ?").all(limit).map((r) => parse<Run>(r)!),
   insert(run: Run) {
     db.prepare("insert into runs values (?, ?, ?, ?)").run(run.id, run.repoId, JSON.stringify(run), run.startedAt);
