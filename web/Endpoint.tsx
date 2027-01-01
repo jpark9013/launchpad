@@ -88,7 +88,7 @@ export function EndpointPart({ c, part }: { c: Connections; part: Part }) {
             <form className="mt-1.5 flex flex-wrap items-end gap-2" onSubmit={(x) => (x.preventDefault(), void call("PUT", at, { [told.fields[0].key]: one, [told.fields[1].key]: two }))}>
               <label className="min-w-0 flex-1 basis-48 font-medium">{told.fields[0].label}<input className="field mt-1 font-normal" autoComplete="off" spellCheck={false} value={one} onChange={(x) => setOne(x.target.value)} /></label>
               <label className="min-w-0 flex-1 basis-48 font-medium">{told.fields[1].label}<input type="password" className="field mt-1 font-normal" autoComplete="off" value={two} onChange={(x) => setTwo(x.target.value)} /></label>
-              <button className="btn min-h-10" disabled={busy || !one.trim() || !two.trim()}>{busy ? "Putting it online…" : "Save"}</button>
+              <button className="btn" disabled={busy || !one.trim() || !two.trim()}>{busy ? "Putting it online…" : "Save"}</button>
             </form>
           )}
         </li>
@@ -103,7 +103,7 @@ export function EndpointPart({ c, part }: { c: Connections; part: Part }) {
         : !e || !now ? !c.vercel.ok ? <p>Connect <a href="#/marketplace/vercel" className="link">Vercel</a> first. The endpoint runs there.</p> : (
           <form onSubmit={(x) => (x.preventDefault(), void call("POST", undefined, { name }))}>
             <label className="font-medium" htmlFor="endpoint">Name in the endpoint's address</label>
-            <div className="mt-1 flex max-w-md gap-2"><input id="endpoint" className="field" maxLength={40} spellCheck={false} value={name} onChange={(x) => setTyped(x.target.value)} /><button className="btn min-h-10" disabled={busy || !name.trim()}>{busy ? "Putting it online…" : "Set it up"}</button></div>
+            <div className="mt-1 flex max-w-md gap-2"><input id="endpoint" className="field" maxLength={40} spellCheck={false} value={name} onChange={(x) => setTyped(x.target.value)} /><button className="btn" disabled={busy || !name.trim()}>{busy ? "Putting it online…" : "Set it up"}</button></div>
             <p className="mt-1 max-w-prose text-soft">{part === "mail" ? "Your apps use this address, with .vercel.app at the end. People see it if you add Google or Discord sign-in later." : "People see this address when they sign in, with .vercel.app at the end."}</p>
           </form>
         ) : now.on ? (

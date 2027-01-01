@@ -54,6 +54,9 @@ const PAGES: Record<string, string> = {
   "/fine": page(`<button onclick="shade.hidden=false">Menu</button><div id="shade" hidden onclick="this.hidden=true" style="position:fixed;inset:0"></div>
     <div style="height:1500px"></div><button>At the end</button><div style="height:80px"></div><nav style="position:fixed;bottom:0;left:0;right:0;height:60px;background:#fff">Bar</nav>`),
   "/start": page(`<button style="position:fixed;bottom:10px;right:10px">Fire</button><div style="position:fixed;inset:0;background:rgba(0,0,0,.8)"><button>Start</button></div>`),
+  // The first row has a button left over, the second one that's shorter than its neighbour, and the third is fine.
+  "/uneven": page(`<div style="display:flex;flex-wrap:wrap;gap:8px;width:300px"><button>Easy</button><button>Normal</button><button>Hard</button></div>
+    <div style="display:flex;gap:8px;align-items:center"><button>Save</button><button style="height:44px">Cancel</button></div><div style="display:grid;grid-template-columns:1fr 1fr"><button>Left</button><button>Right</button></div>`),
   "/wide": page(`<div class="table" style="width:700px">Wide</div>`),
 };
 let app: Repo;
@@ -106,12 +109,13 @@ test("what can't be pressed or doesn't fit is found, and what's meant to be in f
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address() as AddressInfo;
   const at = (p: string) => tryOut(`http://127.0.0.1:${port}${p}`, undefined, { size: "phone", cookies: [], longest: 8000 }).then((f) => f!.map((x) => `${x.did}. ${x.saw}`));
-  const [covered, fine, start, wide] = await Promise.all(["/covered", "/fine", "/start", "/wide"].map(at));
+  const [covered, fine, start, wide, uneven] = await Promise.all(["/covered", "/fine", "/start", "/wide", "/uneven"].map(at));
   server.close();
   expect(covered).toEqual([expect.stringMatching(/^On a phone: Opened \/covered\. “Fire” can be seen but not pressed\. Lying over it: <div/)]);
   expect(fine).toEqual([]);
   expect(start).toEqual([]);
   expect(wide).toEqual([expect.stringMatching(/scrolls sideways: it's 310px wider than the screen, because of <div class="table">/)]);
+  expect(uneven).toEqual([expect.stringMatching(/“Easy”, “Normal”, “Hard” don't fit on one line, and the last is left alone/), expect.stringMatching(/“Save”, “Cancel” stand side by side but aren't equally tall/)]);
 });
 
 const MODEL: Record<Provider, string> = { claude: "claude-sonnet-5-6", openai: "gpt-6.2-sol", gemini: "gemini-helium", claudeplan: "claude-sonnet-5-6", googleplan: "gemini-helium", chatgpt: "gpt-6.2-sol" };

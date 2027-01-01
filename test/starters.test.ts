@@ -15,7 +15,9 @@ const asked = (id: string) => { const t = TEMPLATES.find((t) => t.id === id)!; r
 const start = (id: string) => kitFor(asked(id), { from: id });
 
 test("a request begins from the starter that suits it, and from none where one would be in the way", () => {
-  expect(Object.fromEntries(["shooter", "racing", "flight", "sandbox", "horror", "chess", "platformer", "groceries"].map((id) => [id, sampleFor(asked(id))]))).toEqual({ shooter: "walk", racing: "drive", flight: "fly", sandbox: "walk", horror: "walk", chess: null, platformer: null, groceries: null });
+  expect(Object.fromEntries(["shooter", "racing", "flight", "ramps", "sandbox", "horror", "chess", "platformer", "groceries"].map((id) => [id, sampleFor(asked(id))]))).toEqual({ shooter: "walk", racing: "drive", flight: "fly", ramps: "surf", sandbox: "walk", horror: "walk", chess: null, platformer: null, groceries: null });
+  for (const said of ["make a surf game with hard maps", "csgo bhop maps", "bunny hop game", "A surf and bhop game like in Counter-Strike"]) expect(sampleFor(said), said).toBe("surf");
+  for (const said of ["A surfing game where you ride ocean waves", "A 2D bhop game", "An app to surf the web"]) expect(sampleFor(said), said).toBeNull();
   expect(sampleFor("A 2D racing game with pixel art")).toBeNull();
   expect(sampleFor("A site about 3D printing")).toBeNull();
   expect(start("trip")).toEqual({ theme: "trail", group: "trip", groups: "trips", solo: false });
@@ -85,7 +87,7 @@ function smallKit() {
 
 test("a 3D game starts whole, with the art its code names and tests of its own", () => {
   smallKit();
-  for (const sample of ["walk", "drive", "fly"] as const) for (const backend of [false, true]) {
+  for (const sample of ["walk", "drive", "fly", "surf"] as const) for (const backend of [false, true]) {
     const dir = path.join(tmp(), "game");
     writeTemplate(dir, { ...plan, backend }, { sample, playtest: true });
     sound(dir);

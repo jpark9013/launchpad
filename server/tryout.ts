@@ -39,7 +39,7 @@ function controls(): Control[] {
   return out;
 }
 interface Covered { label: string; by: string; x: number; y: number }
-export interface Layout { /** What sticks out when the page scrolls sideways. */ wide: string | null; covered: Covered[] }
+export interface Layout { /** What sticks out when the page scrolls sideways. */ wide: string | null; covered: Covered[]; /** Rows of buttons that don't line up, each said in a sentence. */ uneven: string[] }
 /** Runs in the page: whether it scrolls sideways, and which visible buttons have something lying over them. */
 function layout(): Layout {
   const name = (e: Element) => `<${e.tagName.toLowerCase()}${e.id ? ` id="${e.id}"` : ""}${e.getAttribute("class") ? ` class="${e.getAttribute("class")!.slice(0, 120)}"` : ""}>`;
@@ -89,6 +89,26 @@ function layout(): Layout {
     }
     return by && { by, x: at[0][0], y: at[0][1] };
   };
+  /** What a stranger sees at once and whoever wrote it doesn't: buttons side by side of different heights or at different heights, and one left over on a line of its own. */
+  const uneven: string[] = [];
+  const labelled = (e: Element) => (e.ariaLabel || (e as HTMLElement).innerText || "").trim().replace(/\s+/g, " ").slice(0, 40);
+  const solid = (e: Element) => { const s = style(e); return parseFloat(s.borderTopWidth) > 0 && s.borderTopStyle !== "none" || !/^rgba\(.*, 0\)$|transparent|\/ 0\)$/.test(s.backgroundColor) || s.backgroundImage !== "none"; };
+  for (const row of new Set([...document.querySelectorAll("button, a[href], [role=button]")].map((e) => e.parentElement!))) {
+    if (uneven.length > 2 || !inSight(row) || !/flex|grid/.test(style(row).display)) continue;
+    const items = [...row.children].map((e) => ({ e, box: e.getBoundingClientRect() })).filter(({ e, box }) => e.matches("button, a[href], [role=button], input:not([type=checkbox], [type=radio], [type=range], [type=hidden]), select") && box.width > 8 && box.height > 8 && box.height < 90 && style(e).position !== "absolute" && style(e).visibility !== "hidden" && solid(e));
+    if (items.length < 2) continue;
+    const said = items.map(({ e }) => `“${labelled(e) || (e as HTMLInputElement).placeholder || e.tagName.toLowerCase()}”`).slice(0, 5).join(", ");
+    const lines: (typeof items)[] = [];
+    for (const i of items) {
+      const line = lines.find((l) => { const o = l[0].box; return Math.min(o.bottom, i.box.bottom) - Math.max(o.top, i.box.top) > Math.min(o.height, i.box.height) / 2; });
+      if (line) line.push(i); else lines.push([i]);
+    }
+    const off = (of: (b: DOMRect) => number) => lines.some((l) => Math.max(...l.map((i) => of(i.box))) - Math.min(...l.map((i) => of(i.box))) > 3);
+    const last = lines.at(-1)!;
+    if (off((b) => b.height)) uneven.push(`${said} stand side by side but aren't equally tall.`);
+    else if (off((b) => b.top)) uneven.push(`${said} stand side by side but not on one line.`);
+    else if (lines.length > 1 && last.length === 1 && lines[0].length > 1 && items.length < 7 && last[0].box.width < row.clientWidth * 0.8) uneven.push(`${said} don't fit on one line, and the last is left alone below. Give them equal columns, or stack them all.`);
+  }
   const open = [...document.querySelectorAll("dialog[open], [aria-modal=true]")].find((e) => e.getBoundingClientRect().width);
   const covered: Covered[] = [];
   for (const el of document.querySelectorAll<HTMLElement>("button, a[href], [role=button], [role=tab], [role=menuitem], summary")) {
@@ -102,16 +122,16 @@ function layout(): Layout {
     if (found) covered.push({ label, by: style(el).pointerEvents === "none" ? "nothing, but its pointer-events are none" : name(found.by), x: Math.round(found.x), y: Math.round(found.y) });
   }
   scrollTo({ left: was[0], top: was[1], behavior: "instant" });
-  return { wide, covered };
+  return { wide, covered, uneven };
 }
 const PROBLEM = {
   wide: (w: string) => `The page scrolls sideways: it's ${w}.`,
   covered: (c: Covered) => `“${c.label}” can be seen but not pressed. Lying over it: ${c.by}.`,
 };
 /** What's wrong with how the page is laid out right now. A press tells a layer that catches everything from one that closes when touched. */
-export async function layoutOf(page: Page, touch: boolean, press = true): Promise<{ key: string; saw: string }[]> {
+export async function layoutOf(page: Page, touch: boolean, press = true): Promise<Pick<Fault, "key" | "saw" | "taste">[]> {
   const first = await page.evaluate(layout);
-  const found = first.wide ? [{ key: `wide ${new URL(page.url()).pathname}`, saw: PROBLEM.wide(first.wide) }] : [];
+  const found: Pick<Fault, "key" | "saw" | "taste">[] = first.wide ? [{ key: `wide ${new URL(page.url()).pathname}`, saw: PROBLEM.wide(first.wide) }] : [];
   for (const c of first.covered.slice(0, 4)) {
     if (!press) {
       found.push({ key: `covered ${c.label}`, saw: PROBLEM.covered(c) });
@@ -125,6 +145,7 @@ export async function layoutOf(page: Page, touch: boolean, press = true): Promis
     }
     if (still) found.push({ key: `covered ${c.label}`, saw: PROBLEM.covered(still) });
   }
+  for (const u of first.uneven) found.push({ key: `uneven ${u}`, saw: u, taste: true });
   return found;
 }
 
@@ -209,9 +230,9 @@ async function explore(browser: Browser, url: string, local?: Local): Promise<Fa
   const mine = (address: string) => address.startsWith(origin + "/");
   const plain = (s: string) => s.replace(/\?.*$/, "").replace(/[0-9a-f-]{8,}|\d+/gi, "*");
   const now = () => `${touch ? "On a phone: " : ""}${doing ? `Pressed ${doing}` : `Opened ${where}`}`;
-  const note = (key: string, saw: string, did = now()) => {
+  const note = (key: string, saw: string, did = now(), taste = false) => {
     const id = plain(key).slice(0, 200);
-    if (!faults.has(id)) faults.set(id, { key: id, did, saw: saw.replace(/\s+/g, " ").slice(0, 500) });
+    if (!faults.has(id)) faults.set(id, { key: id, did, saw: saw.replace(/\s+/g, " ").slice(0, 500), ...(taste && { taste }) });
   };
   await context.route("**/*", (route) => {
     const r = route.request();
@@ -269,7 +290,7 @@ async function explore(browser: Browser, url: string, local?: Local): Promise<Fa
   };
 
   const looked = async () => {
-    if (local) for (const f of await layoutOf(page, touch).catch(() => [])) note(f.key, f.saw);
+    if (local) for (const f of await layoutOf(page, touch).catch(() => [])) note(f.key, f.saw, undefined, f.taste);
   };
 
   const until = Date.now() + (local?.longest ?? LONGEST);

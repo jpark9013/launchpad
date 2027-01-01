@@ -48,14 +48,14 @@ export class FirstPerson {
     const s = Math.sin(this.yaw), c = Math.cos(this.yaw);
     return { x: move.x * c - move.y * s, z: -move.x * s - move.y * c };
   }
-  /** Call it in draw(). `pace` is how fast the feet move, for the bob. */
-  update(eyes: THREE.Vector3, seconds: number, { pace = 0, side = 0, fov = this.fov } = {}) {
+  /** Call it in draw(). `pace` is how fast the feet move, for the bob. Without `steps` the eyes follow the height exactly, for someone who falls or slides. */
+  update(eyes: THREE.Vector3, seconds: number, { pace = 0, side = 0, fov = this.fov, steps = true } = {}) {
     const calm = this.shake.calm;
     this.kick *= Math.exp(-9 * seconds);
     this.dip *= Math.exp(-9 * seconds);
     this.bob += pace * seconds * 1.75;
     this.lean += (side * -0.014 - this.lean) * ease(9, seconds);
-    this.height = this.height === null || Math.abs(this.height - eyes.y) > 1.2 ? eyes.y : this.height + (eyes.y - this.height) * ease(22, seconds); // steps and stooping
+    this.height = this.height === null || !steps || Math.abs(this.height - eyes.y) > 1.2 ? eyes.y : this.height + (eyes.y - this.height) * ease(22, seconds); // steps and stooping
     const sway = calm ? 0 : Math.min(1, pace / 6) * 0.035;
     this.camera.position.set(eyes.x + Math.cos(this.yaw) * Math.sin(this.bob) * sway * 0.6, this.height - Math.abs(Math.cos(this.bob)) * sway - this.dip, eyes.z - Math.sin(this.yaw) * Math.sin(this.bob) * sway * 0.6);
     this.camera.rotation.set(this.pitch + this.kick, this.yaw, calm ? 0 : this.lean);

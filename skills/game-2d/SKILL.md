@@ -16,7 +16,8 @@ description: Phaser: scenes, arcade physics, tilemaps, pooling, touch controls a
 - Arcade physics for boxes and circles, Matter for shapes that rotate and stack. `fixedStep` stays on.
 - Isometric: sort by the foot of the sprite with `setDepth(y)`.
 
-## 60 frames a second on a phone
+## As many frames as the screen shows, 60 on a phone
+- Set no `fps.limit`, so Phaser follows a 120 Hz screen, and `fps: 120` for arcade physics, or bodies still move only 60 times a second. Multiply movement of your own by `delta`.
 - Pool bullets, enemies and particles with a group and `maxSize`. Never create and destroy each frame.
 - One texture atlas, few blend modes, tilemap layers instead of loose sprites, and `setVisible(false)` off screen.
 - `update` does only movement and input. Path finding and generation go in a worker or are spread over frames.

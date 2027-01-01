@@ -77,7 +77,7 @@ Try the **Personal workspace** template for a working account flow, a paged task
 
 Some templates begin from a small finished app instead of an empty page, which is why they come out better and sooner:
 
-- **3D games** ([templates/starters/game-3d](templates/starters/game-3d)): an engine on three.js and Rapier with menus, touch, gamepad, sound and saving, and one of three small games that already play well: on foot, driving or flying. Models and sounds come from a kit of about 1,300 CC0 pieces. The first game downloads it (24 MB) to `~/.launchpad/assets`, and each app gets copies of only what it uses. `scripts/assets.mjs` builds the kit and says where every piece is from.
+- **3D games** ([templates/starters/game-3d](templates/starters/game-3d)): an engine on three.js and Rapier with menus, touch, gamepad, sound and saving, and one of four small games that already play well: on foot, driving, flying, or surfing ramps. Models and sounds come from a kit of about 1,300 CC0 pieces. The first game downloads it (24 MB) to `~/.launchpad/assets`, and each app gets copies of only what it uses. `scripts/assets.mjs` builds the kit and says where every piece is from.
 - **Everyday apps** ([templates/starters/everyday](templates/starters/everyday)): a phone-first kit with seven looks, and records that show at once, can be undone and work offline. With accounts, people join a group through a link by giving a name, and changes reach everyone within a few seconds. What an app keeps is one shape in `data/kinds.ts`, so there are no tables or routes to write.
 
 What makes each of these good, and what to try with it, is in [server/checklists.ts](server/checklists.ts). Whoever builds the app and whoever tries it out both get that list.

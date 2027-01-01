@@ -9,7 +9,7 @@ import { nextPrompt, systemFor } from "../server/prompts.ts";
 import { choose, difficultyOf, escalate, rank, type Task } from "../server/router.ts";
 import { lend, skillList, skillsFor } from "../server/skills.ts";
 import { askedAccess } from "../server/triage.ts";
-import type { Provider } from "../server/types.ts";
+import type { Provider, Repo } from "../server/types.ts";
 import { gitRepo, repo, sh } from "./helpers.ts";
 
 /** What keeps a request from costing more than it has to. */
@@ -70,7 +70,7 @@ test("skills are listed by one line each and lent for a run; a repo's own win, a
   expect(of("house-style")).toMatchObject({ about: "Our b style /b .", file: ".claude/skills/house-style/SKILL.md" });
   expect(of("debugging")).toMatchObject({ about: "How we find causes.", file: ".agents/skills/debugging/SKILL.md" });
   for (const n of ["empty", "bad name", "linked"]) expect(of(n)).toBeUndefined();
-  for (const n of ["game-3d", "game-2d", "accounts", "realtime", "service", "data-ui", "ai-feature", "fast-and-light", "look-it-up"]) expect(of(n), n).toBeDefined();
+  for (const n of ["game-3d", "game-2d", "accounts", "realtime", "service", "data-ui", "ai-feature", "fast-and-light", "look-it-up", "game-levels"]) expect(of(n), n).toBeDefined();
   // Their text isn't in the prompt, which is the point.
   const told = systemFor(r, "edit");
   expect(told).toContain(".launchpad-files/skills/game-3d/SKILL.md");
@@ -88,6 +88,11 @@ test("presets leave room for the person's own, and rules for games only go to ga
   const plain = gitRepo({ "package.json": JSON.stringify({ dependencies: { next: "1" } }) });
   expect(isGame(repo(plain, { name: "Budget", description: "Tracks subscriptions" }))).toBe(false);
   expect(isGame(repo(plain, { name: "Tower Control", description: "An airport simulator" }))).toBe(true);
+  // Speed, maps and opponents are asked of every game, whatever the person has in their own instructions.
+  const made = (description: string) => systemFor(repo(plain, { name: "Ridge", description, template: "base" } as Partial<Repo>), "edit");
+  expect(made("A surf game")).toMatch(/100 frames a second.*last level is extreme.*same controls/s);
+  expect(made("Tracks subscriptions")).not.toContain("game-levels skill");
+  for (const d of ["A surf game", "Tracks subscriptions"]) expect(made(d)).toContain("one height for every button");
   const phaser = repo(gitRepo({ "package.json": JSON.stringify({ dependencies: { phaser: "4" } }) }), { name: "Delve" });
   expect(isGame(phaser)).toBe(true);
   settings.set("instructionBlocks", PRESETS);

@@ -7,6 +7,7 @@ const ANY = [
   "The main thing it's for works from start to finish on a phone, without a dead end.",
   "Everything that can be seen can be read and pressed: nothing cut off, overlapping, too small or too faint.",
   "It looks designed for this subject. Spacing, type and colour are consistent on every screen.",
+  "Buttons and fields side by side are equally tall and stand on one line, and none is left over on a second one.",
   "Every press visibly does something at once.",
 ];
 const GAME = [
@@ -17,7 +18,9 @@ const GAME = [
   "There's a goal, a way to lose or fall short, and a reason to play once more. It isn't won by standing still.",
   "On a phone the thumbs reach every control and don't hide what matters. With keyboard and mouse the usual keys work.",
   "Pause, restart and sound off work at any moment, and coming back finds the progress saved.",
-  "It draws at a steady 60 frames a second here.",
+  "It draws as many frames a second as this screen shows, steadily, and turning around is smooth.",
+  "Levels are laid out on purpose: each has an idea of its own, and the later ones are hard for someone who knows this kind of game.",
+  "Whoever plays against you moves by the same rules as you, has a plan, and makes mistakes a person would make. Nobody twitches, gets stuck or aims perfectly.",
 ];
 const TOOL = [
   "Adding the first thing takes a few seconds, and an empty screen says how.",
@@ -77,6 +80,7 @@ const KINDS: Record<string, { good: string[]; flows: string[] }> = {
     "Time so far, best time and the difference at each gate are there without getting in the way.",
     "Practice never counts as a clean finish, and it's plain which one you're in.",
     "The next landing can be seen before you have to commit to it.",
+    "Rivals ride the same ramps with the same physics, and can be watched to learn the line.",
   ], flows: ["Finish the first map.", "Fall off on purpose, then turn on practice and start from the middle.", "Beat your own time against your ghost."] },
   sports: { good: [
     "The sport is right: the rules people know, the lines, the score, and what happens when the ball goes out.",

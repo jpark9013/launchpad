@@ -286,7 +286,7 @@ function Secrets({ repo, names, again }: { repo: LiveRepo; names: string[]; agai
       <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => (e.preventDefault(), void act(async () => (await api("PUT", `/api/repos/${repo.id}/secrets/${encodeURIComponent(name)}`, { value }), setName(""), setValue(""), await again())))}>
         <label className="min-w-0 flex-1 basis-48 font-medium">Name<input className="field mt-1 font-mono text-sm font-normal" value={name} onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"))} placeholder="API_KEY" autoComplete="off" /></label>
         <label className="min-w-0 flex-1 basis-48 font-medium">Value<input ref={box} className="field mt-1 font-normal" type="password" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" /></label>
-        <button className="btn min-h-10" disabled={busy || !name || !value}>Save secret</button>
+        <button className="btn" disabled={busy || !name || !value}>Save secret</button>
       </form>
       <Err>{error}</Err>
       {names.length > 0 ? (

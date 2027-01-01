@@ -57,8 +57,6 @@ export const game: Game<Hud> = {
       step(seconds) {
         eye.shake.calm = settings.calm;
         const aim = input.held("aim");
-        const look = input.takeLook();
-        eye.look(aim ? { x: look.x * 0.6, y: look.y * 0.6 } : look);
         if (input.pressed("crouch")) crouch = !crouch;
         if (input.pressed("sprint") || input.pressed("jump")) crouch = false;
         weapon = input.pressed("swap") ? (fight.weapon + 1) % WEAPONS.length : input.pressed("one") ? 0 : input.pressed("two") ? 1 : input.pressed("three") ? 2 : null;
@@ -80,7 +78,8 @@ export const game: Game<Hud> = {
         show({ health: Math.ceil(fight.health), ammo: fight.ammo[fight.weapon], clip: fight.gun.clip, weapon: fight.gun.name, reloading: fight.reloading > 0, left: fight.left, aiming: aim, ...(fight.time > 4 ? { hint: "" } : {}) });
       },
       draw(alpha, seconds) {
-        const pace = player.grounded ? Math.hypot(player.velocity.x, player.velocity.z) : 0, aim = input.held("aim") && !fight.reloading;
+        const pace = player.grounded ? Math.hypot(player.velocity.x, player.velocity.z) : 0, aim = input.held("aim") && !fight.reloading, look = input.takeLook(), slow = input.held("aim") ? 0.6 : 1;
+        eye.look({ x: look.x * slow, y: look.y * slow }); // here and not in step, or a fast screen would see it turn in jerks
         eye.update(new THREE.Vector3().lerpVectors(was, is, alpha), seconds, { pace, side, fov: aim ? 48 : pace > 6.5 ? 82 : 75 });
         // The weapon in hand: it kicks, sways, comes up to the eye and goes down to reload.
         back *= Math.exp(-14 * seconds);

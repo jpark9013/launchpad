@@ -13,7 +13,7 @@ import { restoreGate } from "../scaffold.ts";
 import { redact, scanFiles } from "../scan.ts";
 import { lend } from "../skills.ts";
 import { settle, type Size, toTask } from "../triage.ts";
-import type { Candidate, Choice, Provider, Repo, Run } from "../types.ts";
+import type { Candidate, Choice, Provider, Repo, Run, Trial } from "../types.ts";
 import { Trier } from "./trial.ts";
 import { staff, chatOf, asWarm, isWeb, needsPackages, GitError } from "./common.ts";
 
@@ -54,6 +54,8 @@ export abstract class Builder extends Trier {
     let repairs = 0;
     let handovers = 0;
     let rounds = 0;
+    /** What was found last time, if nothing was broken. */
+    let fine: Trial | null = null;
     const tries = this.tries(repo, size);
     /** Only an app that gets used says whether the model did well, and only if one model did all of it. */
     const learn = (won: boolean, weight = 1) => {
@@ -98,11 +100,12 @@ export abstract class Builder extends Trier {
       const check = await this.check(repo);
       if (check.ok) {
         if (!this.waiting() && tries && !check.skipped && change.files.length) {
-          const trial = await this.tryApp(repo, candidate, providers);
+          const trial = await this.tryApp(repo, candidate, providers, fine);
           // Twice at most. After that, what's broken keeps it offline and matters of taste are the person's to judge.
           if (trial && rounds < 2 && (trial.broken.length || (!rounds && trial.taste.length))) {
             rounds++;
             repairs = 0;
+            fine = trial.broken.length || trial.score === null ? null : trial;
             this.notice(`Trying it out found ${trial.broken.length ? `${trial.broken.length} broken` : "nothing broken"}${trial.taste.length ? ` and ${trial.taste.length} to improve` : ""}. Sending ${trial.broken.length + trial.taste.length > 1 ? "them" : "it"} back.`, trial.broken.length ? "warn" : "info");
             message = triedPrompt(trial);
             continue;

@@ -18,6 +18,10 @@ export const LIGHT = {
 } satisfies Record<string, Light>;
 
 const SKY = 900;
+/** Shadows are drawn again at most this often, in milliseconds. Nobody sees more, and a fast screen would pay for it twice. */
+const SHADOWS = 15;
+/** The most points drawn in a frame at full detail. Big sharp screens would otherwise cost four times what a laptop's does. */
+const POINTS = 3.6e6;
 const skyMaterial = () => new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, fog: false, toneMapped: false,
   uniforms: { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, ground: { value: new THREE.Color() }, sun: { value: new THREE.Color() }, dir: { value: new THREE.Vector3(0, 1, 0) }, stars: { value: 0 } },
@@ -48,12 +52,16 @@ export class Stage {
   private reach = 45;
   private environment: THREE.WebGLRenderTarget | null = null;
   private watch: ResizeObserver;
+  private shaded = -Infinity;
+  /** Set when the picture has to be drawn again although nothing moves. */
+  stale = true;
 
   constructor(private canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: "high-performance" });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: devicePixelRatio <= 2, stencil: false, powerPreference: "high-performance" });
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     this.sun.castShadow = true;
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.03;
@@ -92,6 +100,7 @@ export class Stage {
   /** Detail from 0 (a slow phone) to 1. */
   setQuality(level: number) {
     this.quality = level;
+    this.shaded = -Infinity;
     const size = level > 0.7 ? 2048 : 1024, { shadow } = this.sun;
     this.sun.castShadow = level > 0.2;
     if (shadow.mapSize.x !== size) (shadow.mapSize.set(size, size), shadow.map?.dispose(), (shadow.map = null));
@@ -100,6 +109,9 @@ export class Stage {
 
   /** Draws a frame. The shadows and the sky stay with the point the player is at. */
   draw(centre: THREE.Vector3) {
+    this.stale = false;
+    const now = performance.now();
+    if (now - this.shaded >= SHADOWS) (this.shaded = now, this.renderer.shadowMap.needsUpdate = true);
     const texel = (this.reach * 2) / this.sun.shadow.mapSize.x, snap = (v: number) => Math.round(v / (texel * 8)) * texel * 8; // or the edges crawl
     this.sun.target.position.set(snap(centre.x), snap(centre.y), snap(centre.z));
     this.sun.position.copy(this.sun.target.position).addScaledVector(this.dir, 120);
@@ -109,7 +121,8 @@ export class Stage {
 
   private resize() {
     const box = this.canvas.parentElement ?? this.canvas, w = Math.max(1, box.clientWidth), h = Math.max(1, box.clientHeight);
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2) * (0.6 + 0.4 * this.quality));
+    this.stale = true;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2, Math.max(0.75, Math.sqrt(POINTS / (w * h)))) * (0.6 + 0.4 * this.quality));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();

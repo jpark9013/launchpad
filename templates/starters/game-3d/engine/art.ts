@@ -37,25 +37,34 @@ export class Art {
   /** A model with animations, ready to play them by name. */
   actor(id: string, options: { scale?: number; height?: number } = {}) { return new Actor(this.model(id, options), this.get(id).animations); }
 
-  /** Many copies drawn as one: trees, rocks, cars in a car park. They can't move apart from each other afterwards. */
+  /** Many copies drawn as one: trees, rocks, cars in a car park. They can't move apart from each other afterwards. What's spread wide is cut into squares, so that only those in view are drawn. */
   many(id: string, places: { x: number; y?: number; z: number; turn?: number; scale?: number }[], shadow = true): THREE.Group {
-    const group = new THREE.Group(), { scene } = this.get(id);
+    const group = new THREE.Group(), { scene } = this.get(id), squares = new Map<string, typeof places>();
+    for (const p of places) {
+      const k = places.length > 24 ? `${Math.floor(p.x / SQUARE)} ${Math.floor(p.z / SQUARE)}` : "", is = squares.get(k);
+      if (is) is.push(p); else squares.set(k, [p]);
+    }
     scene.updateMatrixWorld(true);
     scene.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
-      const copies = new THREE.InstancedMesh(m.geometry, m.material, places.length), at = new THREE.Matrix4(), turn = new THREE.Quaternion();
-      places.forEach((p, i) => {
-        at.compose(new THREE.Vector3(p.x, p.y ?? 0, p.z), turn.setFromAxisAngle(UP, p.turn ?? 0), new THREE.Vector3().setScalar(p.scale ?? 1));
-        copies.setMatrixAt(i, at.multiply(m.matrixWorld));
-      });
-      (copies.castShadow = shadow, copies.receiveShadow = true);
-      copies.computeBoundingSphere();
-      group.add(copies);
+      const at = new THREE.Matrix4(), turn = new THREE.Quaternion(), to = new THREE.Vector3(), size = new THREE.Vector3();
+      for (const here of squares.values()) {
+        const copies = new THREE.InstancedMesh(m.geometry, m.material, here.length);
+        here.forEach((p, i) => {
+          at.compose(to.set(p.x, p.y ?? 0, p.z), turn.setFromAxisAngle(UP, p.turn ?? 0), size.setScalar(p.scale ?? 1));
+          copies.setMatrixAt(i, at.multiply(m.matrixWorld));
+        });
+        (copies.castShadow = shadow, copies.receiveShadow = true, copies.matrixAutoUpdate = false);
+        copies.computeBoundingSphere();
+        group.add(copies);
+      }
     });
     return group;
   }
 }
+/** Metres. */
+const SQUARE = 90;
 const UP = new THREE.Vector3(0, 1, 0);
 const sizeOf = (o: THREE.Object3D) => new THREE.Box3().setFromObject(o).getSize(new THREE.Vector3());
 

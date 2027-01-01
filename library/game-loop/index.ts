@@ -2,10 +2,12 @@
 const LONGEST = 0.1;
 /** Quality is judged on the average frame over this many seconds. */
 const WINDOW = 2;
-/** Average frame times, in seconds. The gap between them keeps a borderline scene where it is. */
-const SLOW = 1 / 48;
-const FAST = 1 / 55;
+/** Average frame times, as parts of the one aimed for. The gap between them keeps a borderline scene where it is. */
+const SLOW = 60 / 48;
+const FAST = 60 / 55;
 const CHANGE = 0.25;
+/** Below this, detail is worth more than going past 60 frames a second. */
+const PLAIN = 0.5;
 /** Fast windows in a row before detail goes up. Doubles, up to the most, each time going up turns out too much. */
 const WAIT = 2;
 const MOST_WAIT = 32;
@@ -28,17 +30,17 @@ export interface Timing {
 export const START: Timing = { steps: 0, alpha: 0, level: 1, time: 0, frames: 0, fast: 0, wait: WAIT, raised: false };
 
 /** The timing after one more frame that took this many seconds. Only arithmetic, so it runs without a browser. */
-export function advance(t: Timing, seconds: number, hz: number): Timing {
+export function advance(t: Timing, seconds: number, hz: number, fps = 60): Timing {
   const passed = Math.min(seconds, LONGEST);
   const due = t.alpha + passed * hz;
   const steps = Math.floor(due + 1e-6); // rounding mustn't cost a step
   const next = { ...t, steps, alpha: Math.max(0, due - steps), time: t.time + passed, frames: t.frames + 1 };
   if (next.time < WINDOW) return next;
 
-  const average = next.time / next.frames;
+  const aim = 1 / (t.level > PLAIN ? fps : Math.min(fps, 60)), average = next.time / next.frames;
   next.time = next.frames = 0;
-  next.fast = average < FAST ? t.fast + 1 : 0;
-  if (average > SLOW && t.level > 0) {
+  next.fast = average < aim * FAST ? t.fast + 1 : 0;
+  if (average > aim * SLOW && t.level > 0) {
     next.level = t.level - CHANGE;
     if (t.raised) next.wait = Math.min(t.wait * 2, MOST_WAIT);
     next.raised = false;
@@ -58,12 +60,31 @@ export interface Loop {
   draw: (alpha: number, seconds: number) => void;
   /** Steps per second. */
   hz?: number;
+  /** Frames a second to give up detail for. Pass what screenRate() measured: a 120 Hz screen should get 120, not 60. */
+  fps?: number;
   /** Called when detail should change. It starts at 1; at 0, draw as little as you can (pixel ratio, shadows, particles, distance). */
   onQuality?: (level: number) => void;
 }
 
+/** How many frames a second this screen can show, up to 144. Measure it before anything heavy is drawn. Answers 60 when it can't tell, as in a hidden tab. */
+export function screenRate(): Promise<number> {
+  return new Promise((done) => {
+    const gaps: number[] = [];
+    let last = 0;
+    const late = setTimeout(() => done(60), 1500);
+    const frame = (now: number) => {
+      if (last) gaps.push(now - last);
+      last = now;
+      if (gaps.length < 24) return void requestAnimationFrame(frame);
+      clearTimeout(late);
+      done(Math.max(60, Math.min(144, Math.round(1000 / gaps.sort((a, b) => a - b)[8]))));
+    };
+    requestAnimationFrame(frame);
+  });
+}
+
 /** Call it in the browser, inside an effect, and return what it gives you: that stops the loop for good. */
-export function startLoop({ step, draw, hz = 60, onQuality }: Loop): () => void {
+export function startLoop({ step, draw, hz = 60, fps = 60, onQuality }: Loop): () => void {
   let timing = START;
   let last: number | null = null;
   let request = 0; // 0 while stopped
@@ -73,7 +94,7 @@ export function startLoop({ step, draw, hz = 60, onQuality }: Loop): () => void 
     const seconds = last === null ? 0 : (now - last) / 1000;
     last = now;
     const { level } = timing;
-    timing = advance(timing, seconds, hz);
+    timing = advance(timing, seconds, hz, fps);
     if (timing.level !== level) onQuality?.(timing.level);
     // A callback may stop the loop and free what the next one would use.
     for (let i = 0; i < timing.steps && request; i++) step(1 / hz);

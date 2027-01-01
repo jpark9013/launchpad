@@ -1,7 +1,7 @@
 import { loadLocal, saveLocal } from "@/common/local-store";
 
-export interface Settings { effects: number; music: number; muted: boolean; sensitivity: number; invert: boolean; calm: boolean; quality: "auto" | "low" | "high" }
-const FIRST: Settings = { effects: 0.8, music: 0.5, muted: false, sensitivity: 1, invert: false, calm: false, quality: "auto" };
+export interface Settings { effects: number; music: number; muted: boolean; sensitivity: number; invert: boolean; calm: boolean; quality: "auto" | "low" | "high"; /** Shows the frame rate. */ rate: boolean }
+const FIRST: Settings = { effects: 0.8, music: 0.5, muted: false, sensitivity: 1, invert: false, calm: false, quality: "auto", rate: false };
 const KEY = "__APP_SLUG__";
 const plain = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { startLoop } from "@/common/game-loop";
+import { screenRate, startLoop } from "@/common/game-loop";
 import type { Device, Input } from "@/engine/input";
 import { promptFor } from "@/engine/input";
 import type { Difficulty, Kit, Result, Running } from "@/engine/game";
@@ -15,7 +15,7 @@ interface Progress { open: number; level: number; difficulty: Difficulty; pick: 
 const FIRST: Progress = { open: 1, level: 0, difficulty: "normal", pick: 0 };
 
 /** What runs outside React, from the first frame until the page is left. */
-interface Machine { input: Input; play(p: Progress): Promise<void>; go(): void; hold(): void; apply(s: Settings): void; dispose(): void }
+interface Machine { input: Input; play(p: Progress): Promise<void>; go(): void; /** Stops the game. In the menu the level turns behind it. */ hold(menu: boolean): void; apply(s: Settings): void; dispose(): void }
 
 export function GameScreen({ name }: { name: string }) {
   const canvas = useRef<HTMLCanvasElement>(null), box = useRef<HTMLDivElement>(null), machine = useRef<Machine | null>(null);
@@ -27,6 +27,7 @@ export function GameScreen({ name }: { name: string }) {
   const [device, setDevice] = useState<Device>("keys");
   const [settings, setSettings] = useState<Settings | null>(null);
   const [progress, setProgress] = useState<Progress>(FIRST);
+  const [rate, setRate] = useState(0);
   const [panel, setPanel] = useState<"settings" | "help" | null>(null);
 
   const pause = useCallback(() => setScreen((s) => (s === "playing" ? "paused" : s)), []);
@@ -34,7 +35,7 @@ export function GameScreen({ name }: { name: string }) {
   useEffect(() => {
     let gone = false;
     const kept = loadSettings(), was = loadProgress(FIRST);
-    if (!game.levels[was.level] || was.level >= was.open) was.level = 0;
+    if (!game.levels[was.level] || (!game.open && was.level >= was.open)) was.level = 0;
     if (!game.pick?.options[was.pick]) was.pick = 0;
     (setSettings(kept), setProgress(was));
     // Engines need a browser, so they arrive after the page has.
@@ -44,7 +45,7 @@ export function GameScreen({ name }: { name: string }) {
         (setResult(r), setScreen("over"));
         if (r.won) setProgress((p) => { const next = { ...p, open: Math.min(game.levels.length, Math.max(p.open, p.level + 2)) }; saveProgress(next); return next; });
       },
-      pause, device: setDevice, loaded: (n) => !gone && setLoaded(n),
+      pause, device: setDevice, rate: setRate, loaded: (n) => !gone && setLoaded(n),
     }, was, () => gone).then((m) => {
       if (!m) return;
       if (gone) return m.dispose();
@@ -56,7 +57,7 @@ export function GameScreen({ name }: { name: string }) {
     return () => { (gone = true, document.removeEventListener("visibilitychange", hide), machine.current?.dispose(), (machine.current = null)); };
   }, [pause]);
 
-  useEffect(() => { if (screen === "playing") machine.current?.go(); else machine.current?.hold(); }, [screen]);
+  useEffect(() => { if (screen === "playing") machine.current?.go(); else machine.current?.hold(screen === "menu"); }, [screen]);
 
   const choose = (part: Partial<Progress>) => {
     const next = { ...progress, ...part };
@@ -87,6 +88,8 @@ export function GameScreen({ name }: { name: string }) {
         </div>
       )}
 
+      {settings?.rate && screen === "playing" && <p className="pointer-events-none absolute bottom-0 left-1/2 z-30 -translate-x-1/2 bg-black/60 px-2 py-0.5 text-sm tabular-nums" style={{ marginBottom: "env(safe-area-inset-bottom)" }}>{rate} frames a second</p>}
+
       {screen === "menu" && (
         <Panel side>
           <h1 className="text-balance text-5xl font-black leading-[0.95] tracking-tight drop-shadow-lg sm:text-7xl short:text-4xl">{name}</h1>
@@ -97,22 +100,22 @@ export function GameScreen({ name }: { name: string }) {
             <>
               {game.levels.length > 1 && (
                 <fieldset className="mt-6 short:mt-2"><legend className="mb-2 text-sm font-semibold text-white/75 short:sr-only">Level</legend>
-                  <div className="flex max-w-md flex-wrap gap-2">{game.levels.map((l, i) => <Pick key={l.id} on={i === progress.level} disabled={i >= progress.open} label={i >= progress.open ? `${l.name}, locked` : l.name} onClick={() => void choose({ level: i })}>{i + 1}</Pick>)}</div>
+                  <div className="grid w-[22rem] max-w-full grid-cols-[repeat(auto-fill,minmax(2.75rem,1fr))] gap-2">{game.levels.map((l, i) => <Pick key={l.id} on={i === progress.level} disabled={!game.open && i >= progress.open} label={!game.open && i >= progress.open ? `${l.name}, locked` : l.name} onClick={() => void choose({ level: i })}>{i + 1}</Pick>)}</div>
                 </fieldset>
               )}
               <p className="mt-2 max-w-md text-white/85"><b>{game.levels[progress.level].name}.</b> {game.levels[progress.level].about}</p>
               <div className="short:flex short:gap-8">
               {game.pick && (
                 <fieldset className="mt-5 short:mt-2"><legend className="mb-2 text-sm font-semibold text-white/75 short:mb-1">{game.pick.label}</legend>
-                  <div className="flex max-w-md flex-wrap gap-2">{game.pick.options.map((o, i) => <Pick key={o.name} wide on={i === progress.pick} onClick={() => void choose({ pick: i })}>{o.name}</Pick>)}</div>
+                  <Even of={game.pick.options.length}>{game.pick.options.map((o, i) => <Pick key={o.name} wide on={i === progress.pick} onClick={() => void choose({ pick: i })}>{o.name}</Pick>)}</Even>
                   <p className="mt-2 max-w-md text-white/85 short:mt-1">{game.pick.options[progress.pick]?.about}</p>
                 </fieldset>
               )}
               <fieldset className="mt-5 short:mt-2"><legend className="mb-2 text-sm font-semibold text-white/75 short:mb-1">Difficulty</legend>
-                <div className="flex gap-2">{(["easy", "normal", "hard"] as const).map((d) => <Pick key={d} wide on={d === progress.difficulty} onClick={() => void choose({ difficulty: d })}>{d[0].toUpperCase() + d.slice(1)}</Pick>)}</div>
+                <Even of={3}>{(["easy", "normal", "hard"] as const).map((d) => <Pick key={d} wide on={d === progress.difficulty} onClick={() => void choose({ difficulty: d })}>{d[0].toUpperCase() + d.slice(1)}</Pick>)}</Even>
               </fieldset>
               </div>
-              <div className="mt-7 flex flex-wrap items-center gap-3 short:mt-3"><Go autoFocus onClick={() => void play()}>Play</Go><Plain onClick={() => setPanel("help")}>How to play</Plain><Plain onClick={() => setPanel("settings")}>Settings</Plain></div>
+              <div className="mt-7 grid w-[22rem] max-w-full grid-cols-2 gap-3 short:mt-3 short:w-[34rem] short:grid-cols-3"><Go className="col-span-2 short:col-span-1" autoFocus onClick={() => void play()}>Play</Go><Plain onClick={() => setPanel("help")}>How to play</Plain><Plain onClick={() => setPanel("settings")}>Settings</Plain></div>
             </>
           )}
         </Panel>
@@ -156,10 +159,11 @@ export function GameScreen({ name }: { name: string }) {
                 {game.controls.look && <Slide label="Look speed" value={settings.sensitivity} min={0.3} max={2.5} onChange={(sensitivity) => change({ sensitivity })} />}
                 {(game.controls.look || game.controls.tilt) && <Tick label={game.controls.look ? "Up looks down" : "Up dives, like a real stick"} on={settings.invert} onChange={(invert) => change({ invert })} />}
                 <Tick label="Less camera movement" on={settings.calm} onChange={(calm) => change({ calm })} />
+                <Tick label="Show frames a second" on={settings.rate} onChange={(rate) => change({ rate })} />
                 <label className="mt-4 flex items-center justify-between gap-4">Detail<select className="h-11 rounded-lg bg-white/15 px-3 text-base" value={settings.quality} onChange={(e) => change({ quality: e.target.value as Settings["quality"] })}><option className="text-black" value="auto">Automatic</option><option className="text-black" value="low">Low</option><option className="text-black" value="high">High</option></select></label>
               </>
             )}
-            <div className="mt-6"><Go autoFocus onClick={() => setPanel(null)}>Done</Go></div>
+            <div className="mt-6 grid"><Go autoFocus onClick={() => setPanel(null)}>Done</Go></div>
           </div>
         </Panel>
       )}
@@ -167,16 +171,17 @@ export function GameScreen({ name }: { name: string }) {
   );
 }
 
-interface Told { hud(part: Partial<Hud>): void; over(r: Result): void; pause(): void; device(d: Device): void; loaded(part: number): void }
+interface Told { hud(part: Partial<Hud>): void; over(r: Result): void; pause(): void; device(d: Device): void; /** Frames a second. */ rate(n: number): void; loaded(part: number): void }
 
 async function build(canvas: HTMLCanvasElement, box: HTMLElement, first: Settings, told: Told, at: Progress, gone: () => boolean): Promise<Machine | null> {
   const [THREE, { Stage, free }, { Art }, { Effects }, { Sound }, { Input }, { Physics }] = await Promise.all([import("three"), import("@/engine/stage"), import("@/engine/art"), import("@/engine/effects"), import("@/engine/sound"), import("@/engine/input"), import("@/engine/physics")]);
+  const fps = await screenRate(); // before anything heavy is drawn
   if (gone()) return null;
   const stage = new Stage(canvas), art = new Art(), sound = new Sound();
   const settings = { ...first };
   const input = new Input(game.controls, canvas, { pause: told.pause, device: told.device });
   let running: Running | null = null, root = new THREE.Group(), physics: Awaited<ReturnType<typeof Physics.create>> | null = null, effects: InstanceType<typeof Effects> | null = null;
-  let playing = false, ended = 0, time = 0, turn = 0, auto = 1;
+  let playing = false, menu = true, still = false, ended = 0, time = 0, turn = 0, auto = 1, frames = 0, since = 0;
 
   const clear = () => {
     running?.dispose?.();
@@ -200,6 +205,7 @@ async function build(canvas: HTMLCanvasElement, box: HTMLElement, first: Setting
     const kit: Kit<Hud> = { stage, physics, input, sound, art, effects, root, settings, show: told.hud, finish: (r) => { if (!ended) (ended = 1.1, (over = r)); } };
     told.hud(game.first);
     const made = game.start(kit, level, difficulty, pick);
+    still = false;
     running = { ...made, step: (s) => {
       made.step(s);
       if (over && ended > 0 && (ended -= s) <= 0) (ended = Infinity, told.over(over)); // a moment to see what happened
@@ -216,7 +222,9 @@ async function build(canvas: HTMLCanvasElement, box: HTMLElement, first: Setting
     draw: (alpha, seconds) => {
       if (!running) return;
       time += seconds;
-      const menu = Boolean(document.querySelector("[data-screen=menu]"));
+      if (settings.rate && (frames++, (since += seconds) > 0.5)) (told.rate(Math.round(frames / since)), (frames = since = 0));
+      // Nothing moves while it's paused, so the last picture stays.
+      if (still && !stage.stale) return;
       input.poll(seconds);
       if (playing || turn === 0) running.draw(playing ? alpha : 1, playing ? seconds : 0);
       if (!playing && menu) {
@@ -231,14 +239,16 @@ async function build(canvas: HTMLCanvasElement, box: HTMLElement, first: Setting
       effects?.update(playing ? seconds : 0);
       sound.listen(stage.camera);
       stage.draw(running.centre);
+      still = !playing && (!menu || settings.calm);
     },
     onQuality: (level) => { auto = level; if (settings.quality === "auto") stage.setQuality(level); },
+    fps,
   });
 
   return {
     input, play, apply,
-    go: () => { (playing = true, input.clear(), (input.enabled = true), input.capture(), void sound.start().then(() => sound.resume())); },
-    hold: () => { (playing = false, (input.enabled = false), input.release(), sound.pause()); },
+    go: () => { (playing = true, menu = still = false, input.clear(), (input.enabled = true), input.capture(), void sound.start().then(() => sound.resume())); },
+    hold: (on) => { (playing = false, menu = on, still = false, (input.enabled = false), input.release(), sound.pause()); },
     dispose: () => { (stop(), clear(), input.dispose(), sound.dispose(), stage.dispose()); },
   };
 }
@@ -246,13 +256,15 @@ async function build(canvas: HTMLCanvasElement, box: HTMLElement, first: Setting
 /* ---------- Pieces of the screens ---------- */
 
 const Panel = ({ children, side }: { children: React.ReactNode; side?: boolean }) => (
-  <div className={`absolute inset-0 z-40 flex flex-col justify-center-safe overflow-y-auto ${side ? "items-start bg-gradient-to-r from-black/70 via-black/35 to-transparent" : "items-center bg-black/70 backdrop-blur-sm"}`} style={{ padding: "calc(env(safe-area-inset-top) + 24px) calc(env(safe-area-inset-right) + 24px) calc(env(safe-area-inset-bottom) + 24px) calc(env(safe-area-inset-left) + clamp(24px, 6vw, 88px))" }}>{side ? <div className="my-auto">{children}</div> : <div className="my-auto flex flex-col items-center">{children}</div>}</div>
+  <div className={`absolute inset-0 z-40 flex flex-col justify-center-safe overflow-y-auto ${side ? "items-start bg-black/55 sm:bg-transparent sm:bg-gradient-to-r sm:from-black/75 sm:via-black/40 sm:to-transparent" : "items-center bg-black/70 backdrop-blur-sm"}`} style={{ padding: "calc(env(safe-area-inset-top) + 24px) calc(env(safe-area-inset-right) + 24px) calc(env(safe-area-inset-bottom) + 24px) calc(env(safe-area-inset-left) + clamp(24px, 6vw, 88px))" }}>{side ? <div className="my-auto">{children}</div> : <div className="my-auto flex flex-col items-center">{children}</div>}</div>
 );
-type Press = { children: React.ReactNode; onClick: () => void; autoFocus?: boolean };
+type Press = { children: React.ReactNode; onClick: () => void; autoFocus?: boolean; className?: string };
+/** Choices in equal columns, so that one row lines up with the next and none is left alone on a line. */
+const Even = ({ of, children }: { of: number; children: React.ReactNode }) => <div className="grid w-[22rem] max-w-full gap-2" style={{ gridTemplateColumns: `repeat(${of < 4 ? of : of % 2 ? 3 : of % 3 ? 2 : 3}, minmax(0, 1fr))` }}>{children}</div>;
 const RING = "outline-none focus-visible:ring-4 focus-visible:ring-white/80";
-const Go = (p: Press) => <button {...p} className={`min-h-12 rounded-xl bg-[var(--accent)] px-8 text-lg font-extrabold text-[var(--on-accent)] shadow-lg transition hover:brightness-110 active:scale-[0.98] ${RING}`} />;
-const Plain = (p: Press) => <button {...p} className={`min-h-12 rounded-xl bg-white/15 px-5 font-semibold transition hover:bg-white/25 active:scale-[0.98] ${RING}`} />;
-const Pick = ({ on, wide, label, ...p }: { on: boolean; wide?: boolean; label?: string; disabled?: boolean; onClick: () => void; children: React.ReactNode }) => <button {...p} aria-label={label} aria-pressed={on} className={`h-11 rounded-lg font-bold transition disabled:opacity-35 ${wide ? "px-4" : "w-11"} ${on ? "bg-white text-black" : "bg-white/15 enabled:hover:bg-white/25"} ${RING}`} />;
+const Go = ({ className = "", ...p }: Press) => <button {...p} className={`${className} min-h-12 rounded-xl bg-[var(--accent)] px-8 text-lg font-extrabold text-[var(--on-accent)] shadow-lg transition hover:brightness-110 active:scale-[0.98] ${RING}`} />;
+const Plain = ({ className = "", ...p }: Press) => <button {...p} className={`${className} min-h-12 rounded-xl bg-white/15 px-4 text-lg font-semibold transition hover:bg-white/25 active:scale-[0.98] ${RING}`} />;
+const Pick = ({ on, wide, label, ...p }: { on: boolean; wide?: boolean; label?: string; disabled?: boolean; onClick: () => void; children: React.ReactNode }) => <button {...p} aria-label={label} aria-pressed={on} className={`rounded-lg font-bold transition disabled:opacity-35 min-h-11 ${wide ? "px-2 leading-tight" : ""} ${on ? "bg-white text-black" : "bg-white/15 enabled:hover:bg-white/25"} ${RING}`} />;
 const Round = ({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) => <button aria-label={label} title={label} onClick={onClick} className={`grid size-11 place-items-center rounded-full bg-black/40 text-white hover:bg-black/60 ${RING}`}><svg viewBox="0 0 24 24" className="size-6" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden>{children}</svg></button>;
 const Row = ({ k, v }: { k: string; v: string }) => <div className="flex justify-between gap-4 py-2"><dt>{k}</dt><dd className="text-right font-semibold">{v}</dd></div>;
 const Slide = ({ label, value, min = 0, max = 1, onChange }: { label: string; value: number; min?: number; max?: number; onChange: (v: number) => void }) => <label className="mt-4 block">{label}<input type="range" className="mt-1 block h-8 w-full accent-[var(--accent)]" min={min} max={max} step={0.05} value={value} onChange={(e) => onChange(Number(e.target.value))} /></label>;
