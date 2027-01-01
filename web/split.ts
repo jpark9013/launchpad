@@ -10,6 +10,9 @@ export function kept(text: string | null) {
   return n > 0 && n < 1 ? n : USUAL;
 }
 
+/** The chat's width, by the same rule as split below but left to CSS, so that it's right in the same frame as the window or the text size changes. */
+export const chatWidth = (wanted: number) => `clamp(${CHAT}rem, ${wanted * 100}%, max(${CHAT}rem, 100% - ${APP}rem))`;
+
 /** The share the chat gets out of `room`, the whole width in rem, and how far the line can go either way. */
 export function split(wanted: number, room: number) {
   // Without room for both, the chat keeps what its prompt box needs, the app has the rest, and the line stays put.

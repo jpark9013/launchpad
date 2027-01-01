@@ -1,0 +1,1 @@
+- Layout in web/ must be settled by CSS, never by JavaScript catching up: test/screens.test.ts measures in the same frame as it changes width or text size.

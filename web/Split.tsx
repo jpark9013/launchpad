@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
-import { kept, split, USUAL } from "./split.ts";
+import { chatWidth, kept, split, USUAL } from "./split.ts";
 
 const KEY = "launchpad-split";
 
@@ -40,7 +40,7 @@ export function Split({ chat, app }: { chat: ReactNode; app: ReactNode }) {
   };
   const percent = (n: number) => Math.round(n * 100);
   return (
-    <div ref={box} style={{ "--chat": `${share * 100}%` } as CSSProperties} className={`flex min-h-0 flex-1 max-lg:flex-col ${held === null ? "" : "cursor-col-resize select-none [&_iframe]:pointer-events-none"}`}>
+    <div ref={box} style={{ "--chat": chatWidth(wanted) } as CSSProperties} className={`flex min-h-0 flex-1 max-lg:flex-col ${held === null ? "" : "cursor-col-resize select-none [&_iframe]:pointer-events-none"}`}>
       {chat}
       {/* One pixel to look at and nine to take hold of, most of them on the app's side, clear of the chat's scrollbar. */}
       <div
