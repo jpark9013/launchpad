@@ -105,7 +105,7 @@ test("pieces may use each other, and models are told about the library when they
 
 test("a new library comes with the game loop, and models are told what it's for", async () => {
   expect((await pieces()).map((p) => p.name)).toContain("game-loop");
-  expect(catalogue()).toMatch(/^- game-loop: .*Phaser has its own loop and doesn't need it\. Exports startLoop\(\{ step, draw, hz = 60, onQuality \}\), which returns a function that stops it, .*\.$/m);
+  expect(catalogue()).toMatch(/^- game-loop: .*Phaser has its own loop and doesn't need it\. Exports startLoop\(\{ step, draw, hz = 60, fps = 60, onQuality \}\), which returns a function that stops it, .*\.$/m);
   expect(existsSync(path.join(LIBRARY, "game-loop/index.ts"))).toBe(true);
 });
 
@@ -144,6 +144,11 @@ test("the game loop's quality falls on slow frames, recovers, and doesn't flicke
   // One hitch isn't a slow game.
   expect(play(advance(START, 1, 60), 10, () => 1 / 60).levels).toEqual([]);
   // Full detail is just too much here: it tries again less and less often.
+  // On a fast screen detail goes before smoothness does, but only down to half.
+  let fast = START;
+  for (let s = 0; s < 30; s += 1 / 70) fast = advance(fast, 1 / 70, 60, 120);
+  expect(fast.level).toBe(0.5);
+
   const edge = play(START, 600, (level) => (level === 1 ? 1 / 40 : 1 / 60)).levels;
   expect(new Set(edge)).toEqual(new Set([0.75, 1]));
   expect(edge.length).toBeLessThan(30);
@@ -195,6 +200,11 @@ test("difficulty tests catch trivial shortcuts, flat progression and impossible 
   const report = await checkDifficulty(levels, (level, player, seed) =>
     player === "expert" || (player !== "idle" && level.tier === "easy") || (player === "regular" && seed <= 3));
   expect(report[1]).toMatchObject({ regular: 3, expert: 12, casual: 0, idle: 0 });
+  // An extreme level has a way through that even experts mostly miss.
+  const extreme: Level[] = [{ id: "last", tier: "extreme" }], won = (least: number) => checkDifficulty(extreme, (_, player, seed) => player === "expert" && seed <= least);
+  await expect(won(3)).resolves.toHaveLength(1);
+  await expect(won(12)).rejects.toThrow(/no harder than hard/);
+  await expect(won(0)).rejects.toThrow(/winning route/);
 });
 
 test("Discord posts go only to Discord, can't ping everyone, and say when the webhook is gone", async () => {

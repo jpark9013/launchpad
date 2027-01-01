@@ -19,7 +19,7 @@ const GAME: Record<string, Question> = {
   view: { ask: "Dimensions", options: {
     "2d": ["2D", "It's 2D, built with Phaser, or with plain React if it's a board, card or word game."],
     "2.5d": ["2.5D, from an angle", "It's 2D seen from an angle (isometric), built with Phaser, with things sorted by depth."],
-    "3d": ["3D", "It's 3D, built with three.js, with Rapier for physics. Keep it at 60 frames a second on an ordinary phone: share geometry, use instancing, and lower the detail when frames get slow."],
+    "3d": ["3D", "It's 3D, built with three.js, with Rapier for physics. Keep it at 100 frames a second or more on a computer that can show them, and 60 on an ordinary phone: share geometry, use instancing, and lower the detail when frames get slow."],
     text: ["Text only", "It's played in text, with clear type and large choices to tap."],
   } },
   camera: { ask: "Camera", options: {

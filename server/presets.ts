@@ -18,6 +18,7 @@ export const PRESETS: Instruction[] = [
 - Plain, specific wording. No slogans, no "seamless", "powerful" or "unlock", no invented numbers or testimonials.
 - Few type sizes with real contrast between them, generous and uneven spacing, one accent color used sparingly.
 - Animation only where it explains a change.
+- Buttons and fields side by side are equally tall and on one line, choices of one kind get equal columns, and none is left alone on a second line.
 - No dots between words as separators.`,
   },
   {
@@ -37,8 +38,8 @@ export const PRESETS: Instruction[] = [
   },
   {
     id: "smooth", title: "Games: high frame rate", on: true, for: "game",
-    text: `Hold 60 frames a second on an ordinary phone, and more where the screen can show it:
-- Physics runs at a fixed step, apart from drawing, so the speed is the same on every screen.
+    text: `Hold 100 frames a second and more on a computer whose screen can show them, and 60 on an ordinary phone:
+- Physics runs at a fixed step, apart from drawing, so the speed is the same on every screen. Looking around follows every drawn frame.
 - Draw many alike at once, pool what comes and goes, skip what's out of view, and allocate nothing in the frame.
 - Measure frame time while it runs. Lower resolution, shadows and distance by themselves when frames get slow, and raise them again when there's room.
 - Load in the background behind a progress bar, and never stall in the middle of play.`,
@@ -50,11 +51,12 @@ export const PRESETS: Instruction[] = [
 - Light with a direction, shadows, weather or time of day where they fit, and variation between things of the same kind.
 - Movement and sound react to the player: impacts, footsteps, wind, water, animation that starts and stops with weight.
 - Nothing passes through anything else, floats without support or breaks the laws of physics, unless the game is about that.
+- Opponents use the player's own controls and physics, react late and err like people, and never get stuck or twitch.
 - It's finished as a game: a start, a goal, rising difficulty, a pause, a way to try again, and controls that explain themselves.`,
   },
   {
     id: "difficulty", title: "Games: prove the challenge", on: true, for: "game",
-    text: "For games with difficulty tiers, measure first-attempt clears with real game rules and varied inputs. Test idle, casual, regular and expert players. Check each map for shortcuts with default assists, then check every checkpoint is recoverable. Show the measured results and distinguish simulations from human playtests. Use the difficulty piece and test/difficulty.mjs.",
+    text: "Size every level from what the player can really do, and ask for nearly all of it on the hard ones. End with an extreme level. For games with difficulty tiers, measure first-attempt clears with real game rules and varied inputs. Test idle, casual, regular and expert players. Check each map for shortcuts with default assists, then check every checkpoint is recoverable. Show the measured results and distinguish simulations from human playtests. Use the difficulty piece and test/difficulty.mjs.",
   },
   {
     id: "light", title: "Light on CPU and memory", on: true,

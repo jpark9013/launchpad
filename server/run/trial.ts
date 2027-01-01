@@ -18,7 +18,7 @@ import { isWeb } from "./common.ts";
 import { Team } from "./team.ts";
 
 /** Looks the judge gets before it has to say what it thinks. */
-const LOOKS = 16;
+const LOOKS = 10;
 const Verdict = z.object({ score: z.number().min(0).max(10), broken: z.array(z.string().min(1)).default([]), taste: z.array(z.string().min(1)).default([]) });
 type Verdict = z.infer<typeof Verdict>;
 export function readVerdict(reply: string): Verdict | null {
@@ -43,8 +43,8 @@ export abstract class Trier extends Team {
     return canLook(repo) && isWeb(repo) && this.req.mode !== "ask" && (from?.mode === "create" || size.size >= 3 || Boolean(repo.held));
   }
 
-  /** Null when it couldn't be tried, which says nothing about the app. */
-  protected async tryApp(repo: Repo, builder: Candidate, providers: Provider[]): Promise<Trial | null> {
+  /** Null when it couldn't be tried, which says nothing about the app. With `before`, a model looked already and found nothing broken, so only the automatic tests go through it again. */
+  protected async tryApp(repo: Repo, builder: Candidate, providers: Provider[], before: Trial | null = null): Promise<Trial | null> {
     this.stage("try", "Opening it in a browser");
     const { stages } = this.run;
     if (!stages.includes("try")) runs.update(this.id, { stages: stages.flatMap((s) => (s === "check" ? ["check" as const, "try" as const] : [s])) });
@@ -58,9 +58,9 @@ export abstract class Trier extends Team {
         return null;
       }
       const faults = [...new Map(found.flat().map((f) => [f!.key, f!])).values()];
-      this.emit("tool", { name: "try", detail: "every button on a phone and a desktop", ok: !faults.length, output: faults.map((f) => `${f.did}. ${f.saw}`).join("\n") || undefined });
-      const said = await this.ask(repo, builder, providers, faults);
-      const trial: Trial = { broken: [...faults.map((f) => `${f.did}. ${f.saw}`), ...(said?.broken ?? [])].map(redact).slice(0, 12), taste: (said?.taste ?? []).map(redact).slice(0, 8), score: said?.score ?? null, by: said ? this.judge!.candidate.label : null };
+      this.emit("tool", { name: "try", detail: "every button on a phone and a desktop", ok: !faults.some((f) => !f.taste), output: faults.map((f) => `${f.did}. ${f.saw}`).join("\n") || undefined });
+      const said = before ? null : await this.ask(repo, builder, providers, faults), told = (taste: boolean) => faults.filter((f) => Boolean(f.taste) === taste).map((f) => `${f.did}. ${f.saw}`);
+      const trial: Trial = { broken: [...told(false), ...(said?.broken ?? [])].map(redact).slice(0, 12), taste: [...told(true).slice(0, 4), ...(said?.taste ?? [])].map(redact).slice(0, 8), score: said?.score ?? before?.score ?? null, by: said ? this.judge!.candidate.label : before?.by ?? null };
       runs.update(this.id, { trial });
       repos.update(repo.id, { held: trial.broken.length > 0 });
       return trial;

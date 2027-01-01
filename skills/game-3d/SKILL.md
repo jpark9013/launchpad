@@ -9,14 +9,18 @@ description: Three.js and Rapier: setup, physics, instancing, level of detail, l
 - Drawing: `three` (types in `@types/three`). With React around it, `@react-three/fiber` and `@react-three/drei` save most of the scene code.
 - Physics, collisions, character movement: `@dimforge/rapier3d-compat`. Its `KinematicCharacterController` handles slopes and steps.
 - Already in `three/addons`: loaders, controls, `Sky`, `Water`, `SimplexNoise`, `BufferGeometryUtils`, `EffectComposer` and its passes. Look there before writing one.
-- Loop: the common library's `game-loop` piece.
+- Loop: the common library's `game-loop` piece. Give it `fps: await screenRate()`, so that it aims for 120 on a 120 Hz screen and gives up detail for that.
 
 ## Set up
 - An engine can't run on the server. Load it with `await import(...)` inside an effect in a client component, and stop there if it unmounted meanwhile. `await RAPIER.init()` first, and only once per page: keep its promise in a module variable, because a second start (React mounts twice in development) breaks every world made before it.
 - Step physics at a fixed 1/60 s and draw between the last two steps, so speed doesn't depend on the screen.
-- Colliders match what's drawn. Fast things need `setCcdEnabled(true)`. Cast a ray to put things on the ground, and to keep the camera out of walls.
+- Colliders match what's drawn. Movement of your own that slides along triangles treats neighbours with nearly the same normal as one surface, or every seam stops it. Fast things need `setCcdEnabled(true)`. Cast a ray to put things on the ground, and to keep the camera out of walls.
 
-## 60 frames a second on a phone
+## 100 frames a second and more on a computer, 60 on a phone
+- A frame has 7 ms on a fast screen. Look with the mouse in `draw`, not in the fixed step, or turning stutters there.
+- Cut what's spread over a large map into squares, one `InstancedMesh` each: one for the whole map is never out of view.
+- Full detail draws at most 3.6 million points: on a large sharp screen that means a lower pixel ratio. Redraw shadows at most 60 times a second (`shadowMap.autoUpdate = false`).
+- When nothing moves, as in a pause menu, draw nothing.
 - Under about 100 draw calls: `InstancedMesh` or `BatchedMesh` for anything repeated, merged geometry for what never moves, one shared material per look.
 - `renderer.setPixelRatio(Math.min(devicePixelRatio, 2))`, and lower it when the average frame takes over 20 ms for a second or two.
 - One shadow-casting light, a tight shadow camera, a 1024 or 2048 map. Bake or fake the rest.

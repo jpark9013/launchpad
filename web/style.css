@@ -52,7 +52,8 @@
   li::marker { font-variant-numeric: normal; }
 }
 @layer components {
-  .btn { @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-md border border-line bg-panel px-3.5 font-medium whitespace-nowrap hover:border-soft disabled:opacity-50; }
+  /* A button, a field and a menu that stand side by side are equally tall. Inside a toolbar everything is a size smaller instead. */
+  .btn { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-line bg-panel px-3.5 font-medium whitespace-nowrap hover:border-soft disabled:opacity-50; }
   .btn-go { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-go px-4 font-semibold whitespace-nowrap text-go-ink hover:brightness-95 disabled:opacity-50; }
   /* What sticks stops at a scroller's padding and leaves a gap that text shows through, so the space at the top scrolls along instead. */
   .scroller { @apply min-h-0 flex-1 overflow-y-auto pb-5 before:block before:h-5; }

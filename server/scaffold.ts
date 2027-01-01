@@ -11,7 +11,7 @@ import { runSandboxed } from "./sandbox.ts";
 import type { Plan } from "./triage.ts";
 import type { Setup, Repo } from "./types.ts";
 
-const PLAYTEST = "Build test/difficulty.mjs for the real game. Export levels (array of { id, tier } covering every difficulty, including hard, with tiers easy, normal or hard) and play(level, profile, seed) returning a boolean win on the first attempt. Import the actual simulation with relative .ts paths. Vary input error and reaction time by seed and profile (idle, casual, regular, expert), keep default assists and a fixed tick budget. Never script a result or change physics. npm run check runs common/difficulty against it. Tune the game, then report the clear counts.";
+const PLAYTEST = "Build test/difficulty.mjs for the real game. Export levels (array of { id, tier } covering every difficulty, with tiers easy, normal, hard or extreme) and play(level, profile, seed) returning whether that attempt was won by the game's own rules. Import the actual simulation with relative .ts paths. Vary input error and reaction time by seed and profile (idle, casual, regular, expert), keep default assists and a fixed tick budget. Never script a result or change physics. npm run check runs common/difficulty against it. Tune the game, then report the clear counts.";
 const TEMPLATES = path.join(APP_DIR, "templates");
 /** These values land inside string literals and JSX, so keep only harmless characters. */
 const plain = (s: string, max: number) => s.replace(/["`\\{}<>\n\r]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);

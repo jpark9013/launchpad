@@ -139,7 +139,7 @@ export type UpdateState =
 export interface Live { ref: string; host: "vercel" | "fly"; commit: string | null; at: number; /** Things in it that didn't work, if it was tried. */ faults?: number; toml?: string }
 
 /** Something that broke when a visitor's steps were followed. The key stays the same from one visit to the next. */
-export interface Fault { key: string; did: string; saw: string }
+export interface Fault { key: string; did: string; saw: string; /** It works, but it looks wrong. */ taste?: boolean }
 
 /** Something that went wrong in Launchpad itself. Certain when nothing caught it. */
 export interface OwnFault {

@@ -46,6 +46,8 @@ export interface Game<H extends object> {
   /** What to say about each control on touch when the label isn't enough. */
   tips: string[];
   levels: { id: string; name: string; about: string }[];
+  /** Every level can be played from the start, instead of one after the other. */
+  open?: boolean;
   /** One more thing to choose in the menu: a car, a character, a mode. start() gets its number. */
   pick?: { label: string; options: { name: string; about: string }[] };
   models: string[];

@@ -27,7 +27,7 @@ export function setupBrief(s: Setup) {
   ].filter(Boolean).join(" ");
 }
 
-export const gameRequest = (prompt: string) => /\b(games?|gameplay|arcade|platformer|bhop|surf(ing)?|parkour|ramp run|shooter|puzzle|simulat(or|ion|ions|e|es)|sim|rpg|roguelike|chess|racing|flight)\b/i.test(prompt);
+export const gameRequest = (prompt: string) => /\b(games?|gameplay|arcade|platformer|bhop\w*|bunny ?-?hop\w*|surf(ing)?|parkour|ramp run|shooter|puzzle|simulat(or|ion|ions|e|es)|sim|rpg|roguelike|chess|racing|flight)\b/i.test(prompt);
 
 /** Only games asking for skill progression need a measured challenge curve. */
 export const needsPlaytest = (prompt: string) =>
@@ -36,17 +36,20 @@ export const needsPlaytest = (prompt: string) =>
   !/\b(no way to lose|no difficulty|relaxing|no fail|peaceful sandbox)\b/i.test(prompt);
 
 /** A small finished game to begin from. Each kind of 3D game has the one that moves the way it does. */
-export type Sample = "walk" | "drive" | "fly";
+export type Sample = "walk" | "drive" | "fly" | "surf";
 export function sampleFor(prompt: string): Sample | null {
   if (!gameRequest(prompt)) return null;
+  // These are played on ramps and blocks in the air, and nobody thinks to say they're 3D. Waves and the web are surfed differently.
+  const momentum = /\b(surf|bhop\w*|bunny ?-?hop\w*|(surf(ing)?|ramp|momentum|strafe|kz) (maps?|ramps?|courses?|runs?|game|jump\w*)|air[- ]?straf\w*)\b/i, waves = /\b(waves?|ocean|beach|surf ?boards?|surf the (web|net|internet))\b/i;
   const said = /\b(3-?d|three\.?js|first[- ]person|third[- ]person|fps)\b/i.test(prompt), flat = /\b(2(\.5)?-?d|isometric|pixel art|phaser|text[- ](only|based|adventure)|top[- ]down|side[- ]scroll\w*|board game|card game|played in text)\b/i.test(prompt);
   // "It's 3D" is an answer to that question, so it wins over a passing mention of the other.
   if (flat && !/\bit'?s 3-?d\b/i.test(prompt)) return null;
   const drive = /\b(rac(e|ing) (game|cars?|track)|racing|cars?|karts?|driv(e|ing)|drift\w*|motorbikes?|trucks?|rally)\b/i, fly = /\b(flying|flight|(air)?planes?|aircraft|jets?|space ?ships?|starships?|helicopters?|dogfights?|drones?|gliders?)\b/i;
   // Judged by how it opens, since a long description mentions everything.
   const start = prompt.slice(0, 200), shoot = /\b(shooter|shooting game|fps)\b/i;
+  if (momentum.test(start) && !waves.test(start)) return "surf";
   if (!said && !shoot.test(start) && !/\bracing\b/i.test(start) && !/\bflight|flying game\b/i.test(start)) return null;
-  if (/\b(shooter|fps|horror|sandbox|sports?|football|tennis|golf|basketball|surf|parkour|on foot)\b/i.test(start)) return "walk";
+  if (/\b(shooter|fps|horror|sandbox|sports?|football|tennis|golf|basketball|parkour|on foot)\b/i.test(start)) return "walk";
   return fly.test(start) ? "fly" : drive.test(start) ? "drive" : "walk";
 }
 

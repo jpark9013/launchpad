@@ -1,5 +1,5 @@
 {
-  "about": "Playtest game difficulty with seeded runs of the real simulation. Reject trivial wins, hard maps that novices can cruise through, and maps a skilled player cannot finish.",
+  "about": "Playtest game difficulty with seeded runs of the real simulation. Reject trivial wins, hard maps that novices can cruise through, and maps a skilled player cannot finish. Tiers run from easy to extreme.",
   "exports": ["checkDifficulty(levels, play)", "Profile", "Level"],
   "packages": {}
 }

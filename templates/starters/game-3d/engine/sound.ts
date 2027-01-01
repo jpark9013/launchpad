@@ -34,6 +34,7 @@ export class Sound {
       this.set(this.level);
     }
     if (this.context.state !== "running") await this.context.resume().catch(() => {});
+    if (!this.held.has("wind")) this.held.set("wind", wind(this.context));
     await this.decode();
   }
   set(level: { effects: number; music: number; muted: boolean }) {
@@ -49,7 +50,7 @@ export class Sound {
   resume() { void this.context?.resume().catch(() => {}); }
 
   play(id: string, o: Play = {}) { this.source(id, o, false); }
-  /** Goes on until it's stopped: engines, wind, rain. */
+  /** Goes on until it's stopped: engines, rain. "wind" is made here and needs no file. */
   loop(id: string, o: Play = {}): Loop {
     const s = this.source(id, { vary: 0, ...o }, true), c = this.context;
     return {
@@ -121,6 +122,14 @@ export class Sound {
     node.start();
     return { node, gain };
   }
+}
+/** Two seconds of air rushing by, with an end that runs into its beginning. */
+function wind(c: AudioContext) {
+  const long = c.sampleRate * 2, over = c.sampleRate / 4, b = c.createBuffer(1, long, c.sampleRate), out = b.getChannelData(0);
+  let low = 0;
+  const raw = Float32Array.from({ length: long + over }, () => (low += (Math.random() * 2 - 1 - low) * 0.09) * 2.4);
+  for (let i = 0; i < long; i++) out[i] = i < over ? (raw[i] * i + raw[long + i] * (over - i)) / over : raw[i];
+  return b;
 }
 const MOODS = {
   calm: { chords: [[60, 64, 67, 71], [57, 60, 64, 67], [53, 57, 60, 64], [55, 59, 62, 65]], beat: 0.75, bright: 1100, busy: 0.35 },

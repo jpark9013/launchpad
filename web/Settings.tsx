@@ -164,7 +164,7 @@ function Prefs() {
       </fieldset>
       <label className="mt-4 flex flex-wrap items-center gap-3">
         <span className="font-medium">Largest team</span>
-        <select value={p.maxAgents} onChange={(e) => void save({ maxAgents: Number(e.target.value) })} className="min-h-9 rounded-md border border-line bg-panel px-2">
+        <select value={p.maxAgents} onChange={(e) => void save({ maxAgents: Number(e.target.value) })} className="min-h-10 rounded-md border border-line bg-panel px-2">
           {[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n === 1 ? "One agent, never a team" : `${n} agents`}</option>)}
         </select>
       </label>

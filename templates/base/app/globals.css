@@ -17,3 +17,14 @@ body {
   font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
 }
+
+/* Everything that can stand beside another control is as tall as it. Change the look here, for the whole app. */
+@layer components {
+  .button, .field { min-height: 2.75rem; border: 1px solid color-mix(in srgb, var(--foreground) 28%, transparent); border-radius: 0.375rem; font-size: 1rem; line-height: 1.25; }
+  .button { display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; padding: 0.5rem 1rem; font-weight: 600; white-space: nowrap; cursor: pointer; }
+  .button:disabled { opacity: 0.5; cursor: default; }
+  .button-main { background: var(--foreground); border-color: var(--foreground); color: var(--background); }
+  .field { width: 100%; padding: 0.5rem 0.75rem; background: var(--background); }
+  .actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); gap: 0.5rem; }
+}
+:focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; }
