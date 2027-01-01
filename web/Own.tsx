@@ -36,6 +36,7 @@ export function OwnPage({ id, runId, connections, onChange }: { id: string; runI
   const said = !c ? "" : c.step ? `${progress}…`
     : c.problem && c.state === "merged" ? "Merged, but publishing failed. Check Releases on GitHub before retrying."
     : c.problem && c.tested ? "The release didn't work. Try again, or ask for a fix below."
+    : c.problem && repo.busy ? "It didn't pass. Whatever is being worked on now gets told why, and then it's tested again."
     : c.problem ? "It didn't pass, so it can't be released. Ask for a fix below, or test it again."
     : repo.busy ? "Something is still being worked on. It can be released once that's finished and tested."
     : left.length ? "Not everything you asked for is in it yet. Finish that or leave it out, below."
@@ -47,15 +48,17 @@ export function OwnPage({ id, runId, connections, onChange }: { id: string; runI
           <h1 className="text-lg font-semibold tracking-tight">Edit Launchpad</h1>
           <p className="text-soft">Work happens in a separate copy, so the one you're using keeps running until you release the change.</p>
         </div>
+        <span className="flex gap-2">
         {!WEB && repo.status?.exists && <button className="btn" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "editor" }))}><Code2 className="size-4" /> Open in VS Code</button>}
         <a className="btn" href={`https://github.com/${repo.github}`} target="_blank" rel="noreferrer"><GitHubMark className="size-4" /> GitHub <ExternalLink className="size-3.5" /></a>
+        </span>
       </header>
       <DeployStrip repo={repo} runs={runs} runId={runId} again={again} />
       {c && !c.done && (c.state === "open" || c.step || c.problem) && (
         <section aria-label="Change waiting" className="flex flex-wrap items-center gap-x-5 gap-y-3 border-b border-line bg-panel px-5 py-4">
           <div className="min-w-0 flex-1 basis-72 space-y-1.5">
             <a className="link inline-flex max-w-full items-center gap-1 font-medium" href={c.url} target="_blank" rel="noreferrer"><span className="truncate">{c.title}</span> <ExternalLink className="size-3.5 shrink-0" /></a>
-            <p className="flex items-center gap-2"><Dot state={c.step ? "busy" : c.problem ? "bad" : repo.busy ? "busy" : c.tested && !left.length ? "ok" : "idle"} />{said}</p>
+            <p className="flex items-center gap-2"><Dot state={c.step || repo.busy ? "busy" : c.problem ? "bad" : c.tested && !left.length ? "ok" : "idle"} />{said}</p>
             {c.problem && <details className="text-sm"><summary className="link">What went wrong</summary><pre className="mt-1 max-h-60 overflow-auto rounded bg-sunk p-2 whitespace-pre-wrap">{c.problem}</pre></details>}
           </div>
           {c.state === "open" && !c.step && !c.tested && <button className="btn" disabled={busy || joining.busy || repo.busy} title="Takes a few minutes on this Mac, outside the sandbox. A Launchpad window may open and close by itself." onClick={() => send("test")}>{c.problem ? "Test again" : "Test and build it"}</button>}

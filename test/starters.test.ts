@@ -91,8 +91,10 @@ test("a 3D game starts whole, with the art its code names and tests of its own",
     const dir = path.join(tmp(), "game");
     writeTemplate(dir, { ...plan, backend }, { sample, playtest: true });
     sound(dir);
-    for (const f of ["game/index.tsx", "engine/game.ts", "test/difficulty.mjs", "common/difficulty/index.ts", "common/game-loop"]) expect(existsSync(path.join(dir, f)), f).toBe(true);
+    for (const f of ["game/index.tsx", "engine/game.ts", "test/difficulty.mjs", "common/difficulty/index.ts", "common/game-loop", "common/perf-meter/index.ts", "components/meter.tsx"]) expect(existsSync(path.join(dir, f)), f).toBe(true);
     expect(read(dir, "tsconfig.json")).toContain('"allowImportingTsExtensions": true');
+    // The performance display takes room at the top, and every game has to leave it.
+    expect(read(dir, "game/hud.tsx"), sample).toContain("var(--meter)");
   }
 });
 

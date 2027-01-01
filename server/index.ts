@@ -36,6 +36,7 @@ import { readPlan, setBudget, usage } from "./limits.ts";
 import { addNote, bus, busy as running, cancel, editNote, estimateTokens, rate, goBackLive, going, isWeb, recoverInterrupted, resume, staff, start, stopAll, rollback, shotsDir, stopReviews, undo, useWeaker, warmFor } from "./pipeline.ts";
 import { isInside, OS, openEditor, openWith, pickFolder, real } from "./platform.ts";
 import { isEnv, prepareSandbox } from "./sandbox.ts";
+import { gameUpdates, leaveGame, nextGames, updateGames } from "./refresh.ts";
 import { redact, scanFiles } from "./scan.ts";
 import { change as changeServices } from "./services.ts";
 import { shipAll } from "./shipall.ts";
@@ -152,7 +153,7 @@ if (DESKTOP) {
 app.get("/api/state", (c) => {
   const all = repos.all();
   void refreshAll(5 * 60_000, all);
-  return c.json({ parent: parentDir(all).replace(homedir(), "~"), repos: all.filter((r) => !r.self).map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.overview(), own: live(source()), folders: folders(), folderIcons: folderIcons(), fix: faults().find((f) => f.work?.state === "open")?.work!.url ?? null });
+  return c.json({ parent: parentDir(all).replace(homedir(), "~"), repos: all.filter((r) => !r.self).map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.overview(), own: live(source()), folders: folders(), folderIcons: folderIcons(), games: gameUpdates(all), fix: faults().find((f) => f.work?.state === "open")?.work!.url ?? null });
 });
 app.get("/api/connections", async (c) => c.json(await connections()));
 
@@ -622,6 +623,9 @@ app.post("/api/runs", async (c) => {
 });
 /** Everything that's ready, at once: exactly the ones the page showed. */
 app.post("/api/ship-all", async (c) => c.json(await shipAll((await body(c, z.object({ ids: z.array(z.string()).min(1).max(500) }))).ids)));
+/** Games made earlier get what new ones have, two at a time. */
+app.post("/api/games", async (c) => (updateGames((await body(c, z.object({ ids: z.array(z.string()).min(1).max(500) }))).ids), c.json({ games: gameUpdates() })));
+app.delete("/api/games/:id", (c) => (leaveGame(c.req.param("id")), c.json({ games: gameUpdates() })));
 app.get("/api/runs/:id", (c) => c.json({ run: runs.get(c.req.param("id")) ?? null }));
 app.post("/api/runs/:id/continue", (c) => (notJoining(runs.get(c.req.param("id"))?.repoId), c.json({ run: resume(c.req.param("id")) })));
 /** A weaker model now instead of the one it's waiting for. */
@@ -707,7 +711,7 @@ app.get("*", home);
 
 addNewPresets();
 void sweepHomes(() => !going());
-void recoverInterrupted();
+void recoverInterrupted().finally(nextGames);
 void pinAll();
 sweepFiles();
 // Remember where a source checkout keeps its apps, so the desktop app uses the same folder.

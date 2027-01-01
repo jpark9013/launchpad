@@ -147,14 +147,14 @@ export function RunView({ id, repo, onChange, inThread }: { id: string; repo?: L
         </div>
       )}
 
-      <div className="flex min-h-9 flex-wrap items-center gap-x-5 gap-y-1 text-soft">
+      <div className="flex min-h-(--tall) flex-wrap items-center gap-x-5 gap-y-1 text-soft">
         {run.auto && <span>{run.auto === "review" ? "Reviewer" : "Auto-debug"}</span>}
         {run.route && <span>{run.team ? `${run.team.length} agents led by ` : ""}{run.route.chosen.label}, {run.route.chosen.effort} effort</span>}
         <span>{minutes(elapsed)}</span>
         <span>{run.route && onPlan(run.route.chosen.provider) && run.cost === 0 ? `On your ${PLANS[run.route.chosen.provider]}` : money(run.cost)}</span>
         {run.tokensIn > 0 && <span title="Text read from the provider's cache costs about a tenth of the usual, on a plan as well">{tokens(run.tokensIn)} tokens read{run.tokensCached ? `, ${Math.round((run.tokensCached / run.tokensIn) * 100)}% from cache` : ""}</span>}
         {run.changed.length > 0 && <span>{run.changed.length} {run.changed.length === 1 ? "file" : "files"} changed</span>}
-        <span className="ml-auto flex gap-2">
+        <span className="flex gap-2 sm:ml-auto">
           {!running && run.mode === "edit" && run.changed.length > 0 && !run.undone && (
             <button className="btn text-ink" disabled={busy} onClick={() => void act(async () => {
               const r = await api<{ run: Run | null }>("POST", `/api/runs/${id}/undo`);

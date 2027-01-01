@@ -20,6 +20,8 @@ description: Phaser: scenes, arcade physics, tilemaps, pooling, touch controls a
 - Set no `fps.limit`, so Phaser follows a 120 Hz screen, and `fps: 120` for arcade physics, or bodies still move only 60 times a second. Multiply movement of your own by `delta`.
 - Pool bullets, enemies and particles with a group and `maxSize`. Never create and destroy each frame.
 - One texture atlas, few blend modes, tilemap layers instead of loose sprites, and `setVisible(false)` off screen.
+- Every game has a performance display, off at first: the common library's `perf-meter` piece. Call `begin()` on the game's `prestep` event and `end()` on `postrender`, and `read()` twice a second. Offer Off, Frame rate and Full in the settings and on F3.
+- Safari, iPhones and Mac windows built on WebKit hold a page near 60 frames a second. Judge by the work per frame there, and say in the settings that Chrome follows the screen.
 - `update` does only movement and input. Path finding and generation go in a worker or are spread over frames.
 
 ## Feel and detail

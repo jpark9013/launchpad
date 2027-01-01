@@ -51,8 +51,8 @@ function Waiting({ run, note, onChange }: { run: Run; note: Note; onChange: () =
       </div>
       {note.kind === "add" && (
         <span className="flex">
-          <button className="grid size-9 place-items-center rounded-md hover:bg-sunk" aria-label="Edit this addition" onClick={() => setEditing(true)}><Pencil className="size-4" /></button>
-          <button className="grid size-9 place-items-center rounded-md hover:bg-sunk" aria-label="Take this back" disabled={busy} onClick={() => void act(async () => (await api("DELETE", url), await onChange()))}><X className="size-4" /></button>
+          <button className="tool" aria-label="Edit this addition" onClick={() => setEditing(true)}><Pencil className="size-4" /></button>
+          <button className="tool" aria-label="Take this back" disabled={busy} onClick={() => void act(async () => (await api("DELETE", url), await onChange()))}><X className="size-4" /></button>
         </span>
       )}
     </li>

@@ -5,11 +5,11 @@ export type StepState = "done" | "now" | "failed" | "stopped" | "todo";
 export interface Step { name: string; state: StepState; /** A service that gets the code from GitHub. These share the last column. */ fans?: boolean }
 
 export const SERVICES: Record<HostedService, string> = { github: "GitHub", vercel: "Vercel", neon: "Neon", fly: "Fly.io" };
-const NAMES: Partial<Record<Stage, string>> = { plan: "Plan", scaffold: "Build", split: "Build", team: "Build", build: "Build", check: "Check", try: "Try it" };
+const NAMES: Partial<Record<Stage, string>> = { plan: "Plan", scaffold: "Build", split: "Build", team: "Build", build: "Build", check: "Check", try: "Try it", test: "Full tests" };
 const ASKED: Partial<Record<Stage, string>> = { plan: "Size it up", split: "Divide", team: "Team", build: "Answer" };
 /** What goes on between finished code and a working address. */
 export const PARTS: Partial<Record<Stage, string>> = { commit: "Saving to GitHub", database: "Setting up the database", hosting: "Getting the hosting ready", deploy: "Uploading and building", live: "Checking that it works" };
-const WORK: Partial<Record<Stage, string>> = { plan: "Planning", scaffold: "Setting up the app", split: "Dividing the work", team: "Agents are working side by side", build: "Writing the code", check: "Running the check", try: "Trying it out" };
+const WORK: Partial<Record<Stage, string>> = { plan: "Planning", scaffold: "Setting up the app", split: "Dividing the work", team: "Agents are working side by side", build: "Writing the code", check: "Running the check", try: "Trying it out", test: "Running the full tests and building it" };
 /** The part of it that happens at the services. */
 const OUT = new Set<Stage>(["database", "hosting", "deploy", "live"]);
 
@@ -111,7 +111,7 @@ export function outcomeOf(run: Run, repo?: Pick<Repo, "flyApp" | "vercelProjectI
   if (run.state === "failed") return { tone: "bad", said: "Failed", to };
   if (run.state === "cancelled") return { tone: "idle", said: "Stopped", to };
   if (run.stages.includes("live") && passed.has("live")) return { tone: "ok", said: !run.stages.includes("commit") ? "Put back online" : passed.has("deploy") ? "Deployed" : "Restarted", to };
-  if (run.pull) return { tone: "ok", said: "Pull request opened", to };
+  if (run.pull) return { tone: "ok", said: passed.has("test") && !run.next ? "Tested and built, ready to release" : "Pull request opened", to };
   if (!triesToShip(run)) return { tone: "ok", said: run.changed.length ? "Done" : "No files changed", to };
   if (to || !services || run.needs.includes("github")) return { tone: "idle", said: "Not online yet", to };
   return { tone: "ok", said: "Pushed to GitHub", to };

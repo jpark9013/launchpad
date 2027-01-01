@@ -28,14 +28,21 @@ export abstract class Mender extends Builder {
     return [faults.length && `What a browser found when it went through the live app:\n${redact(inFull(faults))}`, setup, evidence(redact(said))].filter(Boolean).join("\n\n");
   }
 
+  /** What GitHub runs is never changed by a model. */
+  protected keepWorkflows() {
+    const off = this.run.changed.find((f) => f.startsWith(".github/"));
+    if (off) throw new Error(`The change touches ${off}, which decides what GitHub runs, so it wasn't sent anywhere.`);
+  }
+
   /* ---------- Auto-debug ---------- */
 
   /**
    * Looks into a failed deploy and changes the code. The first try goes to the cheapest model
    * likely to manage, with only the telling part of the log; a second to a stronger one that
-   * hears what the first concluded. Leaves the change committed and pushed, or throws.
+   * hears what the first concluded. Leaves the change committed and pushed, or throws. `own` is
+   * what to say instead when it's Launchpad's own full tests that failed.
    */
-  protected async mend(repo: Repo, host: string, problem: string, log: string) {
+  protected async mend(repo: Repo, host: string, problem: string, log: string, own?: string) {
     const absent = [...new Set([...repo.neededSecrets.map((s) => s.name), ...(repo.analysis?.envNames ?? [])])].filter((n) => log.includes(n) && !vault.has(`repo:${repo.id}`, n));
     if (absent.length) throw new Error(`${problem}\nIts log mentions ${absent.join(", ")}, which ${absent.length > 1 ? "aren't" : "isn't"} under Secrets. Add ${absent.length > 1 ? "them" : "it"}, then press Ship. No model was used.`);
     const blocked = await sandboxProblem();
@@ -54,9 +61,9 @@ export abstract class Mender extends Builder {
       runs.update(this.id, { route: up.route });
       this.emit("route", up.route);
     } else candidate = this.route(task, providers);
-    let ask = `This app was deployed to ${host} and doesn't work there: ${problem.split("\n")[0]}
+    let ask = `${own ?? `This app was deployed to ${host} and doesn't work there: ${problem.split("\n")[0]}
 
-Find the cause before changing anything, starting from the evidence below, and make the smallest change that fixes it. It may run fine on a developer's computer: think of the address and port it listens on, files, packages, programs or certificates missing from the image, settings that only exist locally, and work done before it starts answering. If the cause isn't in this repo, change nothing and say what the person has to do.
+Find the cause before changing anything, starting from the evidence below, and make the smallest change that fixes it. It may run fine on a developer's computer: think of the address and port it listens on, files, packages, programs or certificates missing from the image, settings that only exist locally, and work done before it starts answering. If the cause isn't in this repo, change nothing and say what the person has to do.`}
 ${first ? `\nAnother model tried first and the result still fails. It said:\n<earlier>\n${first.said.slice(0, 3000)}\n</earlier>\n` : ""}
 <evidence>
 ${log}
@@ -82,13 +89,14 @@ ${log}
       this.stage("check");
       const check = await this.check(repo);
       if (check.ok) break;
-      if (repaired) throw new Error(`The fix for the ${host} deploy broke the local check. Send a follow-up prompt to keep going.`);
+      if (repaired) throw new Error(`The fix for ${own ? "the full tests" : `the ${host} deploy`} broke the local check. Send a follow-up prompt to keep going.`);
       repaired = true;
       ask = repairPrompt("The check", check.output);
     }
     this.mender = { task, candidate, said };
+    if (repo.self) this.keepWorkflows();
     this.stage("commit");
-    if (!(await commitAll(repo, `Fix the ${host} deploy`))) throw new Error(`${problem}\n\n${said}`);
+    if (!(await commitAll(repo, own ? "test: get the full tests to pass" : `Fix the ${host} deploy`))) throw new Error(`${problem}\n\n${said}`);
     if (await remoteOf(repo.path)) await push(repo);
   }
 }

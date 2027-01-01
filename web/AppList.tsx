@@ -33,7 +33,7 @@ export function FolderApps({ name, repos, folders, move }: { name: string; repos
     <fieldset>
       <legend className="px-1 pb-1 text-sm text-soft">Apps in this folder</legend>
       {repos.map((r) => (
-        <label key={r.id} className="flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-1 hover:bg-sunk">
+        <label key={r.id} className="flex min-h-(--tall) cursor-pointer items-center gap-2 rounded-md px-1 hover:bg-sunk">
           <input type="checkbox" className="size-4 shrink-0 accent-ink" checked={r.folder === name} onChange={(e) => move(r.id, e.target.checked ? name : null)} />
           <span className="min-w-0 flex-1 truncate" title={r.name}>{r.name}</span>
           {r.folder && r.folder !== name && folders.includes(r.folder) && <span className="max-w-20 shrink-0 truncate text-sm text-soft">in {r.folder}</span>}
@@ -75,14 +75,14 @@ export function AppList({ repos, folders, icons, at, onChange }: { repos: LiveRe
   // Not a component: made anew on each poll, it would lose what's being typed.
   const nameBox = (was: string) => (
     <form className="flex-1" onSubmit={(e) => (e.preventDefault(), save(was, new FormData(e.currentTarget).get("name") as string))}>
-      <input name="name" autoFocus defaultValue={was} maxLength={40} aria-label="Folder name" placeholder="Folder name" className="field min-h-9 py-1" onBlur={(e) => save(was, e.target.value)} onKeyDown={(e) => e.key === "Escape" && setNaming(null)} />
+      <input name="name" autoFocus defaultValue={was} maxLength={40} aria-label="Folder name" placeholder="Folder name" className="field py-1" onBlur={(e) => save(was, e.target.value)} onKeyDown={(e) => e.key === "Escape" && setNaming(null)} />
     </form>
   );
   const row = (r: LiveRepo) => {
     const s = repoState(r);
     return (
       <li key={r.id} className="shrink-0 max-md:max-w-56">
-        <a href={`#/repo/${r.id}`} aria-current={at === r.id ? "page" : undefined} draggable onDragStart={(e) => (e.dataTransfer.setData(DRAG, r.id), (e.dataTransfer.effectAllowed = "move"))} className="flex min-h-9 items-center gap-2.5 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
+        <a href={`#/repo/${r.id}`} aria-current={at === r.id ? "page" : undefined} draggable onDragStart={(e) => (e.dataTransfer.setData(DRAG, r.id), (e.dataTransfer.effectAllowed = "move"))} className="item">
           <span className="relative shrink-0" title={s.label}><AppIcon repo={r} /><span className="absolute -right-1 -bottom-1 grid rounded-full bg-bg p-0.5"><Dot state={s.tone} /></span></span>
           <span className="min-w-0 flex-1 truncate" title={r.name}>{r.name}</span>
           <Unsent id={r.id} />
@@ -96,7 +96,7 @@ export function AppList({ repos, folders, icons, at, onChange }: { repos: LiveRe
     <div className="max-md:flex max-md:gap-1 md:mt-3">
       <div className="flex items-center pl-2 text-sm text-soft max-md:hidden">
         <h2 className="flex-1">Apps</h2>
-        <button className="grid size-9 place-items-center rounded-md hover:bg-sunk hover:text-ink disabled:opacity-50" aria-label="New folder" title="New folder" disabled={busy} onClick={() => setNaming("")}><FolderPlus className="size-4" /></button>
+        <button className="tool hover:text-ink" aria-label="New folder" title="New folder" disabled={busy} onClick={() => setNaming("")}><FolderPlus className="size-4" /></button>
       </div>
       {naming === "" && <div className="px-1 py-1">{nameBox("")}</div>}
       <Err>{error}</Err>
@@ -109,16 +109,16 @@ export function AppList({ repos, folders, icons, at, onChange }: { repos: LiveRe
             <div className="group flex items-center max-md:hidden">
               {naming === f ? nameBox(f) : (
                 <>
-                  <button className="grid size-9 shrink-0 place-items-center rounded-md hover:bg-sunk" title="Change folder icon" aria-label={`Change icon for ${f}`} aria-expanded={picking === f} onClick={() => (setAdding(null), setPicking(picking === f ? null : f))}><FolderIcon name={f} icon={icon ?? undefined} /></button>
-                  <button aria-expanded={open} onClick={() => toggle(f)} className="flex min-h-9 min-w-0 flex-1 items-center gap-1 rounded-md pr-1 text-left font-medium hover:bg-sunk">
+                  <button className="tool" title="Change folder icon" aria-label={`Change icon for ${f}`} aria-expanded={picking === f} onClick={() => (setAdding(null), setPicking(picking === f ? null : f))}><FolderIcon name={f} icon={icon ?? undefined} /></button>
+                  <button aria-expanded={open} onClick={() => toggle(f)} className="flex min-h-(--tall) min-w-0 flex-1 items-center gap-1 rounded-md pr-1 text-left font-medium hover:bg-sunk">
                     <ChevronRight className={`size-4 shrink-0 ${open ? "rotate-90" : ""}`} /><span className="truncate">{f}</span>
                     {!open && <Waiting n={mine.reduce((n, r) => n + waiting(r), 0)} />}
                   </button>
-                  <span className="hidden shrink-0 group-focus-within:flex group-hover:flex [&>button]:grid [&>button]:h-9 [&>button]:w-7 [&>button]:place-items-center [&>button]:rounded-md [&>button]:hover:bg-sunk">
+                  <span className="hidden shrink-0 group-focus-within:flex group-hover:flex [&>button]:grid [&>button]:h-(--tall) [&>button]:w-7 [&>button]:place-items-center [&>button]:rounded-md [&>button]:hover:bg-sunk">
                     <button aria-label={`Rename ${f}`} title="Rename" onClick={() => setNaming(f)}><Pencil className="size-3.5" /></button>
                     <button aria-label={`Remove the folder ${f}`} title="Remove the folder" onClick={() => remove(f)}><Trash2 className="size-3.5" /></button>
                   </span>
-                  <button className="grid size-9 shrink-0 place-items-center rounded-md text-soft hover:bg-sunk hover:text-ink" aria-label={`Add apps to ${f}`} title="Add apps" aria-expanded={adding === f} onClick={() => (setPicking(null), setAdding(adding === f ? null : f))}><Plus className="size-4" /></button>
+                  <button className="tool text-soft hover:text-ink" aria-label={`Add apps to ${f}`} title="Add apps" aria-expanded={adding === f} onClick={() => (setPicking(null), setAdding(adding === f ? null : f))}><Plus className="size-4" /></button>
                 </>
               )}
             </div>

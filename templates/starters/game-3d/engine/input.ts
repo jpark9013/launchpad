@@ -47,11 +47,12 @@ export class Input {
   private stop = new AbortController();
   private dragging: number | null = null;
 
-  constructor(readonly controls: Controls, private surface: HTMLElement, private on: { pause: () => void; device: (d: Device) => void }) {
+  constructor(readonly controls: Controls, private surface: HTMLElement, private on: { pause: () => void; device: (d: Device) => void; /** F3, in the menus too. */ display: () => void }) {
     this.device = matchMedia("(pointer: coarse)").matches ? "touch" : "keys";
     const signal = this.stop.signal;
     addEventListener("keydown", (e) => {
       if (e.repeat || e.metaKey || e.ctrlKey) return;
+      if (e.code === "F3") return (e.preventDefault(), this.on.display());
       if (!this.enabled) return;
       if (e.code === "Escape" || e.code === "KeyP") return this.on.pause();
       const known = this.actionsFor((a) => a.keys.includes(e.code));

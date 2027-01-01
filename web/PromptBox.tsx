@@ -88,7 +88,7 @@ export function Files({ files, onRemove }: { files: Attached[]; onRemove?: (id: 
             {f.type.startsWith("image/") ? <img src={`/api/files/${f.id}`} alt="" className="size-9 rounded object-cover" /> : <FileText className="mx-2 size-5 shrink-0 text-soft" />}
             <span className="truncate">{f.name}</span>
           </a>
-          {onRemove && <button className="grid size-9 shrink-0 place-items-center rounded-md hover:bg-sunk" aria-label={`Remove ${f.name}`} onClick={() => onRemove(f.id)}><X className="size-4" /></button>}
+          {onRemove && <button className="tool" aria-label={`Remove ${f.name}`} onClick={() => onRemove(f.id)}><X className="size-4" /></button>}
         </li>
       ))}
     </ul>

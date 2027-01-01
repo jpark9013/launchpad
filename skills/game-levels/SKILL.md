@@ -5,7 +5,7 @@ description: Levels, difficulty and computer opponents by genre: how to lay maps
 
 # Levels, difficulty and opponents
 
-The usual failure is a game that's too easy, on maps that are boxes in a row, against opponents that run at you. Decide these three before writing any content.
+The usual failure is a game that's too easy, on maps that are boxes in a row, against opponents that run at you or keep failing. Decide these three before writing any content.
 
 ## Write the numbers down first
 - Measure what the player can do in this engine: run speed, jump height and length, turning circle, time to kill, time to react (0.25 s to something seen, 0.15 s when expected). Every gap, cover spot and enemy is sized from these.
@@ -26,6 +26,9 @@ The usual failure is a game that's too easy, on maps that are boxes in a row, ag
 - If an expert bot can't finish, suspect the bot, then a collision seam, then the map. Don't make the map easier before you know which.
 
 ## Opponents
+- Rivals are good at the game. The test hands above are made to fail where a player would, so never race against them. Rivals know the map, ride it clean, and differ in when they leave, how fast they want to go and how tidy they are.
+- Before writing one, look up recordings or guides of real play and write down what a good player does: where they look, what they hold, how long they're in the air. Then watch your own from the side and compare. Draw them facing where they aim, turning smoothly, leaning with what they stand on.
+- Prove them as well: over several seeds count finishes, falls and the share of time on the ground, and let `npm run check` fail when they get worse. Good rivals finish nearly always, with no falls in most runs.
 - They press the same buttons as a player, through the same movement code, and know only what they could see or hear. No teleporting, no speed of their own, no walls passed through, no perfect aim.
 - Think in two layers: a few times a second choose what to do by scoring the options (attack, flank, take cover, go for the goal, retreat), and every step carry it out. Stay with a choice for half a second or more, or they twitch.
 - Skill is reaction delay, aim error that shrinks while a target stays in view, and how far ahead they plan. Three settings of those make easy, normal and hard. Keep their mistakes human: late, a bit off, too greedy.
@@ -35,6 +38,7 @@ The usual failure is a game that's too easy, on maps that are boxes in a row, ag
 
 ## By genre
 - **Surf and bunny hop**: air control caps the push along the wished direction (about 0.8 m/s), not the speed. No friction on ramps, and none when a jump comes on landing. Ramps are 50 to 58 degrees, begin under the path of someone falling a little short, and end level or slightly up. Treat neighbouring triangles as one surface, or seams stop the rider. Offsets must approach the face of the next ramp and never cross its ridge. Gates ask for a speed that only a clean ride reaches. Bots look along the line, hold the key into the ramp, climb or sink by looking, and hop by swaying left and right.
+- **Momentum maps in general**: keep players in the air between stages. Checkpoints are arches to fly through, and only the start and the finish are for standing. Whoever falls needs the speed of a clean run back, from a pad at the checkpoint: from a stand every later gap is too wide. Hopping comes before ramps, as nobody gets from 40 m/s back to 10. At 40 m/s a ramp may bend half a degree a metre. Lay ramps a little under the path, so slower riders land on top and not against the front.
 - **Shooters**: cover every 6 to 10 m, three ways between any two areas, a power position with a way to be flanked. Opponents warn before they fire, suppress while another moves, and search where they last saw you.
 - **Platformers**: coyote time 0.1 s, jump buffer 0.12 s. Hard sections take away the pause between jumps.
 - **Racing**: a racing line with braking points from corner radius. Rivals drive the line with their own mistakes and defend it. If they catch up by themselves, keep it under 5% of speed.

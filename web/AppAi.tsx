@@ -14,11 +14,11 @@ export function AppAi({ repo }: { repo: LiveRepo }) {
   const start = () => act(async () => (setUrl((await api<{ url: string }>("POST", path, { daily: Number(daily), dollars: Number(dollars) })).url), await reload()));
   const amount = (n: number) => (n ? money(n) : "$0");
   const form = (
-    <form className="mt-4 flex flex-wrap items-end gap-3" onSubmit={(e) => (e.preventDefault(), void start())}>
-      <label className="font-medium">Free uses per visitor a day<input className="field mt-1 block w-28 font-normal" type="number" min={1} max={50} required value={daily} onChange={(e) => setDaily(e.target.value)} /></label>
-      <label className="font-medium">Most it may cost you, in dollars<input className="field mt-1 block w-28 font-normal" type="number" min={1} max={100} required value={dollars} onChange={(e) => setDollars(e.target.value)} /></label>
+    <div className="@container mt-4"><form className="ask" onSubmit={(e) => (e.preventDefault(), void start())}>
+      <label>Free uses per visitor a day<input className="field mt-1 font-normal" type="number" min={1} max={50} required value={daily} onChange={(e) => setDaily(e.target.value)} /></label>
+      <label>Most it may cost you, in dollars<input className="field mt-1 font-normal" type="number" min={1} max={100} required value={dollars} onChange={(e) => setDollars(e.target.value)} /></label>
       <button className="btn-go" disabled={busy}>{data.on ? "Approve a new amount" : "Turn on"}</button>
-    </form>
+    </form></div>
   );
   return (
     <div className="max-w-2xl space-y-8">
@@ -31,8 +31,8 @@ export function AppAi({ repo }: { repo: LiveRepo }) {
             {data.limit !== null && data.left !== null && <p>{amount(data.limit - data.left)} of {amount(data.limit)} used{data.monthly ? " this month" : ". When it's gone, free uses stop until you approve a new amount"}.</p>}
             {data.limit === null && !data.gone && <p className="text-soft">OpenRouter didn't say how much has been used. Trying again.</p>}
             <p className="flex flex-wrap items-center gap-x-5">
-              <button className="link min-h-9 disabled:opacity-50" disabled={busy} onClick={() => void act(async () => (await api("DELETE", path), await reload()))}>Turn off</button>
-              <a className="link inline-flex min-h-9 items-center" href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">Your OpenRouter keys</a>
+              <button className="btn-link" disabled={busy} onClick={() => void act(async () => (await api("DELETE", path), await reload()))}>Turn off</button>
+              <a className="btn-link" href="https://openrouter.ai/settings/keys" target="_blank" rel="noreferrer">Your OpenRouter keys</a>
             </p>
             <p className="max-w-prose text-soft">Changes here reach the live app the next time you press Ship. To stop free uses at once, delete the key at OpenRouter.</p>
           </div>

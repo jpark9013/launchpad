@@ -48,6 +48,9 @@ export interface Deployment {
   createdAt: number;
 }
 
+/** A game made earlier, and how far along it is in getting what new ones have. */
+export interface GameUpdate { id: string; name: string; state: "ready" | "queued" | "working" | "failed" | "done"; run?: string; /** What went wrong. */ why?: string }
+
 /** The outside services a repo can live on, each of which can be paused or removed. */
 export type HostedService = "github" | "vercel" | "neon" | "fly";
 
@@ -84,6 +87,8 @@ export interface Repo {
   access: Access | null;
   passwordOnly?: boolean;
   playtest?: boolean;
+  /** For a game: the version of Launchpad's engine and rules it was last brought up to. See GAMES. */
+  games?: number;
   /** The template it was made from, which says what's expected of it. */
   from?: string;
   vercelProjectId: string | null;
@@ -253,7 +258,7 @@ export interface TeamMember {
 }
 
 export type RunState = "running" | "succeeded" | "failed" | "cancelled";
-export type Stage = "plan" | "scaffold" | "split" | "team" | "build" | "check" | "try" | "commit" | "database" | "hosting" | "deploy" | "live";
+export type Stage = "plan" | "scaffold" | "split" | "team" | "build" | "check" | "try" | "commit" | "test" | "database" | "hosting" | "deploy" | "live";
 
 /** What was found by using a finished app. Anything broken keeps it from going online by itself. */
 export interface Trial { broken: string[]; taste: string[]; /** Out of ten, from the model that tried it. */ score: number | null; by: string | null }
@@ -275,7 +280,7 @@ export interface Run {
   follows?: string;
   /** The run that stopped part-way and is carried on here, and what else was chosen when sending this one. */
   resumes?: string;
-  asked?: Setup & { priority?: Choice; agents?: number; manual?: { model: string; provider: Provider; effort?: Effort }; cap?: number | null; debug?: boolean; /** Never wait for a better model. */ weaker?: boolean };
+  asked?: Setup & { /** It brings a game up to this version. */ games?: number; priority?: Choice; agents?: number; manual?: { model: string; provider: Provider; effort?: Effort }; cap?: number | null; debug?: boolean; /** Never wait for a better model. */ weaker?: boolean };
   /** Launchpad was closed in an orderly way while this was going. */
   closed?: boolean;
   state: RunState;

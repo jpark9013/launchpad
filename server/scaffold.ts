@@ -4,6 +4,7 @@ import path from "node:path";
 import { APP_DIR, DATA_DIR } from "./config.ts";
 import { copyAssets, namedIn } from "./assets.ts";
 import { type Kit, type Sample, THEMES } from "./creation.ts";
+import { DROP, dropIn } from "./files.ts";
 import { AI_BUTTON, AI_FILES, aiParts } from "./guardrail.ts";
 import { nearestRegion } from "./deploy/recipe.ts";
 import { cloneDir } from "./platform.ts";
@@ -69,9 +70,17 @@ function startGame(dir: string, sample: Sample, accounts: boolean) {
   cpSync(path.join(over, "samples", sample), path.join(dir, "game"), { recursive: true });
   mkdirSync(path.join(dir, "test"), { recursive: true });
   renameSync(path.join(dir, "game/difficulty.mjs"), path.join(dir, "test/difficulty.mjs"));
-  lend(dir, ["game-loop", "drag-stick", "pointer-lock", "local-store", "difficulty"]);
+  lend(dir, ["game-loop", "perf-meter", "drag-stick", "pointer-lock", "local-store", "difficulty"]);
   const code = ["game", "engine"].flatMap((d) => readdirSync(path.join(dir, d)).map((f) => readFileSync(path.join(dir, d, f), "utf8")));
   copyAssets(dir, namedIn(code));
+}
+
+/** Where an older game finds what new 3D games begin from, to compare itself with. Emptied with the attachments. */
+export const STARTER = `${DROP}/starter`;
+export function lendStarter(root: string) {
+  const to = path.join(dropIn(root), path.basename(STARTER));
+  rmSync(to, { recursive: true, force: true });
+  cpSync(path.join(TEMPLATES, "starters/game-3d"), to, { recursive: true, filter: (p) => !/package-lock[^/\\]*$/.test(p) });
 }
 
 /** An app that keeps, undoes and works offline, and with accounts one that people share. The sample in it is a list. */

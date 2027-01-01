@@ -23,11 +23,11 @@ export function HudView({ hud: h, device }: { hud: Hud; device: Device }) {
       {h.ouch > 0 && <div key={h.ouch} className="absolute left-1/2 top-1/2 -ml-36 -mt-36 size-72" style={{ animation: "fade 1.1s forwards", rotate: `${h.from}deg` }}><div className="mx-auto h-3 w-28 rounded-[100%] bg-red-500 blur-[1px]" /></div>}
       {h.say && <p key={h.say} className="absolute inset-x-4 top-[22%] text-center text-3xl font-black drop-shadow-lg" style={{ animation: "say 2.6s forwards" }}>{h.say}</p>}
       {h.hint && <p className="absolute left-1/2 top-[34%] w-max max-w-[88%] -translate-x-1/2 rounded-full bg-black/55 px-4 py-2 text-center text-base">{h.hint}</p>}
-      <div className="absolute left-0 top-0 flex items-center gap-4" style={{ padding: "calc(env(safe-area-inset-top) + 14px) 0 0 calc(env(safe-area-inset-left) + 16px)" }}>
+      <div className="absolute left-0 top-0 flex items-center gap-4" style={{ padding: "calc(env(safe-area-inset-top) + var(--meter) + 14px) 0 0 calc(env(safe-area-inset-left) + 16px)" }}>
         <div className="w-40" role="meter" aria-label="Health" aria-valuenow={Math.round(h.health)}><div className="h-3.5 overflow-hidden rounded-full bg-black/45"><div className="h-full rounded-full transition-[width] duration-150" style={{ width: `${h.health}%`, background: low ? "#ff4d4d" : "#5fe08a" }} /></div></div>
         <p className="font-bold drop-shadow">{h.left} left</p>
       </div>
-      <div className={`absolute text-right drop-shadow-lg ${device === "touch" ? "left-0 top-11 !text-left" : "bottom-0 right-0"}`} style={{ padding: device === "touch" ? "calc(env(safe-area-inset-top) + 2px) 0 0 calc(env(safe-area-inset-left) + 16px)" : "0 28px 22px 0" }}>
+      <div className={`absolute text-right drop-shadow-lg ${device === "touch" ? "left-0 top-11 !text-left" : "bottom-0 right-0"}`} style={{ padding: device === "touch" ? "calc(env(safe-area-inset-top) + var(--meter) + 2px) 0 0 calc(env(safe-area-inset-left) + 16px)" : "0 28px 22px 0" }}>
         <p className={device === "touch" ? "text-lg font-black" : "text-5xl font-black tabular-nums"}>{h.reloading ? "Reloading" : <>{h.ammo}<span className="text-[0.5em] text-white/70"> / {h.clip}</span></>}</p>
         <p className="font-semibold text-white/80">{h.weapon}</p>
       </div>

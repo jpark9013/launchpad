@@ -29,8 +29,10 @@ export function AppPreview({ repo, version }: { repo: LiveRepo; version: string 
         <h2 className="min-w-0 flex-1 truncate font-medium">{host(state.url)}</h2>
         {state.allowed && (
           <>
-            <button className="tool aria-pressed:bg-sunk" aria-pressed={phone} aria-label="Phone size" title="Phone size" onClick={() => size(true)}><Smartphone className="size-4" /></button>
-            <button className="tool aria-pressed:bg-sunk" aria-pressed={!phone} aria-label="Full width" title="Full width" onClick={() => size(false)}><Monitor className="size-4" /></button>
+            <span role="group" aria-label="Size" className="seg mr-1">
+            <button aria-pressed={phone} aria-label="Phone size" title="Phone size" onClick={() => size(true)}><Smartphone className="size-4" /></button>
+            <button aria-pressed={!phone} aria-label="Full width" title="Full width" onClick={() => size(false)}><Monitor className="size-4" /></button>
+            </span>
             <button className="tool" aria-label="Reload the preview" title="Reload the preview" onClick={() => setTurn(turn + 1)}><RotateCw className="size-4" /></button>
           </>
         )}

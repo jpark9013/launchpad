@@ -20,3 +20,10 @@ html, body {
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
 }
+
+/* Safari, and every Mac window that shows web pages, draws a menu at a height of its own and ignores ours. Without that look a menu is as tall as the buttons beside it, and has its arrow from here. */
+select:not([multiple], [size]) {
+  appearance: none; text-overflow: ellipsis; padding-right: 1.9rem;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%);
+  background-position: right 1rem center, right 0.7rem center; background-size: 0.3rem 0.3rem; background-repeat: no-repeat;
+}

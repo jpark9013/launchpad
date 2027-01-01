@@ -136,14 +136,13 @@ export function Composer({ mode, repoId, thread, disabled, onRun, first = "chang
         placeholder={placeholder ?? (mode === "create" ? "A shared grocery list for my apartment. Anyone with the invite can add items and check them off, and it remembers what we buy most." : DOING[doing].hint)}
       >
           {mode === "edit" && (
-            <div role="group" aria-label="What to do" className="flex shrink-0 rounded-md bg-sunk p-0.5">
+            <div role="group" aria-label="What to do" className="seg">
               {(Object.keys(DOING) as Doing[]).map((d) => {
-                const { icon: Icon, label } = DOING[d];
-                return <button key={d} aria-pressed={doing === d} onClick={() => draft.pick({ doing: d })} className="flex min-h-8 items-center gap-1.5 rounded px-2.5 font-medium text-soft @max-sm:px-2 aria-pressed:bg-panel aria-pressed:text-ink"><Icon className="size-3.5 @max-sm:hidden" />{label}</button>;
+                const { icon: Icon, label, go } = DOING[d];
+                return <button key={d} title={go} aria-pressed={doing === d} onClick={() => draft.pick({ doing: d })}><Icon /><span>{label}</span></button>;
               })}
             </div>
           )}
-          <div className="picks">
           <select aria-label="How to choose the model and agents" title="Auto decides the model, thinking level and number of agents from what you write. Or pick the model yourself." value={manual ? `${provider}|${model}` : priority} onChange={(e) => {
             const v = e.target.value;
             v.includes("|") ? by(`${v}|`) : (setPriority(v as Choice), by(""), setAgents(""));
@@ -156,52 +155,28 @@ export function Composer({ mode, repoId, thread, disabled, onRun, first = "chang
               </optgroup>
             )}
           </select>
-          {manual && (
-            <select aria-label="How hard it thinks" title="More thinking gets harder work right, and uses more of your plan" value={effort} onChange={(e) => by(`${provider}|${model}|${e.target.value}`)} className="pick">
-              <option value="">Auto effort</option>
-              {(pick.models.find((m) => m.provider === provider && m.id === model)?.efforts ?? (effort ? [effort] : [])).map((e) => <option key={e} value={e}>{EFFORTS[e as Effort]}</option>)}
-            </select>
-          )}
-          {mode === "create" && (
-            <select aria-label="What to build" title="An always-on program is a bot, scraper or scheduled job. It runs on Fly.io." value={kind} onChange={(e) => draft.pick({ kind: e.target.value })} className="pick">
-              <option value="">Any kind</option>
-              <option value="web">Website or app</option>
-              <option value="service">Always-on program</option>
-            </select>
-          )}
-          </div>
           <button className="go" title={goes} disabled={!ready} onClick={submit}>
             <span>{goes}</span> <ArrowUp className="size-4" />
           </button>
       </PromptBox>
-      {mode === "create" && kind !== "service" && (
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-          <label className="flex flex-wrap items-center gap-2 font-medium">Session
-            <select aria-label="Session" className="pick" value={session} onChange={(e) => draft.pick({ session: e.target.value })}>
-              <option value="">Decide from prompt</option>
-              <option value="memory">Memory only</option>
-              <option value="device">Save on device</option>
-              <option value="persistent">Persistent · sign in</option>
-            </select>
-          </label>
-          {session === "persistent" && <>
-            <select aria-label="Sign-in methods" value={login} onChange={(e) => draft.pick({ login: e.target.value })} className="pick">
-              <option value="">Email + Google when set up</option>
-              <option value="password">Email and password only</option>
-            </select>
-            <select aria-label="Who can create an account" value={access || "invite"} onChange={(e) => draft.pick({ access: e.target.value })} className="pick">
-              <option value="invite">Invite only</option>
-              <option value="open">Anyone can join</option>
-            </select>
-            <label className="flex min-h-9 items-center gap-2"><input type="checkbox" className="size-4 accent-ink" checked={visitorAi === "yes"} onChange={(e) => draft.pick({ visitorAi: e.target.checked ? "yes" : "" })} />Include personal AI settings</label>
+      {mode === "create" && (
+        <div className="mt-3 grid grid-cols-2 items-end gap-3 sm:grid-cols-4">
+          <Pick label="What to build" title="An always-on program is a bot, scraper or scheduled job. It runs on Fly.io." value={kind} onPick={(v) => draft.pick({ kind: v })} options={[["", "Any kind"], ["web", "Website or app"], ["service", "Always-on program"]]} />
+          {kind !== "service" && <Pick label="Session" value={session} onPick={(v) => draft.pick({ session: v })} options={[["", "Decide from prompt"], ["memory", "Memory only"], ["device", "Save on device"], ["persistent", "Persistent, with sign-in"]]} />}
+          {kind !== "service" && session === "persistent" && <>
+            <Pick label="Sign-in methods" value={login} onPick={(v) => draft.pick({ login: v })} options={[["", "Email + Google when set up"], ["password", "Email and password only"]]} />
+            <Pick label="Who can create an account" value={access || "invite"} onPick={(v) => draft.pick({ access: v })} options={[["invite", "Invite only"], ["open", "Anyone can join"]]} />
+            <label className="col-span-full flex min-h-(--tall) items-center gap-2"><input type="checkbox" className="size-4 accent-ink" checked={visitorAi === "yes"} onChange={(e) => draft.pick({ visitorAi: e.target.checked ? "yes" : "" })} />Include personal AI settings</label>
           </>}
         </div>
       )}
       {review && <SetupReview prompt={prompt} setup={setup} close={() => setReview(false)} proceed={() => void send()} busy={busy} error={error} />}
       {ideas && draft.empty && (
-        <p className="mt-3 flex flex-wrap items-center gap-2 text-sm"><span className="text-soft">Or start from one of these:</span>
-          {ideas.map((i) => <button key={i} className="min-h-9 rounded-md border border-line px-3 py-1 text-left hover:border-soft" onClick={() => draft.setText(i)}>{i}</button>)}
-        </p>
+        <div className="@container mt-3 text-sm"><p className="text-soft">Or start from one of these:</p>
+          <div className="mt-2 flex flex-col gap-2 @min-[50rem]:flex-row">
+            {ideas.map((i) => <button key={i} className="btn justify-start bg-transparent text-left font-normal whitespace-normal" onClick={() => draft.setText(i)}>{i}</button>)}
+          </div>
+        </div>
       )}
       <div className="mt-2 space-y-1">
         <Err>{error || draft.error}</Err>
@@ -209,7 +184,7 @@ export function Composer({ mode, repoId, thread, disabled, onRun, first = "chang
         {disabled ? (
           <p className="text-soft">{disabled}</p>
         ) : best && (
-          <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex min-h-9 items-center gap-1.5 text-left text-soft hover:text-ink">
+          <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex min-h-(--tall) items-center gap-1.5 text-left text-soft hover:text-ink">
             <span>
               {custom ? "Your settings: " : "Will likely use "}
               <strong className="font-semibold text-ink">{route.agents! > 1 ? `${route.agents} agents led by ${best.label}` : `one agent, ${best.label}`}</strong>
@@ -222,20 +197,26 @@ export function Composer({ mode, repoId, thread, disabled, onRun, first = "chang
       {open && pick.route && !disabled && (
         <div className="mt-3 rounded-lg border border-line bg-panel p-4">
           <RouteTable route={pick.route} />
-          <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3">
-          <label className="flex flex-wrap items-center gap-2">
-            Agents
-            <select value={agents} onChange={(e) => setAgents(e.target.value)} className="min-h-9 rounded-md bg-sunk px-2 font-medium">
-              <option value="">Automatic</option>
-              <option value="1">One</option>
-              {[2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>Team of {n}</option>)}
-            </select>
-          </label>
+          <div className="mt-4 grid max-w-md grid-cols-2 items-end gap-3">
+            <Pick label="Agents" value={agents} onPick={setAgents} options={[["", "Automatic"], ["1", "One"], ...[2, 3, 4, 5, 6].map((n): [string, string] => [String(n), `Team of ${n}`])]} />
+            {manual && <Pick label="How hard it thinks" title="More thinking gets harder work right, and uses more of your plan" value={effort} onPick={(v) => by(`${provider}|${model}|${v}`)}
+              options={[["", "Auto effort"], ...(pick.models.find((m) => m.provider === provider && m.id === model)?.efforts ?? (effort ? [effort] : [])).map((e): [string, string] => [e, EFFORTS[e as Effort]])]} />}
           </div>
         </div>
       )}
       {templates && <>{templates}<div className="mt-8"><Suspense fallback="Loading templates…"><Templates onUse={begin} /></Suspense></div></>}
     </div>
+  );
+}
+
+/** A menu with its name above it, as wide as its column. */
+function Pick({ label, title, value, options, onPick }: { label: string; title?: string; value: string; options: [string, string][]; onPick: (v: string) => void }) {
+  return (
+    <label className="min-w-0 text-sm font-medium" title={title}>{label}
+      <select aria-label={label} className="field mt-1 truncate text-[0.9375rem] font-normal" value={value} onChange={(e) => onPick(e.target.value)}>
+        {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+    </label>
   );
 }
 

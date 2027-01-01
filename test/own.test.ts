@@ -47,21 +47,38 @@ test("only someone GitHub lets change Launchpad can edit it from inside", { time
   expect(await until(own)).toMatchObject({ name: "Launchpad", self: true });
 });
 
-test("a change to Launchpad becomes a pull request, more of it joins that, and it's released from here", { timeout: patient(120_000) }, async () => {
+test("a change to Launchpad becomes a pull request, more of it joins that, and it's released from here", { timeout: patient(180_000) }, async () => {
   const repo = (await own())!;
   const told: string[] = [];
   writes("app.js", "new\n", told);
   const { run } = await app.runTo({ mode: "edit", repoId: repo.id, prompt: "Add a dark mode toggle" });
   expect(run).toMatchObject({ state: "succeeded", error: null, changed: ["app.js"], pull: "https://github.com/jpark9013/launchpad/pull/1" });
   expect(told[0]).toContain("the person asking owns it");
+  const mac = process.platform === "darwin";
+  const now = async () => (await call("GET", "/api/self/change")).json.change as OwnChange;
+  // It isn't done before the full tests are, so then it can be released.
+  expect(await now()).toMatchObject({ state: "open", step: null, problem: null, tested: mac });
   const [args] = pulls();
   expect(args[args.indexOf("--title") + 1]).toBe("feat: Add a dark mode toggle");
   const branch = args[args.indexOf("--head") + 1];
   expect(sh(remote, "show", `${branch}:app.js`)).toBe("new\n");
   expect(sh(remote, "show", "main:app.js")).toBe("old\n");
 
-  writes("more.js", "more\n");
-  expect((await app.runTo({ mode: "edit", repoId: repo.id, prompt: "The toggle doesn't work on phones" })).run.state).toBe("succeeded");
+  // What the full tests find goes back by itself, and then they run again.
+  if (mac) writeFileSync(path.join(remotes, "broken"), "");
+  const asked: string[] = [];
+  app.script = ({ body }) => {
+    const said = JSON.stringify(body.messages);
+    const mending = said.includes("one test failed");
+    if (mending) rmSync(path.join(remotes, "broken"), { force: true });
+    asked.push(mending ? "mend" : "build");
+    return asked.filter((a) => a === asked.at(-1)).length > 1 ? { text: mending ? "The test was right." : "Written." } : { calls: [{ name: "write_file", input: mending ? { path: "mended.js", content: "ok\n" } : { path: "more.js", content: "more\n" } }] };
+  };
+  const { run: more } = await app.runTo({ mode: "edit", repoId: repo.id, prompt: "The toggle doesn't work on phones" });
+  expect(more).toMatchObject({ state: "succeeded", error: null, changed: mac ? ["mended.js", "more.js"] : ["more.js"] });
+  expect(asked).toEqual(["build", "build", ...(mac ? ["mend", "mend"] : [])]);
+  expect(await now()).toMatchObject({ problem: null, tested: mac });
+  if (mac) expect(more.summary).toBe("Written.\n\nTo get the full tests to pass: The test was right.");
   expect(pulls()).toHaveLength(1);
   expect(sh(remote, "show", `${branch}:more.js`)).toBe("more\n");
 
@@ -73,13 +90,12 @@ test("a change to Launchpad becomes a pull request, more of it joins that, and i
   expect(sh(remote, "ls-tree", "--name-only", branch)).not.toContain("oops.js");
   expect((await call("POST", `/api/runs/${run.id}/rollback`)).json.error).toMatch(/can't go back this way/);
 
-  const now = async () => (await call("GET", "/api/self/change")).json.change as OwnChange;
   if (process.platform !== "darwin") {
     expect(await now()).toMatchObject({ state: "open", step: null, problem: null, tested: false });
     expect((await call("POST", "/api/self/test")).json.error).toMatch(/on a Mac/);
     writeFileSync(path.join(remotes, "merged"), "");
   } else {
-    // It's tested without asking, and can't be released before that has passed.
+    // Undoing starts the tests as well, and it can't be released before they pass.
     writeFileSync(path.join(remotes, "broken"), "");
     expect(await now()).toMatchObject({ step: "Testing", tested: false });
     expect((await call("POST", "/api/self/release")).json.error).toMatch(/already being tested/);

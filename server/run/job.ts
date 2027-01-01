@@ -10,22 +10,22 @@ import { parentDir, repos, runs, settings } from "../db.ts";
 import * as fly from "../deploy/fly.ts";
 import { flowsFor, pointsFor } from "../checklists.ts";
 import { noteFault } from "../faults.ts";
-import { forEveryApp, inWords } from "../instructions.ts";
+import { forEveryApp, GAMES, inWords, isGame } from "../instructions.ts";
 import { changedSince, commitAll, gh, git, githubAccount, initRepo, isRepo, trackedAndNew } from "../git.ts";
-import { createPrompt, editPrompt } from "../prompts.ts";
+import { createPrompt, editPrompt, gamePrompt } from "../prompts.ts";
 import { clearFiles, describe, findFiles, mediaOf, placeFiles } from "../files.ts";
 import { noteFailure } from "../limits.ts";
 import { closeApp } from "../look.ts";
 import { sandboxProblem } from "../sandbox.ts";
 import { installTemplate, writeTemplate } from "../scaffold.ts";
 import { redact } from "../scan.ts";
-import { ABOUT, afterRelease, change, lastRelease, ready, testPushed } from "../source.ts";
+import { ABOUT, afterRelease, change, followTest, lastRelease, mendable, ready, stopTesting, TESTS } from "../source.ts";
 import { lend } from "../skills.ts";
 import { refresh } from "../tracker.ts";
 import { askedAccess, planApp, settle, sizeEdit, toTask } from "../triage.ts";
 import type { Repo, Run } from "../types.ts";
 import { Shipper } from "./ship.ts";
-import { active, type RunRequest, CLOSING, busy, PLAN, RECOVER, BACK, blank, tracked, howToRun, fingerprint, isOnline, servicesOf, subject, estimateTokens } from "./common.ts";
+import { active, type RunRequest, CLOSING, busy, PLAN, RECOVER, BACK, blank, isWeb, tracked, howToRun, fingerprint, isOnline, servicesOf, subject, estimateTokens } from "./common.ts";
 
 /** What happens, in order, for each kind of request. */
 export class Job extends Shipper {
@@ -39,6 +39,7 @@ export class Job extends Shipper {
       else if (this.req.outage) await this.recover(repos.get(this.run.repoId!)!);
       else if (this.req.mode === "ship") await this.ship(this.run.repoId!, this.req.debug ? "Update" : undefined);
       else await this.edit();
+      if (this.req.games) repos.update(this.run.repoId!, { games: this.req.games });
     } catch (e) {
       state = this.signal.aborted ? "cancelled" : "failed";
       if (this.signal.reason === CLOSING) return; // see below
@@ -114,6 +115,7 @@ export class Job extends Shipper {
       template: plan.kind === "service" ? "service" : plan.backend ? "fullstack" : "base", access, playtest: playtest || Boolean(sample), passwordOnly: this.req.passwordOnly, from: this.req.from, vercelProjectId: null, neonProjectId: null, flyApp: null, host: null, liveUrl: null, checkCommand: "npm run check",
       neededSecrets: plan.secrets, analysis: null, status: null, acceptedFindings: [],
     });
+    if (isWeb(repo) && (sample || isGame(repo))) repos.update(repo.id, { games: GAMES });
     active.get(this.id)!.repoId = repo.id;
     runs.update(this.id, { repoId: repo.id, services: servicesOf(repo) });
     await initRepo(dir);
@@ -148,16 +150,17 @@ export class Job extends Shipper {
     if (repo.self && !this.req.auto) {
       this.stage("plan", "Getting Launchpad's source");
       await ready(repo, this.signal);
+      if (await this.retest(repo)) return;
     }
     this.stage("plan", "Sizing the request");
     const history = runs.inChat(repo.id, this.run.thread).filter((r) => r.id !== this.id);
     this.learnFromComplaint(history[0]);
     const files = isRepo(repo.path) ? await trackedAndNew(repo.path) : [];
     const repoTokens = await estimateTokens(repo.path, files);
-    // A review is small by design, so nobody is paid to size it.
-    const { size, cost } = this.req.auto === "review" ? { size: { level: 3, size: 2, parts: 1 }, cost: 0 } : await sizeEdit(this.req.prompt, files, repoTokens, providers, this.signal);
+    // A review is small by design and bringing a game up to date is large, so nobody is paid to size them.
+    const { size, cost } = this.req.auto === "review" ? { size: { level: 3, size: 2, parts: 1 }, cost: 0 } : this.req.games ? { size: { level: 5, size: 5, parts: 3 }, cost: 0 } : await sizeEdit(this.req.prompt, files, repoTokens, providers, this.signal);
     this.spend({ cost, input: 0, output: 0 });
-    const besides = [repo.self && lastRelease(), this.req.about];
+    const besides = [repo.self && lastRelease(), this.req.games ? gamePrompt(repo) : undefined, this.req.about];
     const prompt = [editPrompt(this.request, history), repo.self && ABOUT, ...besides].filter(Boolean).join("\n\n");
     this.last = await this.lastTalk(repo, history, besides);
     placeFiles(repo.path, this.files());
@@ -207,8 +210,7 @@ export class Job extends Shipper {
   /** A fix to Launchpad itself. It reaches every installed copy once released, so that's left to the person. */
   protected async propose(repo: Repo, passed: boolean) {
     if (!passed) throw new Error("The change doesn't pass Launchpad's check, so it wasn't sent anywhere.");
-    const off = this.run.changed.find((f) => f.startsWith(".github/"));
-    if (off) throw new Error(`The change touches ${off}, which decides what GitHub runs, so it wasn't sent anywhere.`);
+    this.keepWorkflows();
     this.stage("commit", "Opening a pull request");
     const asked = this.run.prompt.replace(/^Something in Launchpad itself went wrong: /, "").replace(/\s+/g, " ").slice(0, 90);
     // The first word decides the next version number.
@@ -223,15 +225,55 @@ export class Job extends Shipper {
       return await this.tryOwn(repo, open.url);
     }
     const branch = (await git(repo.path, ["branch", "--show-current"])).trim();
-    const text = `${this.run.summary ?? ""}\n\n---\n${this.req.auto ? "Launchpad noted this fault by itself and wrote the fix." : "Asked for in Launchpad."} Quick checks passed locally. ${this.req.auto ? "Use `node scripts/publish.mjs <PR number>` on a Mac to run the full tests, merge and publish." : "Launchpad runs the full tests and builds it on a Mac. Then **Release it** there merges and publishes it."}`;
+    const text = `${this.run.summary ?? ""}\n\n---\n${this.req.auto ? "Launchpad noted this fault by itself and wrote the fix." : "Asked for in Launchpad."} Quick checks passed locally. ${this.req.auto ? "Use `node scripts/publish.mjs <PR number>` on a Mac to run the full tests, merge and publish." : "Launchpad runs the full tests and builds it on a Mac, and has what fails fixed. Then **Release it** there merges and publishes it."}`;
     const url = (await gh(["pr", "create", "--repo", repo.github!, "--base", "main", "--head", branch, "--title", title, "--body", text])).trim().split("\n").at(-1)!;
     runs.update(this.id, { pull: url });
     this.notice(`${this.req.auto ? "The fix" : "The change"} is ready to look at: ${url}`);
     if (!this.req.auto) await this.tryOwn(repo, url);
   }
 
+  /**
+   * The request is only done once the full tests and the build have passed, so all that's left for the person is to release it.
+   * Waiting uses no model. What fails goes to one with the telling part of the log, twice at most.
+   */
   protected async tryOwn(repo: Repo, url: string) {
-    if (await testPushed(repo, url)) this.notice("Now it's being tested and built on this Mac. You can release it once that has passed.");
+    if (!TESTS) return;
+    for (;;) {
+      let problem;
+      try {
+        problem = await followTest(repo, url, this.signal, (step) => this.stage("test", step === "Starting" ? "Starting the full tests" : step), this.waiting);
+      } catch (e) {
+        // When only Launchpad closes, they go on, and the next start looks at what came of them.
+        if (this.signal.aborted && this.signal.reason !== CLOSING) await stopTesting();
+        throw e;
+      }
+      if (problem === undefined) return this.notice("The full tests were stopped for what you added. They start over when that's in.");
+      if (!problem) return this.notice("Every test passed and it's built. Press Release it to merge and publish it.");
+      if (!mendable(problem) || this.mended >= 2 || !settings.get("autoDebug", true)) throw new Error(problem);
+      const { summary } = this.run;
+      const [first, ...log] = problem.split("\n");
+      await this.mend(repo, "", first, log.join("\n"), `${ABOUT}
+
+This was asked for and is in the pull request now:
+<request>
+${this.sofar(this.request)}
+</request>
+The quick checks pass, but the full tests or the build don't: ${first}
+
+Find the cause before changing anything, starting from the evidence below, and make the smallest change that fixes it. Change what a test expects only where the request changed that, and never skip or delete one to get past it. If files have <<<<<<< marks, keep what both versions meant to do. If the cause isn't in this repo, change nothing and say what the person has to do.`);
+      runs.update(this.id, { summary: [summary, `To get the full tests to pass: ${this.run.summary}`].filter(Boolean).join("\n\n") });
+    }
+  }
+
+  /** Carrying on with a change that's already in the pull request starts at its tests. No model does the work again. */
+  protected async retest(repo: Repo) {
+    const was = this.req.resumes ? runs.get(this.req.resumes) : undefined;
+    if (!was?.pull || was.notes?.some((n) => !n.read) || (await git(repo.path, ["status", "--porcelain"])).trim()) return false;
+    const open = await change(repo);
+    if (open?.state !== "open" || open.head !== (await git(repo.path, ["rev-parse", "HEAD"])).trim()) return false;
+    runs.update(this.id, { pull: open.url, snapshot: was.snapshot, after: was.after, changed: was.changed, summary: was.summary });
+    if (!open.tested) await this.tryOwn(repo, open.url);
+    return true;
   }
 
   /** A live app stopped working. A restart comes first, since it's free; a model only if that isn't enough. */
@@ -270,10 +312,10 @@ export function start(req: RunRequest): Run {
   const planned = req.follows ? runs.get(req.follows) : undefined;
   if (req.follows && (!planned?.plan || !planned.summary || planned.repoId !== repo?.id)) throw new Error("That plan isn't there any more.");
   if (planned && req.thread && req.thread !== planned.thread) throw new Error("Open the chat with that plan first.");
-  const stages = req.back ? BACK : req.outage ? RECOVER : repo?.self && req.mode === "edit" ? [...PLAN.edit, "commit" as const] : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : req.mode === "ship" && repo?.checkCommand ? ["check" as const, ...PLAN.ship] : PLAN[req.mode];
+  const stages = req.back ? BACK : req.outage ? RECOVER : repo?.self && req.mode === "edit" ? [...PLAN.edit, "commit" as const, ...(TESTS && !req.auto ? ["test" as const] : [])] : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : req.mode === "ship" && repo?.checkCommand ? ["check" as const, ...PLAN.ship] : PLAN[req.mode];
   const run = runs.insert({
     ...blank(), thread: planned?.thread ?? req.thread, repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, auto: req.auto, plan: req.plan, follows: req.follows, resumes: req.resumes,
-    asked: { priority: req.priority, agents: req.agents, manual: req.manual, cap: req.cap, access: req.access, kind: req.kind, session: req.session, passwordOnly: req.passwordOnly, visitorAi: req.visitorAi, from: req.from, debug: req.debug, weaker: req.weaker },
+    asked: { priority: req.priority, agents: req.agents, manual: req.manual, cap: req.cap, access: req.access, kind: req.kind, session: req.session, passwordOnly: req.passwordOnly, visitorAi: req.visitorAi, from: req.from, debug: req.debug, weaker: req.weaker, games: req.games },
     stages, services: req.back ? [req.back.host] : repo && stages.includes("live") ? servicesOf(repo) : undefined,
   });
   const abort = new AbortController();

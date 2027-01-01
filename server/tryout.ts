@@ -89,25 +89,57 @@ function layout(): Layout {
     }
     return by && { by, x: at[0][0], y: at[0][1] };
   };
-  /** What a stranger sees at once and whoever wrote it doesn't: buttons side by side of different heights or at different heights, and one left over on a line of its own. */
+  /** What a stranger sees at once and whoever wrote it doesn't: controls side by side of different heights or at different heights, and one left over on a line of its own. */
   const uneven: string[] = [];
-  const labelled = (e: Element) => (e.ariaLabel || (e as HTMLElement).innerText || "").trim().replace(/\s+/g, " ").slice(0, 40);
+  const CONTROL = "button, a[href], [role=button], input:not([type=checkbox], [type=radio], [type=range], [type=hidden], [type=file]), select";
+  const labelled = (e: Element) => (e.ariaLabel || (e.matches("select") ? (e as HTMLSelectElement).selectedOptions[0]?.label : (e as HTMLElement).innerText || (e as HTMLInputElement).placeholder) || e.tagName.toLowerCase()).trim().replace(/\s+/g, " ").slice(0, 40);
   const solid = (e: Element) => { const s = style(e); return parseFloat(s.borderTopWidth) > 0 && s.borderTopStyle !== "none" || !/^rgba\(.*, 0\)$|transparent|\/ 0\)$/.test(s.backgroundColor) || s.backgroundImage !== "none"; };
-  for (const row of new Set([...document.querySelectorAll("button, a[href], [role=button]")].map((e) => e.parentElement!))) {
-    if (uneven.length > 2 || !inSight(row) || !/flex|grid/.test(style(row).display)) continue;
-    const items = [...row.children].map((e) => ({ e, box: e.getBoundingClientRect() })).filter(({ e, box }) => e.matches("button, a[href], [role=button], input:not([type=checkbox], [type=radio], [type=range], [type=hidden]), select") && box.width > 8 && box.height > 8 && box.height < 90 && style(e).position !== "absolute" && style(e).visibility !== "hidden" && solid(e));
-    if (items.length < 2) continue;
-    const said = items.map(({ e }) => `“${labelled(e) || (e as HTMLInputElement).placeholder || e.tagName.toLowerCase()}”`).slice(0, 5).join(", ");
-    const lines: (typeof items)[] = [];
+  const across = (e: Element) => { const s = style(e); return s.display === "contents" || (/flex/.test(s.display) && !/column/.test(s.flexDirection)); };
+  const shown = (e: Element) => style(e).visibility !== "hidden" && !/absolute|fixed/.test(style(e).position);
+  interface Item { e: Element; box: DOMRect }
+  /** Items on the same line, from the top down. */
+  const linesOf = (items: Item[]) => {
+    const lines: Item[][] = [];
     for (const i of items) {
       const line = lines.find((l) => { const o = l[0].box; return Math.min(o.bottom, i.box.bottom) - Math.max(o.top, i.box.top) > Math.min(o.height, i.box.height) / 2; });
       if (line) line.push(i); else lines.push([i]);
     }
-    const off = (of: (b: DOMRect) => number) => lines.some((l) => Math.max(...l.map((i) => of(i.box))) - Math.min(...l.map((i) => of(i.box))) > 3);
-    const last = lines.at(-1)!;
+    return lines.sort((a, b) => a[0].box.top - b[0].box.top);
+  };
+  /** Wrappers counted as part of the row they're in, so they aren't looked at by themselves as well. */
+  const counted = new Set<Element>();
+  /** What a person takes for the controls of a row, whatever they're wrapped in: a menu in a span, or a few choices that look like one control. */
+  const itemsIn = (row: Element, deep = 0): Item[] => [...row.children].flatMap((e): Item[] => {
+    const box = e.getBoundingClientRect();
+    if (!shown(e)) return [];
+    if (e.matches(CONTROL)) return box.width > 8 && box.height > 8 && box.height < 90 && solid(e) ? [{ e, box }] : [];
+    const inside = [...e.querySelectorAll(CONTROL)].filter((c) => shown(c) && c.getBoundingClientRect().height > 8);
+    if (!inside.length || inside.length > 8 || deep > 2 || box.height >= 90) return [];
+    // Words of its own make it more than a wrapper, such as a name above its field.
+    const words = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+    for (let w = words.nextNode(); w; w = words.nextNode()) if (w.textContent!.trim() && !w.parentElement!.closest(CONTROL)) return [];
+    if (solid(e)) return inside.length > 1 && box.height - Math.max(...inside.map((c) => c.getBoundingClientRect().height)) <= 12 ? [{ e, box }] : [];
+    if (inside.length > 1 && !across(e)) return [];
+    const items = itemsIn(e, deep + 1);
+    if (linesOf(items).length > 1) return []; // it has lines of its own
+    counted.add(e);
+    return items;
+  });
+  const rows = new Set([...document.querySelectorAll(CONTROL)].flatMap((e) => parents(e).slice(0, 4)).filter((e) => /flex|grid/.test(style(e).display)));
+  // The outer ones first, since those say what's really side by side.
+  for (const row of [...rows].sort((a, b) => parents(a).length - parents(b).length)) {
+    if (uneven.length > 2 || counted.has(row) || !inSight(row)) continue;
+    // Things in a column are under each other on purpose, so the rows in it are looked at one by one.
+    const column = !across(row) && (/flex/.test(style(row).display) || !/ /.test(style(row).gridTemplateColumns));
+    const items = itemsIn(row, column ? 3 : 0);
+    if (items.length < 2) continue;
+    const said = items.map(({ e }) => `“${labelled(e)}”`).slice(0, 5).join(", ");
+    const lines = linesOf(items), last = lines.at(-1)!;
+    const off = (of: (b: DOMRect) => number, all = lines) => all.some((l) => Math.max(...l.map((i) => of(i.box))) - Math.min(...l.map((i) => of(i.box))) > 3);
+    const alone = lines.length > 1 && last.length === 1 && lines[0].length > 1 && items.length < 7 && last[0].box.width < row.clientWidth * 0.8;
     if (off((b) => b.height)) uneven.push(`${said} stand side by side but aren't equally tall.`);
     else if (off((b) => b.top)) uneven.push(`${said} stand side by side but not on one line.`);
-    else if (lines.length > 1 && last.length === 1 && lines[0].length > 1 && items.length < 7 && last[0].box.width < row.clientWidth * 0.8) uneven.push(`${said} don't fit on one line, and the last is left alone below. Give them equal columns, or stack them all.`);
+    else if (alone) uneven.push(`${said} don't fit on one line, and the last is left alone below${off((b) => b.height, [items]) ? ", at another height" : ""}. Give them equal columns, or stack them all.`);
   }
   const open = [...document.querySelectorAll("dialog[open], [aria-modal=true]")].find((e) => e.getBoundingClientRect().width);
   const covered: Covered[] = [];
@@ -152,12 +184,14 @@ export async function layoutOf(page: Page, touch: boolean, press = true): Promis
 /** Runs in the page: messages that announce a problem. */
 const alerts = () => [...document.querySelectorAll<HTMLElement>("[role=alert], [aria-live=assertive], [data-sonner-toast][data-type=error]")].filter((e) => e.offsetParent).map((e) => e.innerText.trim().replace(/\s+/g, " ").slice(0, 300)).filter(Boolean);
 
-export async function openBrowser(): Promise<Browser | null> {
+/** Without a limit a game shows how fast it really is. A hidden Chrome otherwise draws 60 times a second and never more. */
+const UNLIMITED = ["--disable-frame-rate-limit", "--disable-gpu-vsync"];
+export async function openBrowser({ unlimited = false } = {}): Promise<Browser | null> {
   const { chromium } = await import("playwright-core");
   const system = ["/usr/bin/chromium", "/usr/bin/chromium-browser", "/snap/bin/chromium"].filter((f) => existsSync(f));
   // The browser people already have, in a window nobody sees and with none of their own data.
   for (const how of [{ channel: "chrome" }, { channel: "msedge" }, {}, ...system.map((executablePath) => ({ executablePath }))]) {
-    const browser = await chromium.launch({ ...how, headless: true }).catch(() => null);
+    const browser = await chromium.launch({ ...how, headless: true, ...(unlimited && { args: UNLIMITED }) }).catch(() => null);
     if (browser) return browser;
   }
   return null;

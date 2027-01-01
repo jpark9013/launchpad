@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import type { Drawn } from "@/common/perf-meter";
 
 /** The light and the sky. Pick one per level and pass changes: { ...LIGHT.day, fog: [30, 160] }. */
 export interface Light {
@@ -53,6 +54,8 @@ export class Stage {
   private environment: THREE.WebGLRenderTarget | null = null;
   private watch: ResizeObserver;
   private shaded = -Infinity;
+  /** What the last frame took, for the performance display. It counts one that drew the shadows again, as those cost the most. */
+  readonly drawn: Required<Drawn> = { calls: 0, triangles: 0, detail: 1, width: 0, height: 0 };
   /** Set when the picture has to be drawn again although nothing moves. */
   stale = true;
 
@@ -99,7 +102,7 @@ export class Stage {
 
   /** Detail from 0 (a slow phone) to 1. */
   setQuality(level: number) {
-    this.quality = level;
+    this.quality = this.drawn.detail = level;
     this.shaded = -Infinity;
     const size = level > 0.7 ? 2048 : 1024, { shadow } = this.sun;
     this.sun.castShadow = level > 0.2;
@@ -116,7 +119,9 @@ export class Stage {
     this.sun.target.position.set(snap(centre.x), snap(centre.y), snap(centre.z));
     this.sun.position.copy(this.sun.target.position).addScaledVector(this.dir, 120);
     this.sky.position.copy(this.camera.position);
+    const { info, shadowMap } = this.renderer, whole = shadowMap.needsUpdate || !this.sun.castShadow;
     this.renderer.render(this.scene, this.camera);
+    if (whole) (this.drawn.calls = info.render.calls, this.drawn.triangles = info.render.triangles);
   }
 
   private resize() {
@@ -124,6 +129,7 @@ export class Stage {
     this.stale = true;
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2, Math.max(0.75, Math.sqrt(POINTS / (w * h)))) * (0.6 + 0.4 * this.quality));
     this.renderer.setSize(w, h, false);
+    (this.drawn.width = this.canvas.width, this.drawn.height = this.canvas.height);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }

@@ -28,6 +28,8 @@ export class Strafer {
   /** The middle of the body, now and one step ago. */
   readonly at = new THREE.Vector3();
   readonly was = new THREE.Vector3();
+  /** Where the feet are. Read it, and copy it before changing it. */
+  readonly feet = new THREE.Vector3();
   readonly velocity = new THREE.Vector3();
   grounded = false;
   /** Which way the ramp it's sliding on faces. Only meaningful while `surfing`. */
@@ -48,11 +50,10 @@ export class Strafer {
     this.shape = new RAPIER.Capsule(is.height / 2 - is.radius, is.radius);
     this.place(feet);
   }
-  get feet() { return new THREE.Vector3(this.at.x, this.at.y - this.is.height / 2, this.at.z); }
   /** Speed over the ground, which is the one that counts. */
   get speed() { return Math.hypot(this.velocity.x, this.velocity.z); }
   place(feet: Vec, velocity: Vec = { x: 0, y: 0, z: 0 }) {
-    (this.at.set(feet.x, feet.y + this.is.height / 2 + SKIN, feet.z), this.was.copy(this.at), this.velocity.copy(velocity));
+    (this.at.set(feet.x, feet.y + this.is.height / 2 + SKIN, feet.z), this.was.copy(this.at), this.velocity.copy(velocity), this.feet.set(feet.x, feet.y + SKIN, feet.z));
     this.grounded = this.surfing = this.jumped = false;
   }
 
@@ -76,6 +77,7 @@ export class Strafer {
     this.slide(seconds);
     if (!this.grounded) v.y -= half;
     this.feel();
+    this.feet.set(this.at.x, this.at.y - is.height / 2, this.at.z);
   }
 
   private add(x: number, z: number, top: number, most: number, size: number) {

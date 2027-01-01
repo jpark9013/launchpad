@@ -1,4 +1,4 @@
-import { ClipboardList, Database, GitFork, GitPullRequest, Hammer, MessageSquare, MousePointerClick, Plane, Rocket, ShieldCheck, Users } from "lucide-react";
+import { ClipboardList, Database, FlaskConical, GitFork, GitPullRequest, Hammer, MessageSquare, MousePointerClick, Plane, Rocket, ShieldCheck, Users } from "lucide-react";
 import type { Repo, Run } from "../server/types.ts";
 import { GitHubMark, VercelMark } from "./bits.tsx";
 import { lineOf, passedOf, servicesOf, stepsOf, type StepState } from "./steps.ts";
@@ -23,6 +23,7 @@ const ICONS = {
   "Try it": MousePointerClick,
   GitHub: GitHubMark,
   "Pull request": GitPullRequest,
+  "Full tests": FlaskConical,
   Neon: Database,
   Vercel: VercelMark,
   "Fly.io": Plane,

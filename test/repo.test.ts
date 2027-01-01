@@ -18,7 +18,8 @@ import { planApp, slugify } from "../server/triage.ts";
 import type { Instruction, Run } from "../server/types.ts";
 import { vault } from "../server/vault.ts";
 import endpoint from "../templates/endpoint/api/[step].mjs";
-import { kept, split, USUAL } from "../web/split.ts";
+import { PerfMeter, readingOf } from "../library/perf-meter/index.ts";
+import { chatWidth, kept, split, USUAL } from "../web/split.ts";
 import { gitRepo, put, repo, sh, tmp } from "./helpers.ts";
 
 test("undo restores edited, deleted and new files, and leaves the user's own changes and index alone", async () => {
@@ -258,8 +259,16 @@ test("the line between chat and app leaves room for both, whatever was kept", ()
   expect(split(1, 100).share).toBe(0.78);
   // A smaller window moves the line, and going back to the big one finds it where it was.
   expect(split(0.7, 50).share).toBeCloseTo(0.56);
-  // Too narrow for both, or not measured yet: it stays put.
-  for (const room of [40, 0, NaN]) expect(split(0.9, room)).toEqual({ share: 20 / 42, min: 20 / 42, max: 20 / 42 });
+  // Too narrow for both: it stays put, and the chat keeps 20rem, or its model menu gets too narrow to read. 35.7 is a 1024px window with huge text.
+  for (const room of [40, 35.7]) {
+    const { share, min, max } = split(0.9, room);
+    expect(share * room).toBeCloseTo(20);
+    expect([min, max]).toEqual([share, share]);
+  }
+  // Not measured yet.
+  for (const room of [0, NaN]) expect(split(0.9, room)).toEqual({ share: 20 / 42, min: 20 / 42, max: 20 / 42 });
+  // What's drawn holds to the same limits by itself, from the share that was kept.
+  expect(chatWidth(0.5)).toBe("clamp(20rem, 50%, max(20rem, 100% - 22rem))");
 });
 
 test("work done while its pull request was merged goes on from the new main", async () => {
@@ -285,6 +294,31 @@ test("nothing in Launchpad's own source stops an edit to it from being sent", as
   expect(scanFiles(root, await trackedAndNew(root)).map((f) => `${f.file}:${f.line} ${f.what}`)).toEqual([]);
 });
 
+test("a performance reading tells the average from the stutter, and what the work alone would allow", () => {
+  const read = readingOf([...Array<number>(99).fill(8), 40], Array<number>(100).fill(2.5));
+  expect(read).toMatchObject({ low: 25, work: 2.5, could: 400 });
+  expect(read.fps).toBeCloseTo(1000 / 8.32, 5);
+  expect(readingOf([], [])).toEqual({ fps: 0, low: 0, work: 0, could: 0 });
+});
+test("the performance meter keeps only so many frames, leaves out time away, and does nothing while it's off", () => {
+  const meter = new PerfMeter(4);
+  const frame = (at: number, work: number) => { meter.begin(at); meter.begin(at + 1); meter.end(at + work); };
+  (frame(0, 5), frame(10, 5));
+  expect(meter.read()).toEqual({ fps: 0, low: 0, work: 0, could: 0 });
+  meter.on = true;
+  for (let i = 0; i < 4; i++) frame(i * 50, 20);
+  for (let i = 1; i < 6; i++) frame(150 + i * 10, 2);
+  expect(meter.read()).toMatchObject({ fps: 100, work: 2, could: 500 });
+  // A pause isn't a slow frame.
+  (frame(9000, 2), frame(9010, 2));
+  expect(meter.read().low).toBe(100);
+  expect(meter.read(15).fps).toBe(100);
+  meter.end(9999);
+  expect(meter.read().work).toBe(2);
+  meter.on = false;
+  (frame(9020, 900), (meter.on = true));
+  expect(meter.read().fps).toBe(0);
+});
 test("the debugging preset asks for the cause and checks security", () => {
   const debug = PRESETS.find((p) => p.id === "debugging")!;
   expect(debug.for).toBe("debug");

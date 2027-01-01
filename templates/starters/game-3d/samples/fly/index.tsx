@@ -140,6 +140,7 @@ export const game: Game<Hud> = {
           const m = new THREE.Mesh(g, ground);
           (m.receiveShadow = true, all.add(m));
           TREES.forEach((id, i) => { const mine = world.trees(x, z, SIZE).filter((_, n) => n % TREES.length === i); if (mine.length) { const t = art.many(id, mine); ((t.name = "trees"), all.add(t)); } });
+          all.traverse((o) => { o.matrixAutoUpdate = false; }); // it never moves, and there are hundreds
           root.add(all);
         }
         land.set(`${x},${z}`, g ? all : null);

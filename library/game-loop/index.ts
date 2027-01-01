@@ -3,11 +3,9 @@ const LONGEST = 0.1;
 /** Quality is judged on the average frame over this many seconds. */
 const WINDOW = 2;
 /** Average frame times, as parts of the one aimed for. The gap between them keeps a borderline scene where it is. */
-const SLOW = 60 / 48;
+const SLOW = 60 / 50; // under 100 on a 120 Hz screen
 const FAST = 60 / 55;
 const CHANGE = 0.25;
-/** Below this, detail is worth more than going past 60 frames a second. */
-const PLAIN = 0.5;
 /** Fast windows in a row before detail goes up. Doubles, up to the most, each time going up turns out too much. */
 const WAIT = 2;
 const MOST_WAIT = 32;
@@ -37,7 +35,7 @@ export function advance(t: Timing, seconds: number, hz: number, fps = 60): Timin
   const next = { ...t, steps, alpha: Math.max(0, due - steps), time: t.time + passed, frames: t.frames + 1 };
   if (next.time < WINDOW) return next;
 
-  const aim = 1 / (t.level > PLAIN ? fps : Math.min(fps, 60)), average = next.time / next.frames;
+  const aim = 1 / fps, average = next.time / next.frames;
   next.time = next.frames = 0;
   next.fast = average < aim * FAST ? t.fast + 1 : 0;
   if (average > aim * SLOW && t.level > 0) {

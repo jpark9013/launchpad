@@ -67,7 +67,7 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
             <span className="min-w-0 truncate text-soft" title={gitLine(repo)}>{gitLine(repo)}</span>
           </div>
         </div>
-        <div className="ml-auto flex flex-wrap items-center gap-2 max-sm:w-full">
+        <div className="ml-auto flex flex-wrap items-center gap-2 max-sm:w-full max-sm:gap-1">
           <span className="flex max-sm:-ml-2.5">
             <button className="tool max-sm:hidden" aria-label="Open beside other chats" title="Open beside other chats" onClick={() => go(chatsWith(id))}><Columns2 className="size-4" /></button>
             {!WEB && <><button className="tool" aria-label="Show the folder" title="Show the folder" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "finder" }))}><FolderOpen className="size-4" /></button>
@@ -78,7 +78,7 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
             {(repo.lives?.length ?? 0) > 1 && !repo.paused?.length && <button disabled={busy || repo.busy} title={`Puts the version from ${ago(repo.lives![1].at)} back online, with its code. You can switch forward again under Deploy.`} onClick={() => void back()}><Undo2 className="size-4" /> Go back a version</button>}
           </PowerButtons>
           {down && <button className="btn" disabled={busy} title="Deploys the folder as it is now, reads the log if it fails, and fixes the cause" onClick={() => void ship(true)}><Bug className="size-4" /> <span className="max-sm:sr-only">Debug</span></button>}
-          <button className="btn-go px-5 max-sm:ml-auto" disabled={busy || repo.busy || !s?.isGit} title="Commit, push to GitHub and put it online" onClick={() => void ship()}><Rocket className="size-4" /> Ship{waiting(repo) > 0 && <span className="rounded bg-go-ink px-1.5 text-sm text-go" aria-label={`${waiting(repo)} waiting`}>{waiting(repo)}</span>}</button>
+          <button className="btn-go sm:px-5 max-sm:ml-auto" disabled={busy || repo.busy || !s?.isGit} title="Commit, push to GitHub and put it online" onClick={() => void ship()}><Rocket className="size-4" /> Ship{waiting(repo) > 0 && <span className="rounded bg-go-ink px-1.5 text-sm text-go" aria-label={`${waiting(repo)} waiting`}>{waiting(repo)}</span>}</button>
         </div>
         {(error || s?.problem) && <div className="w-full space-y-1"><Err>{error}</Err>{s?.problem && <p className="text-bad">{s.problem}</p>}</div>}
         {faults.length > 0 && (
@@ -145,7 +145,7 @@ export function Chat(props: ChatProps) {
   useEffect(() => void selected.current?.scrollIntoView({ inline: "nearest", block: "nearest" }), [tabs.current]);
   return (
     <>
-      <div className="flex shrink-0 items-center gap-1 border-b border-line px-3">
+      <div className="tight flex shrink-0 items-center gap-1 border-b border-line px-3">
         <div className="flex min-w-0 overflow-x-auto" role="group" aria-label="Chats in this app">
           {tabs.open.map((id) => (
             <div key={id} className={`flex shrink-0 items-center border-b-2 ${id === tabs.current ? "border-ink font-medium" : "border-transparent text-soft"}`}>
@@ -158,7 +158,7 @@ export function Chat(props: ChatProps) {
             </div>
           ))}
         </div>
-        <button className="tool shrink-0" title="New chat" aria-label="New chat" onClick={() => choose(crypto.randomUUID())}><Plus className="size-4" /></button>
+        <button className="tool" title="New chat" aria-label="New chat" onClick={() => choose(crypto.randomUUID())}><Plus className="size-4" /></button>
         {hidden.length > 0 && <select className="pick ml-auto max-w-32" aria-label="Reopen chat" value="" onChange={(e) => choose(e.target.value)}>
           <option value="" disabled>History ({hidden.length})</option>
           {hidden.map((c) => <option key={c.thread} value={c.thread}>{c.title || "Earlier chat"}</option>)}
@@ -278,23 +278,23 @@ function Secrets({ repo, names, again }: { repo: LiveRepo; names: string[]; agai
           {wanted.map((w) => (
             <li key={w.name} className="flex min-h-12 items-center gap-3 px-4 py-2">
               <span className="min-w-0 flex-1"><span className="font-mono text-sm break-all">{w.name}</span><span className="mt-0.5 block text-sm text-soft">Missing. {w.why}</span></span>
-              <button className="link" aria-label={`Add ${w.name}`} onClick={() => (setName(w.name), box.current?.focus())}>Add</button>
+              <button className="btn-link" aria-label={`Add ${w.name}`} onClick={() => (setName(w.name), box.current?.focus())}>Add</button>
             </li>
           ))}
         </ul>
       )}
-      <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => (e.preventDefault(), void act(async () => (await api("PUT", `/api/repos/${repo.id}/secrets/${encodeURIComponent(name)}`, { value }), setName(""), setValue(""), await again())))}>
-        <label className="min-w-0 flex-1 basis-48 font-medium">Name<input className="field mt-1 font-mono text-sm font-normal" value={name} onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"))} placeholder="API_KEY" autoComplete="off" /></label>
-        <label className="min-w-0 flex-1 basis-48 font-medium">Value<input ref={box} className="field mt-1 font-normal" type="password" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" /></label>
+      <div className="@container"><form className="ask" onSubmit={(e) => (e.preventDefault(), void act(async () => (await api("PUT", `/api/repos/${repo.id}/secrets/${encodeURIComponent(name)}`, { value }), setName(""), setValue(""), await again())))}>
+        <label>Name<input className="field mt-1 font-mono text-sm font-normal" value={name} onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, "_"))} placeholder="API_KEY" autoComplete="off" /></label>
+        <label>Value<input ref={box} className="field mt-1 font-normal" type="password" value={value} onChange={(e) => setValue(e.target.value)} autoComplete="off" /></label>
         <button className="btn" disabled={busy || !name || !value}>Save secret</button>
-      </form>
+      </form></div>
       <Err>{error}</Err>
       {names.length > 0 ? (
         <ul aria-label="Saved" className="divide-y divide-line rounded-lg border border-line bg-panel">
           {names.map((n) => (
             <li key={n} className="flex min-h-12 items-center gap-3 px-4">
               <span className="min-w-0 flex-1 truncate font-mono text-sm">{n}</span>
-              {MANAGED.has(n) && repo.template ? <span className="text-sm text-soft">Managed by Launchpad</span> : <button className="link" aria-label={`Delete ${n}`} disabled={busy} onClick={() => confirm(`Delete ${n}? The live app loses it on the next deploy.`) && void act(async () => (await api("DELETE", `/api/repos/${repo.id}/secrets/${n}`), await again()))}>Delete</button>}
+              {MANAGED.has(n) && repo.template ? <span className="text-sm text-soft">Managed by Launchpad</span> : <button className="btn-link" aria-label={`Delete ${n}`} disabled={busy} onClick={() => confirm(`Delete ${n}? The live app loses it on the next deploy.`) && void act(async () => (await api("DELETE", `/api/repos/${repo.id}/secrets/${n}`), await again()))}>Delete</button>}
             </li>
           ))}
         </ul>

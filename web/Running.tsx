@@ -56,7 +56,7 @@ function Going({ run, usage, again }: { run: Going["runs"][number]; usage?: Usag
         {run.cost > 0 && <span>{money(run.cost)}</span>}
       </p>
       {usage && (fullest ? <Meter name={`${usage.label}: ${fullest.name}`} percent={fullest.used} detail={resets(fullest)} /> : <p className="text-sm text-soft">{usage.label}: {money(usage.spent ?? 0)} this month, no limit to show</p>)}
-      {run.mode !== "ship" && (open ? <Steer run={run} onChange={again} /> : <button className="link min-h-9 text-sm font-medium" onClick={() => setOpen(true)}>Add to it or edit it{run.notes?.some((n) => !n.read) ? ` (${run.notes.filter((n) => !n.read).length} not read yet)` : ""}</button>)}
+      {run.mode !== "ship" && (open ? <Steer run={run} onChange={again} /> : <button className="btn-link text-sm font-medium" onClick={() => setOpen(true)}>Add to it or edit it{run.notes?.some((n) => !n.read) ? ` (${run.notes.filter((n) => !n.read).length} not read yet)` : ""}</button>)}
     </li>
   );
 }
@@ -107,7 +107,7 @@ function Ai({ u, again }: { u: Usage; again: () => Promise<void> }) {
               <input className="field max-w-36" inputMode="decimal" autoFocus aria-label={`Monthly budget for ${u.label}, in dollars`} placeholder="Dollars" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ""))} />
               <button className="btn" disabled={busy}>Save</button><button type="button" className="btn" onClick={() => setEditing(false)}>Cancel</button>
             </form>
-          ) : <button className="link min-h-9 text-sm" onClick={() => setEditing(true)}>{u.budget ? "Change the budget" : "Set a monthly budget"}</button>}
+          ) : <button className="btn-link text-sm" onClick={() => setEditing(true)}>{u.budget ? "Change the budget" : "Set a monthly budget"}</button>}
         </>
       )}
       <Err>{error}</Err>
