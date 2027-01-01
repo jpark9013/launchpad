@@ -259,8 +259,14 @@ test("the line between chat and app leaves room for both, whatever was kept", ()
   expect(split(1, 100).share).toBe(0.78);
   // A smaller window moves the line, and going back to the big one finds it where it was.
   expect(split(0.7, 50).share).toBeCloseTo(0.56);
-  // Too narrow for both, or not measured yet: it stays put.
-  for (const room of [40, 0, NaN]) expect(split(0.9, room)).toEqual({ share: 20 / 42, min: 20 / 42, max: 20 / 42 });
+  // Too narrow for both: it stays put, and the chat keeps 20rem, or its model menu gets too narrow to read. 35.7 is a 1024px window with huge text.
+  for (const room of [40, 35.7]) {
+    const { share, min, max } = split(0.9, room);
+    expect(share * room).toBeCloseTo(20);
+    expect([min, max]).toEqual([share, share]);
+  }
+  // Not measured yet.
+  for (const room of [0, NaN]) expect(split(0.9, room)).toEqual({ share: 20 / 42, min: 20 / 42, max: 20 / 42 });
 });
 
 test("work done while its pull request was merged goes on from the new main", async () => {

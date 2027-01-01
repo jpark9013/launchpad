@@ -86,7 +86,7 @@ export function Instructions({ value, save, presets }: { value: Instruction[]; s
       )}
       <div className={`@container ${list.length ? "mt-3" : ""}`}><div className="actions">
         <button type="button" className="btn" disabled={list.length >= MOST} onClick={() => add({ id: crypto.randomUUID().slice(0, 8), title: "", text: "", on: true })}><Plus className="size-4" /> Add instructions</button>
-        {!list.some((i) => i.for === "debug") && list.length < MOST && !presets && <button type="button" className="btn" title="Only agents that look into what's broken follow these" onClick={() => add({ id: crypto.randomUUID().slice(0, 8), title: "Debugging", text: "", on: true, for: "debug" })}><Bug className="size-4" /> Add debugging instructions</button>}
+        {!list.some((i) => i.for === "debug") && list.length < MOST && !presets && <button type="button" className="btn whitespace-normal" title="Only agents that look into what's broken follow these" onClick={() => add({ id: crypto.randomUUID().slice(0, 8), title: "Debugging", text: "", on: true, for: "debug" })}><Bug className="size-4" /> Add debugging instructions</button>}
         {presets && list.length < MOST && PRESETS.some((p) => !has(list, p)) && <details className="group"><summary className="btn-link list-none">Add a preset <ChevronDown className="size-4 group-open:rotate-180" /></summary><div className="flex flex-wrap gap-2">{PRESETS.filter((p) => !has(list, p)).map((p) => <button key={p.id} type="button" className="btn" onClick={() => add(p)}>Add "{p.title}"</button>)}</div></details>}
         <span role="status" className="text-soft">{state === "saving" ? "Saving…" : state === "saved" ? "Saved" : ""}</span>
       </div></div>

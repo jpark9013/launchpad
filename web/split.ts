@@ -12,8 +12,8 @@ export function kept(text: string | null) {
 
 /** The share the chat gets out of `room`, the whole width in rem, and how far the line can go either way. */
 export function split(wanted: number, room: number) {
-  // Without room for both, each gives up its part and the line stays put.
-  const tight = CHAT / (CHAT + APP);
+  // Without room for both, the chat keeps what its prompt box needs, the app has the rest, and the line stays put.
+  const tight = CHAT / (room > CHAT ? Math.min(room, CHAT + APP) : CHAT + APP);
   const [min, max] = room > CHAT + APP ? [CHAT / room, 1 - APP / room] : [tight, tight];
   return { share: Math.min(max, Math.max(min, wanted)), min, max };
 }

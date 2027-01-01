@@ -205,9 +205,9 @@ test("everything under a prompt box stays on one row and equally tall, at every 
           const box = bar.getBoundingClientRect(), name = bar.querySelector("select")!;
           return { tall: new Set(all.map((b) => round(b.height))).size, lines: new Set(all.map((b) => round(b.top + b.height / 2))).size, inside: all.every((b) => b.left >= box.left && b.right <= box.right + 0.5), menu: name.clientWidth, unit: parseFloat(getComputedStyle(document.documentElement).fontSize) };
         });
-        // Wide enough to read "Auto" next to its arrow.
-        expect(row, `${to} with ${model} at ${width}, ${size}`).toMatchObject({ tall: 1, lines: 1, inside: true });
-        expect(row.menu / row.unit, `${to} at ${width}, ${size}`).toBeGreaterThan(4.4);
+        // Wide enough to read "Auto" next to its arrow. Soft, so that one run names every size that's wrong and they're fixed together.
+        expect.soft(row, `${to} with ${model} at ${width}, ${size}`).toMatchObject({ tall: 1, lines: 1, inside: true });
+        expect.soft(row.menu / row.unit, `${to} with ${model} at ${width}, ${size}`).toBeGreaterThan(4.4);
       }
     }
     for (const name of to === "/new" ? [] : ["Build", "Plan", "Ask"]) expect(await page.getByRole("button", { name, exact: true }).count()).toBe(1);
