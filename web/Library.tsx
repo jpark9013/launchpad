@@ -14,7 +14,7 @@ export function Library() {
     <Section title="Common library" note="Reusable code for your apps. Select a piece to see what it does and where it’s used.">
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <input className="field min-w-0 flex-1 basis-44" type="search" aria-label="Search library" placeholder="Search by piece or app" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <label className="flex min-h-9 items-center gap-2"><input type="checkbox" className="size-4 accent-ink" checked={used} onChange={(e) => setUsed(e.target.checked)} />In use</label>
+        <label className="flex min-h-(--tall) items-center gap-2"><input type="checkbox" className="size-4 accent-ink" checked={used} onChange={(e) => setUsed(e.target.checked)} />In use</label>
       </div>
       {found?.length ? (
         <ul className="divide-y divide-line rounded-lg border border-line bg-panel">
@@ -29,7 +29,7 @@ export function Library() {
           ))}
         </ul>
       ) : <p className="text-soft">{loadError || (data ? data.pieces.length ? "No matching pieces." : "Nothing here yet." : "Loading…")}</p>}
-      {!WEB && <button className="link mt-2 min-h-9" onClick={() => void act(() => api("POST", "/api/library/open"))}>Show the folder</button>}
+      {!WEB && <button className="btn-link mt-2" onClick={() => void act(() => api("POST", "/api/library/open"))}>Show the folder</button>}
       <Err>{error}</Err>
     </Section>
   );

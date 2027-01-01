@@ -6,11 +6,13 @@ import { runs } from "../db.ts";
 import { addCopy, changedSince, isIgnored, mergeCopies, removeCopy, snapshot } from "../git.ts";
 import { cloneDir } from "../platform.ts";
 import { joinPrompt, splitPrompt, workerPrompt } from "../prompts.ts";
+import { isSolid } from "../instructions.ts";
 import { shelve } from "../library.ts";
 import { placeFiles } from "../files.ts";
 import { noteFailure } from "../limits.ts";
 import { choose, shares, type Task } from "../router.ts";
 import { runSandboxed } from "../sandbox.ts";
+import { lendStarter } from "../scaffold.ts";
 import { redact } from "../scan.ts";
 import { lend } from "../skills.ts";
 import { toTask } from "../triage.ts";
@@ -64,6 +66,7 @@ export abstract class Team extends Base {
           placeFiles(dir, this.files());
           if (!repo.self) shelve(dir);
           lend(repo, dir);
+          if (this.req.games && isSolid(repo)) lendStarter(dir);
         }
       }
       const results = await Promise.all(members.map(async (m, i) => {

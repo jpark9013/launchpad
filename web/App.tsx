@@ -1,4 +1,5 @@
 import { notices, type RunSummary } from "../server/notices.ts";
+import type { GameUpdate } from "../server/types.ts";
 import { notify } from "./native.ts";
 import { Activity, Blocks, Columns2, FolderInput, Plus, Settings2, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -26,6 +27,8 @@ export interface State {
   own: LiveRepo | null;
   folders: string[];
   folderIcons: Record<string, string>;
+  /** Made earlier, and not yet brought up to what new games have. */
+  games: GameUpdate[];
   /** A fix Launchpad wrote for itself that waits to be looked at. */
   fix: string | null;
 }
@@ -75,7 +78,7 @@ export function App() {
       <nav className="flex flex-col border-line max-md:border-b md:sticky md:top-0 md:h-dvh md:border-r" aria-label="Repos">
         <div className="flex items-center gap-2.5 px-4 pt-4 pb-3">
           <img src="/icon.svg" alt="" className="size-7" />
-          <a href="#/" className="flex min-h-9 items-center text-lg font-semibold tracking-tight">Launchpad</a>
+          <a href="#/" className="flex min-h-(--tall) items-center text-lg font-semibold tracking-tight">Launchpad</a>
           <a href="#/settings" aria-current={page === "settings" ? "page" : undefined} className="tool ml-auto aria-[current=page]:bg-sunk" aria-label="Settings">
             <Settings2 className="size-4.5" />
           </a>
@@ -84,28 +87,28 @@ export function App() {
           <a href="#/new" className="btn-go w-full"><Plus className="size-4" /> New app</a>
           <ShipAll repos={all} onChange={state.reload} />
         </div>
-        <ul className="min-h-0 flex-1 overflow-y-auto px-2 max-md:flex max-md:gap-1 max-md:pb-3">
+        <ul className="tight min-h-0 flex-1 overflow-y-auto px-2 max-md:flex max-md:gap-1 max-md:pb-3">
           <li className="shrink-0">
-            <a href="#/marketplace" aria-current={page === "marketplace" ? "page" : undefined} className="flex min-h-9 items-center gap-2 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
+            <a href="#/marketplace" aria-current={page === "marketplace" ? "page" : undefined} className="item">
               <Blocks className="size-4 shrink-0" /> Marketplace
             </a>
           </li>
           <li className="shrink-0">
-            <a href="#/running" aria-current={page === "running" ? "page" : undefined} className="flex min-h-9 items-center gap-2 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
+            <a href="#/running" aria-current={page === "running" ? "page" : undefined} className="item">
               <Activity className="size-4 shrink-0" /> <span className="whitespace-nowrap">Running and limits</span>
               {going > 0 && <span className="ml-auto rounded bg-go px-1.5 text-sm font-semibold text-go-ink" aria-label={`${going} running`}>{going}</span>}
             </a>
           </li>
           {all.length > 1 && (
             <li className="shrink-0">
-              <a href={`#${chatsWith()}`} aria-current={page === "chats" ? "page" : undefined} className="flex min-h-9 items-center gap-2 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
+              <a href={`#${chatsWith()}`} aria-current={page === "chats" ? "page" : undefined} className="item">
                 <Columns2 className="size-4 shrink-0" /> <span className="whitespace-nowrap">Chats side by side</span>
               </a>
             </li>
           )}
           {s.own && (
             <li className="shrink-0">
-              <a href={`#/repo/${s.own.id}`} aria-current={at === s.own.id ? "page" : undefined} className="flex min-h-9 items-center gap-2 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium">
+              <a href={`#/repo/${s.own.id}`} aria-current={at === s.own.id ? "page" : undefined} className="item">
                 <Wrench className="size-4 shrink-0" /> <span className="flex-1 whitespace-nowrap">Edit Launchpad</span><Unsent id={s.own.id} /><Waiting n={waiting(s.own)} />
               </a>
             </li>

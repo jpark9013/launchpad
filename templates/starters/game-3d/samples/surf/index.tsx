@@ -1,14 +1,14 @@
 import * as THREE from "three";
 import { loadLocal, saveLocal } from "@/common/local-store";
-import type { Actor } from "@/engine/art";
 import { FirstPerson } from "@/engine/cameras";
 import { CLOUDS, clouds } from "@/engine/clouds";
 import type { Game } from "@/engine/game";
 import { LIGHT } from "@/engine/stage";
-import type { Box } from "./course";
+import { type Box, LEDGE } from "./course";
+import { type Does, Figure } from "./figure";
 import { clock, FIRST, type Hud, HudView } from "./hud";
 import { LEVELS } from "./levels";
-import { type Rider, Run, seeded } from "./sim";
+import { Run, seeded } from "./sim";
 
 const EYES = 1.62, RIDER = "arena/character-soldier";
 const UP = new THREE.Vector3(0, 1, 0);
@@ -29,6 +29,7 @@ export const game: Game<Hud> = {
     "In the air, hold left or right and turn the same way, smoothly. That bends your flight and makes you faster.",
     "Forward does nothing in the air, and back is a brake.",
     "Hold jump to hop again at once. Every moment on the ground costs speed.",
+    "Fly through the arches: a fall after one puts you on the ledge beside it, and its arrows throw you back onto the ramp.",
   ],
   levels: LEVELS,
   open: true,
@@ -47,20 +48,20 @@ export const game: Game<Hud> = {
     const top = course.line[0].at.y, sky = clouds(art, { seed: number, spread: 520, low: top - 90, high: top + 70, color: level.light === "night" ? 0x6f7fa8 : 0xffffff });
     (sky.position.copy(course.line[course.line.length >> 1].at).setY(0), root.add(sky));
 
-    const eye = new FirstPerson(stage.camera), from = new THREE.Vector3(), eyes = new THREE.Vector3();
+    const eye = new FirstPerson(stage.camera), at = new THREE.Vector3(), looks = new THREE.Vector3(), eyes = new THREE.Vector3();
     const facing = () => ((eye.yaw = me.heading), (eye.pitch = -0.12));
     facing();
-    const rivals = run.rivals.map(({ rider }) => person(rider));
+    const rivals = run.rivals.map(({ rider }) => ({ rider, figure: person() }));
     // Your best run, riding along as a pale figure.
-    const key = `best:${level.id}:${difficulty}`, kept = loadLocal<{ time: number; trace: number[]; splits: number[] } | null>(key, null), ghost = kept && !practice ? person(null) : null;
+    // A new number whenever the maps or what a trace holds change, or it would ride through thin air.
+    const key = `best2:${level.id}:${difficulty}`, kept = loadLocal<{ time: number; trace: number[]; splits: number[] } | null>(key, null), ghost = kept && !practice ? person(true) : null;
     const wind = sound.loop("wind", { volume: 0 });
     sound.music(level.light === "night" || level.tier === "extreme" ? "tense" : "drive");
     show({ ...FIRST, stages: course.rests.length - 1, racers: practice ? 1 : run.rivals.length + 1, practice, hint: level.about });
-    const centre = me.body.feet;
     let tick = 0, spark = 0, fastest = 0;
 
     return {
-      centre,
+      centre: me.body.at,
       tour: { at: course.line[Math.min(26, course.line.length - 1)].at, far: 46, high: 16 },
       step(seconds) {
         eye.shake.calm = settings.calm;
@@ -68,8 +69,7 @@ export const game: Game<Hud> = {
         // With a thumb on the stick the view turns along in the air, which is half of a good strafe.
         if (stick && !body.grounded && !body.surfing) eye.yaw -= input.move.x * 1.5 * seconds;
         const go = eye.heading({ x: input.move.x, y: body.grounded ? input.move.y : Math.min(0, input.move.y) });
-        run.step(seconds, { ...go, jump: input.held("jump"), save: input.pressed("save"), load: input.pressed("load"), restart: input.pressed("restart") });
-        centre.copy(body.at);
+        run.step(seconds, { ...go, yaw: eye.yaw, jump: input.held("jump"), save: input.pressed("save"), load: input.pressed("load"), restart: input.pressed("restart") });
         fastest = Math.max(fastest, body.speed);
         if (practice && input.pressed("save")) show({ say: "Spot kept" });
         else if (!practice && (input.pressed("save") || input.pressed("load"))) show({ say: "Spots are for practice runs" });
@@ -78,6 +78,7 @@ export const game: Game<Hud> = {
         for (const e of run.events) {
           if (e.type === "jump") sound.play("shooter-jump-a", { volume: 0.25 });
           if (e.type === "land") (eye.land(e.hard * 0.5), sound.play("shooter-land", { volume: Math.min(0.6, e.hard / 25) }));
+          if (e.type === "thrown") sound.play("whoosh-fast-medium", { volume: 0.4 });
           if (e.type === "gate") sound.play("whoosh-fast-medium", { volume: 0.6 });
           if (e.type === "fell") (show({ say: e.why }), sound.play("faller-1s-soft", { volume: 0.5 }));
           if (e.type === "back") (facing(), sound.play("swish-soft", { volume: 0.5 }));
@@ -96,7 +97,7 @@ export const game: Game<Hud> = {
             });
           }
         }
-        if (body.surfing && (spark += seconds * body.speed) > 1.6) (spark = 0, effects.burst(body.feet.addScaledVector(body.face, -0.1), { color: [edge, 0xffffff], count: 2, speed: 2.5, size: 0.07, life: 0.35, toward: body.face, spread: 0.7 }));
+        if (body.surfing && (spark += seconds * body.speed) > 1.6) (spark = 0, effects.burst(at.copy(body.feet).addScaledVector(body.face, -0.1), { color: [edge, 0xffffff], count: 2, speed: 2.5, size: 0.07, life: 0.35, toward: body.face, spread: 0.7 }));
         if (++tick % 4 === 0) show({ speed: Math.round(body.speed * 3.6), time: clock(run.time), place: run.place, gate: Math.round(me.section.gate * 3.6), ...(run.time > 7 ? { hint: "" } : {}) });
       },
       draw(alpha, seconds) {
@@ -104,34 +105,33 @@ export const game: Game<Hud> = {
         const { body } = me, over = body.surfing ? body.face.x * Math.cos(eye.yaw) - body.face.z * Math.sin(eye.yaw) : 0;
         eyes.lerpVectors(body.was, body.at, alpha).y += EYES - body.is.height / 2;
         eye.update(eyes, seconds, { side: over * 5, steps: false, fov: settings.calm ? 80 : 78 + Math.min(22, body.speed * 0.5) });
-        for (const r of rivals) {
-          const b = r.rider!.body, { object } = r.actor;
-          object.position.lerpVectors(b.was, b.at, alpha).y -= b.is.height / 2;
-          if (b.speed > 0.5) object.rotation.y = Math.atan2(b.velocity.x, b.velocity.z);
-          object.visible = !r.rider!.out && from.copy(object.position).distanceTo(eyes) > 1.6; // nobody wants to look at the inside of a head
-          pose(r.actor, b.grounded ? (b.speed > 0.5 ? "sprint" : "idle") : b.surfing ? "crouch" : "jump", seconds);
+        for (const { rider, figure } of rivals) {
+          const b = rider.body, turn = Math.atan2(Math.sin(rider.yaw - rider.yawWas), Math.cos(rider.yaw - rider.yawWas));
+          at.lerpVectors(b.was, b.at, alpha).y -= b.is.height / 2;
+          figure.object.visible = !rider.out && at.distanceTo(eyes) > 1.6; // nobody wants to look at the inside of a head
+          // They only run to get going. Past the finish they slide out.
+          const ground = rider.done !== null ? (b.speed > 1.5 ? "crouch" : "idle") : b.speed < 0.5 ? "idle" : rider.stage ? "walk" : "sprint";
+          figure.update(at, rider.yawWas + turn * alpha, b.surfing ? "ramp" : b.grounded ? "stand" : "air", b.face, ground, seconds);
         }
         if (ghost && kept) {
-          const at = run.time * 20, i = Math.floor(at) * 4, t = kept.trace, f = at % 1, { object } = ghost.actor;
-          object.visible = i + 7 < t.length;
-          if (object.visible) {
+          const time = run.time * 20, i = Math.floor(time) * 5, t = kept.trace, { object } = ghost;
+          if ((object.visible = i + 9 < t.length)) {
             // A fall is a jump back, not a flight.
-            const jump = Math.hypot(t[i + 4] - t[i], t[i + 5] - t[i + 1], t[i + 6] - t[i + 2]) > 6 ? 0 : f;
-            (object.position.set(t[i] + (t[i + 4] - t[i]) * jump, t[i + 1] + (t[i + 5] - t[i + 1]) * jump, t[i + 2] + (t[i + 6] - t[i + 2]) * jump), (object.rotation.y = t[i + 3] + Math.PI));
-            object.visible = from.copy(object.position).distanceTo(eyes) > 1.6;
-            pose(ghost.actor, "crouch", seconds);
+            const part = Math.hypot(t[i + 5] - t[i], t[i + 6] - t[i + 1], t[i + 7] - t[i + 2]) > 6 ? 0 : time % 1, turn = t[i + 8] - t[i + 3], how = t[i + 4], does: Does = how >= 2 ? "ramp" : how ? "air" : "stand";
+            at.set(t[i] + (t[i + 5] - t[i]) * part, t[i + 1] + (t[i + 6] - t[i + 1]) * part, t[i + 2] + (t[i + 7] - t[i + 2]) * part);
+            object.visible = at.distanceTo(eyes) > 1.6;
+            ghost.update(at, t[i + 3] + Math.atan2(Math.sin(turn), Math.cos(turn)) * part, does, looks.set(Math.sin(how - 2) * 0.8, 0.6, Math.cos(how - 2) * 0.8), "sprint", seconds);
           }
         }
       },
       dispose() { (wind.stop(), sound.music(null)); },
     };
 
-    function pose(a: Actor, name: string, seconds: number) { if (a.object.visible) (a.loop(name), a.update(seconds)); }
-    function person(rider: Rider | null) {
+    function person(pale = false) {
       const actor = art.actor(RIDER, { height: 1.8 });
-      if (!rider) actor.object.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) ((m.material = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3, depthWrite: false })), (m.castShadow = false)); });
+      if (pale) actor.object.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) ((m.material = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3, depthWrite: false })), (m.castShadow = false)); });
       root.add(actor.object);
-      return { rider, actor };
+      return new Figure(actor);
     }
 
     /* ---------- The map ---------- */
@@ -168,12 +168,20 @@ export const game: Game<Hud> = {
         (m.castShadow = m.receiveShadow = true, m.computeBoundingSphere());
         return m;
       };
-      const of = (...kinds: Box["kind"][]) => course.boxes.filter((b) => kinds.includes(b.kind)), flat = of("rest", "stone");
+      const of = (...kinds: Box["kind"][]) => course.boxes.filter((b) => kinds.includes(b.kind)), flat = of("rest", "stone", "ledge");
       return [
-        many(of("pier"), pale), many(of("gate"), edge), many(flat, edge),
+        many(of("pier"), pale), many(of("gate"), edge), many(of("arch"), stand), many(flat, edge), arrows(),
         // The part to land on, with the rim showing around it.
         many(flat, stand, (b) => { const rim = b.kind === "rest" ? 0.5 : 0.24; return { size: new THREE.Vector3(b.size.x - rim, 0.06, b.size.z - rim), up: b.size.y / 2 }; }),
       ];
+    }
+    /** What throws you back onto the ramp, at the front of every ledge. */
+    function arrows() {
+      const shape = new THREE.Shape([[-1, 0], [0, 0.7], [1, 0], [1, 0.4], [0, 1.1], [-1, 0.4]].map(([x, y]) => new THREE.Vector2(x, y))), ledges = course.rests.filter((r) => r.push), m = new THREE.Matrix4(), p = new THREE.Vector3();
+      const all = new THREE.InstancedMesh(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ color: edge, emissive: edge, emissiveIntensity: 0.35, roughness: 0.6 }), ledges.length * 2);
+      ledges.forEach((r, i) => [0, 1].forEach((k) => all.setMatrixAt(i * 2 + k, m.makeRotationY(Math.atan2(-r.way.x, -r.way.z)).setPosition(p.copy(r.at).addScaledVector(r.way, r.long - 1 - LEDGE.pad + 0.1 + k * 0.85).setY(r.at.y + 0.05)))));
+      (all.receiveShadow = true, all.computeBoundingSphere());
+      return all;
     }
     /** Two flags where each stage begins, standing on the platform. */
     function flags() {
@@ -181,8 +189,8 @@ export const game: Game<Hud> = {
       const pole = new THREE.CylinderGeometry(0.06, 0.08, 3.6, 8).translate(0, 1.8, 0), sheet = new THREE.PlaneGeometry(1.1, 0.7).translate(0.58, 3.2, 0), all = course.rests.flatMap((r, n) => [-1, 1].map((side) => ({ r, side, last: n === course.rests.length - 1 })));
       const poles = new THREE.InstancedMesh(pole, post, all.length), sheets = new THREE.InstancedMesh(sheet, cloth, all.length), m = new THREE.Matrix4();
       all.forEach(({ r, side }, i) => {
-        const p = new THREE.Vector3(side * 4.2, 0, 0).applyAxisAngle(UP, r.heading).add(r.at);
-        m.makeRotationY(r.heading + (side < 0 ? Math.PI : 0)).setPosition(p);
+        const p = new THREE.Vector3(side * (r.wide / 2 - 0.3), 0, 0).applyAxisAngle(UP, Math.atan2(-r.way.x, -r.way.z)).add(r.at);
+        m.makeRotationY(Math.atan2(-r.way.x, -r.way.z) + (side < 0 ? Math.PI : 0)).setPosition(p);
         (poles.setMatrixAt(i, m), sheets.setMatrixAt(i, m));
       });
       (poles.castShadow = sheets.castShadow = true, poles.computeBoundingSphere(), sheets.computeBoundingSphere(), g.add(poles, sheets));

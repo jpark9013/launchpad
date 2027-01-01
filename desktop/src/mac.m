@@ -101,6 +101,24 @@ void postNotice(const char *json) {
 }
 @end
 
+// These aren't in Apple's headers, and may be missing from another macOS.
+@interface WKPreferences (Launchpad)
++ (NSArray<NSObject *> *)_features;
+- (void)_setEnabled:(BOOL)value forFeature:(NSObject *)feature;
+@end
+
+// WebKit draws pages about 60 times a second, even on a screen that shows 120,
+// which also holds back a game in the preview. This turns that one preference
+// off. Where it's called something else the window stays at 60.
+static void drawAtFullRate(WKPreferences *preferences) {
+    if (![WKPreferences respondsToSelector:@selector(_features)] || ![preferences respondsToSelector:@selector(_setEnabled:forFeature:)]) return;
+    for (NSObject *feature in WKPreferences._features) {
+        if (![feature respondsToSelector:@selector(key)] || ![[feature valueForKey:@"key"] isEqual:@"PreferPageRenderingUpdatesNear60FPSEnabled"]) continue;
+        [preferences _setEnabled:NO forFeature:feature];
+        return;
+    }
+}
+
 void connectWindow(void *ptr, const char *link, bool isolated) {
     WKWebView *view = (__bridge WKWebView *)ptr;
     NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:link]];
@@ -112,6 +130,7 @@ void connectWindow(void *ptr, const char *link, bool isolated) {
     [view.configuration.userContentController addScriptMessageHandlerWithReply:bridge contentWorld:WKContentWorld.pageWorld name:@"launchpad"];
     view.navigationDelegate = bridge;
     if (NSBundle.mainBundle.bundleIdentifier) UNUserNotificationCenter.currentNotificationCenter.delegate = bridge;
+    drawAtFullRate(view.configuration.preferences);
     [view loadRequest:[NSURLRequest requestWithURL:url]];
 }
 

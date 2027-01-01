@@ -17,17 +17,17 @@ export function HudView({ hud: h, device }: { hud: Hud; device: Device }) {
     <>
       <style>{`@keyframes say{0%{opacity:0}10%,75%{opacity:1}100%{opacity:0}}`}</style>
       <svg viewBox="-5 -5 10 10" className="absolute left-1/2 top-1/2 size-2 -translate-1/2" aria-hidden><circle r={3.4} fill="white" stroke="black" strokeOpacity={0.6} /></svg>
-      <div className="absolute left-3 top-3 rounded-lg bg-black/55 px-3 py-2" style={{ margin: "env(safe-area-inset-top) 0 0 env(safe-area-inset-left)" }}>
+      <div className="absolute left-3 top-3 rounded-lg bg-black/55 px-3 py-2" style={{ margin: "calc(env(safe-area-inset-top) + var(--meter)) 0 0 env(safe-area-inset-left)" }}>
         <p className="text-3xl font-black tabular-nums leading-none">{h.practice ? "Practice" : h.time}</p>
         <p className="mt-1.5 font-semibold tabular-nums text-white/85">Stage {h.stage} of {h.stages}{h.racers > 1 && `, place ${h.place} of ${h.racers}`}</p>
         {h.split && <p className="font-bold tabular-nums" style={{ color: h.split.startsWith("-") ? "#7ff0a3" : "#ffb3a1" }}>{h.split} s {h.split.startsWith("-") ? "ahead of" : "behind"} your best</p>}
       </div>
-      <div className={`absolute inset-x-0 text-center ${touch ? "top-[17%]" : "bottom-8"}`}>
+      <div className={`absolute inset-x-0 text-center ${touch ? "top-[calc(17%+var(--meter))]" : "bottom-8"}`}>
         <p className={`mx-auto w-max rounded-lg bg-black/55 px-4 py-2 font-black tabular-nums leading-none ${touch ? "text-3xl" : "text-5xl"}`}>{h.speed}<span className="ml-1.5 text-base font-bold">km/h</span></p>
         {h.gate > 0 && <p className="mx-auto mt-2 w-max rounded-lg bg-black/55 px-3 py-1 font-bold">{enough ? "Fast enough for the gate" : `The gate wants ${h.gate}`}</p>}
       </div>
-      {h.say && <p key={h.say} className="absolute left-1/2 top-[30%] w-max max-w-[90%] -translate-x-1/2 text-balance rounded-lg bg-black/55 px-4 py-2 text-center text-2xl font-black" style={{ animation: "say 2.4s forwards" }}>{h.say}</p>}
-      {h.hint && <p className="absolute left-1/2 top-[38%] w-max max-w-[88%] -translate-x-1/2 rounded-lg bg-black/60 px-4 py-2 text-center">{h.hint}</p>}
+      {h.say && <p key={h.say} className="absolute left-1/2 top-[calc(30%+var(--meter))] w-max max-w-[90%] -translate-x-1/2 text-balance rounded-lg bg-black/55 px-4 py-2 text-center text-2xl font-black" style={{ animation: "say 2.4s forwards" }}>{h.say}</p>}
+      {h.hint && <p className="absolute left-1/2 top-[calc(38%+var(--meter))] w-max max-w-[88%] -translate-x-1/2 rounded-lg bg-black/60 px-4 py-2 text-center">{h.hint}</p>}
     </>
   );
 }

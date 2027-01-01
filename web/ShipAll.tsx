@@ -25,7 +25,7 @@ export function ShipAll({ repos, onChange }: { repos: LiveRepo[]; onChange: () =
         <div className="max-h-48 space-y-1 overflow-y-auto text-sm break-words">
           <Err>{error}</Err>
           {failed.map((f) => <Err key={f.id}>{f.name}: {f.error}</Err>)}
-          {failed.length > 0 && <button className="link min-h-9" onClick={() => setFailed([])}>Hide</button>}
+          {failed.length > 0 && <button className="btn-link" onClick={() => setFailed([])}>Hide</button>}
         </div>
       )}
     </>

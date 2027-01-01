@@ -24,6 +24,8 @@ import type { Piece, Repo } from "./types.ts";
 export const LIBRARY = path.join(DATA_DIR, "library");
 const SEED = path.join(APP_DIR, "library");
 const PAST = path.join(LIBRARY, "past.json");
+/** Which of those came with Launchpad and not from an app. */
+const SHIPPED = path.join(LIBRARY, "shipped.json");
 const ABOUT = "piece.json";
 const NAME = /^[a-z][a-z0-9-]{1,39}$/;
 /** Where models find the library while they work. Emptied with the attachments. */
@@ -61,13 +63,15 @@ function aboutOf(dir: string): About | null {
   }
 }
 
-const past = (): Record<string, string[]> => {
+type Hashes = Record<string, string[]>;
+const hashesIn = (file: string): Hashes | null => {
   try {
-    return JSON.parse(readFileSync(PAST, "utf8")) as Record<string, string[]>;
+    return JSON.parse(readFileSync(file, "utf8")) as Hashes;
   } catch {
-    return {};
+    return null;
   }
 };
+const past = () => hashesIn(PAST) ?? {};
 const commit = async (message: string) => {
   const git = (...args: string[]) => run("git", ["-c", "user.name=Launchpad", "-c", "user.email=launchpad@localhost", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], { cwd: LIBRARY });
   if (!existsSync(path.join(LIBRARY, ".git"))) await git("init", "-q");
@@ -90,13 +94,31 @@ function store(name: string, from: string) {
   writeFileSync(PAST, `${JSON.stringify(all, null, 1)}\n`);
 }
 
-/** The pieces Launchpad comes with, for anyone who doesn't have them yet. */
+/**
+ * The pieces Launchpad comes with, for anyone who doesn't have them yet, and the newer version of
+ * one that no app has improved and nobody has changed or deleted. The older one stays in the history.
+ */
 async function open() {
   mkdirSync(LIBRARY, { recursive: true, mode: 0o700 });
-  const known = past();
-  const fresh = existsSync(SEED) ? readdirSync(SEED).filter((n) => NAME.test(n) && !known[n]) : [];
-  for (const n of fresh) store(n, path.join(SEED, n));
-  if (fresh.length) await commit(`Add ${fresh.join(", ")}`).catch(() => {}); // the history is a convenience
+  const known = past(), before = hashesIn(SHIPPED);
+  // Until this was written down, a piece that only ever had one version is taken to be Launchpad's.
+  const shipped = before ?? Object.fromEntries(Object.entries(known).filter(([, h]) => h.length === 1));
+  const added: string[] = [], newer: string[] = [];
+  for (const n of existsSync(SEED) ? readdirSync(SEED).filter((n) => NAME.test(n)) : []) {
+    const [from, to] = [path.join(SEED, n), path.join(LIBRARY, n)], ours = hashOf(from)!;
+    if (shipped[n]?.includes(ours)) continue;
+    if (!known[n]) added.push(n);
+    else if (!known[n].includes(ours)) {
+      const now = existsSync(to) ? hashOf(to) : null;
+      if (!now || !known[n].includes(now) || !known[n].every((h) => shipped[n]?.includes(h))) continue;
+      newer.push(n);
+    }
+    if (!known[n]?.includes(ours)) store(n, from);
+    shipped[n] = [...(shipped[n] ?? []), ours];
+  }
+  if (!before || added.length || newer.length) writeFileSync(SHIPPED, `${JSON.stringify(shipped, null, 1)}\n`);
+  const what = [added.length && `Add ${added.join(", ")}`, newer.length && `Update ${newer.join(", ")} from Launchpad`].filter(Boolean).join(". ");
+  if (what) await commit(what).catch(() => {}); // the history is a convenience
 }
 const names = () => (existsSync(LIBRARY) ? readdirSync(LIBRARY).filter((n) => NAME.test(n) && existsSync(path.join(LIBRARY, n, ABOUT))).sort() : []);
 

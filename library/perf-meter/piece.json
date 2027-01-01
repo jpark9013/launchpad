@@ -1,0 +1,5 @@
+{
+  "about": "Measures how fast a game really runs, for a performance display: frames a second, the slowest ones, and how long a frame's own work takes, which also says what it could do on a faster screen. Works with three.js, Phaser or a plain canvas, and costs nothing while it's off.",
+  "exports": ["new PerfMeter(keep = 600) with on, begin(), end(), clear() and read(milliseconds = 4000): Reading", "readingOf(frames: number[], work: number[]): Reading", "Reading: { fps, low, work, could }", "Drawn: { calls?, triangles?, detail?, width?, height? }"],
+  "packages": {}
+}

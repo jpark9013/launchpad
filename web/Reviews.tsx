@@ -1,4 +1,5 @@
 import { Pause, Play } from "lucide-react";
+import type { ReactNode } from "react";
 import type { Instruction, Review } from "../server/types.ts";
 import { ago, api, useAction, usePoll, type LiveRepo } from "./api.ts";
 import { Err } from "./bits.tsx";
@@ -6,9 +7,9 @@ import { Err } from "./bits.tsx";
 export interface Prefs { autoDebug: boolean; instructions: Instruction[]; review: Review; reviewPaused: boolean }
 const EVERY: [number, string][] = [[0, "Off"], [4, "Every 4 hours"], [24, "Every day"], [168, "Every week"]];
 
-export function ReviewChoice({ value, onChange, disabled }: { value: Review; onChange: (r: Review) => void; disabled?: boolean }) {
+export function ReviewChoice({ value, onChange, disabled, children }: { value: Review; onChange: (r: Review) => void; disabled?: boolean; /** What else belongs on that line. */ children?: ReactNode }) {
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className="@container"><div className="actions">
       <select aria-label="How often" className="pick" disabled={disabled} value={value.every} onChange={(e) => onChange({ ...value, every: Number(e.target.value) })}>
         {EVERY.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </select>
@@ -18,7 +19,8 @@ export function ReviewChoice({ value, onChange, disabled }: { value: Review; onC
           <option value="change">Make improvements itself</option>
         </select>
       )}
-    </div>
+      {children}
+    </div></div>
   );
 }
 
@@ -34,11 +36,10 @@ export function Reviewer({ repo, again }: { repo: LiveRepo; again: () => Promise
   return (
     <div className="max-w-2xl space-y-4">
       <p className="max-w-prose text-soft">{ABOUT}</p>
-      <div className="flex flex-wrap items-center gap-2">
-        <ReviewChoice value={now} disabled={busy} onChange={save} />
+      <ReviewChoice value={now} disabled={busy} onChange={save}>
         {now.every > 0 && <button className="btn" disabled={busy} onClick={() => save({ ...now, paused: !now.paused })}>{now.paused ? <><Play className="size-4" /> Resume</> : <><Pause className="size-4" /> Pause</>}</button>}
-        {repo.review && <button className="link min-h-9 px-1 text-sm disabled:opacity-50" disabled={busy} onClick={() => save(null)}>Use the choice in Settings</button>}
-      </div>
+        {repo.review && <button className="btn-link" disabled={busy} onClick={() => save(null)}>Use the choice in Settings</button>}
+      </ReviewChoice>
       {now.every > 0 && <p>{prefs.reviewPaused ? <>All reviewers are paused under <a className="link" href="#/running">Running and limits</a>.</> : now.paused ? "Paused." : repo.reviewed ? `Last look ${ago(repo.reviewed.at)}.` : "The first look starts within a few minutes, once nothing else is running here."} {!now.paused && (now.does === "suggest" ? "Each look leaves a plan in the chat that you can carry out with one click." : repo.autoShip ? "Its changes go online once they pass the check. Undo works on them." : "Its changes wait in the folder for you to ship.")}</p>}
       <Err>{error}</Err>
     </div>
@@ -59,7 +60,7 @@ export function Reviewers({ repos }: { repos: LiveRepo[] }) {
           <ul className="mt-4 divide-y divide-line rounded-lg border border-line bg-panel">
             {on.map((r) => {
               const v = r.review ?? prefs.review;
-              return <li key={r.id} className="flex min-h-11 flex-wrap items-center gap-x-4 px-4 py-1"><a className="link flex min-h-9 max-w-full items-center font-medium break-words" href={`#/repo/${r.id}`}>{r.name}</a><span className="text-soft">{prefs.reviewPaused || v.paused ? "Paused" : EVERY.find(([e]) => e === v.every)?.[1]}{r.reviewed ? `, last ${ago(r.reviewed.at)}` : ""}</span></li>;
+              return <li key={r.id} className="flex min-h-11 flex-wrap items-center gap-x-4 px-4 py-1"><a className="btn-link max-w-full font-medium break-words" href={`#/repo/${r.id}`}>{r.name}</a><span className="text-soft">{prefs.reviewPaused || v.paused ? "Paused" : EVERY.find(([e]) => e === v.every)?.[1]}{r.reviewed ? `, last ${ago(r.reviewed.at)}` : ""}</span></li>;
             })}
           </ul>
         </>

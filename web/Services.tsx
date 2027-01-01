@@ -97,10 +97,10 @@ function Remove({ repo, linked, close, remove }: { repo: LiveRepo; linked: Hoste
         <label className="mt-5 block">Type <strong className="font-semibold">{repo.name}</strong> to confirm
           <input className="field mt-1" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" spellCheck={false} />
         </label>
-        <div className="mt-5 flex flex-wrap justify-end gap-2">
+        <div className="@container mt-5"><div className="actions justify-end">
           <button type="button" className="btn" onClick={close}>Keep it</button>
-          <button className="btn border-bad text-bad" disabled={!sure}>Delete{list.length ? ` from ${list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : list[0]}` : ""}</button>
-        </div>
+          <button className="btn border-bad text-bad whitespace-normal" disabled={!sure}>Delete{list.length ? ` from ${list.length > 1 ? `${list.slice(0, -1).join(", ")} and ${list.at(-1)}` : list[0]}` : ""}</button>
+        </div></div>
       </form>
     </dialog>
   );

@@ -164,7 +164,7 @@ function Prefs() {
       </fieldset>
       <label className="mt-4 flex flex-wrap items-center gap-3">
         <span className="font-medium">Largest team</span>
-        <select value={p.maxAgents} onChange={(e) => void save({ maxAgents: Number(e.target.value) })} className="min-h-10 rounded-md border border-line bg-panel px-2">
+        <select value={p.maxAgents} onChange={(e) => void save({ maxAgents: Number(e.target.value) })} className="pick">
           {[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n === 1 ? "One agent, never a team" : `${n} agents`}</option>)}
         </select>
       </label>
@@ -176,9 +176,9 @@ function Prefs() {
       {!WEB && <form className="mt-4" onSubmit={(e) => (e.preventDefault(), void save({ parent }))}>
         <label className="font-medium" htmlFor="parent">Folder for new apps</label>
         <div className="mt-1 flex max-w-xl flex-wrap gap-2">
-          <input id="parent" className="field flex-1 basis-60 font-mono text-[13px]" value={parent} onChange={(e) => setParent(e.target.value)} />
-          <button type="button" className="btn" onClick={() => void act(async () => { const { folder } = await api<{ folder: string | null }>("POST", "/api/pick-folder"); if (folder) await save({ parent: folder }); })}>Choose…</button>
-          <button className="btn" disabled={!parent.trim() || parent === p.parent}>Save</button>
+          <input id="parent" className="field flex-1 basis-60 max-sm:basis-full font-mono text-[13px]" value={parent} onChange={(e) => setParent(e.target.value)} />
+          <button type="button" className="btn max-sm:flex-1" onClick={() => void act(async () => { const { folder } = await api<{ folder: string | null }>("POST", "/api/pick-folder"); if (folder) await save({ parent: folder }); })}>Choose…</button>
+          <button className="btn max-sm:flex-1" disabled={!parent.trim() || parent === p.parent}>Save</button>
         </div>
       </form>}
       <div className="mt-2 empty:hidden"><Err>{error}</Err></div>

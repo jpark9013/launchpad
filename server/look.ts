@@ -7,6 +7,7 @@ import { z } from "zod";
 import { repos } from "./db.ts";
 import type { Seen } from "./agent/tools.ts";
 import type { Picture } from "./files.ts";
+import { isGame } from "./instructions.ts";
 import { runSandboxed } from "./sandbox.ts";
 import { redact } from "./scan.ts";
 import { fence, layoutOf, openBrowser, SIZES } from "./tryout.ts";
@@ -21,6 +22,8 @@ interface Eye { page: Page; cdp: CDPSession; said: string[]; asleep: boolean }
 interface App {
   url: string;
   built: boolean;
+  /** Its frames aren't held to 60 a second here. */
+  game: boolean;
   /** Someone who's signed in already, in an app with accounts. */
   who: { email: string; password: string; cookies: Pick<Cookie, "name" | "value">[] } | null;
   log: () => string;
@@ -71,7 +74,7 @@ async function launch(repo: Repo, built: boolean, signal?: AbortSignal): Promise
     .catch((e: Error) => void (log += e.message))
     .finally(() => (over = true));
   const app: App = {
-    url, built, who: null, log: () => redact(log), over: () => over, browser: null, eyes: new Map(),
+    url, built, game: isGame(repo), who: null, log: () => redact(log), over: () => over, browser: null, eyes: new Map(),
     async stop() {
       clearTimeout(app.idle);
       end.abort();
@@ -141,7 +144,7 @@ export const LookAt = z.object({
 async function eyeOf(app: App, size: Size, out: boolean): Promise<{ eye: Eye; fresh: boolean }> {
   if (!app.browser?.isConnected()) {
     app.eyes.clear();
-    app.browser = await openBrowser();
+    app.browser = await openBrowser({ unlimited: app.game });
     if (!app.browser) throw new Error("This computer has no browser to look with. Check the layout by reading the code instead.");
   }
   const key = `${size} ${out}`;
@@ -153,6 +156,7 @@ async function eyeOf(app: App, size: Size, out: boolean): Promise<{ eye: Eye; fr
   context.setDefaultTimeout(4000);
   // Next.js puts a badge of its own over the corner while developing.
   await context.addInitScript(() => document.addEventListener("DOMContentLoaded", () => document.head.append(Object.assign(document.createElement("style"), { textContent: "nextjs-portal{display:none!important}" }))));
+  if (app.game) await context.addInitScript(paced, 144);
   const page = await context.newPage();
   const eye: Eye = { page, cdp: await context.newCDPSession(page), said: [], asleep: false };
   const say = (s: string) => eye.said.length < 20 && !eye.said.includes(s) && eye.said.push(s.replace(/\s+/g, " ").slice(0, 400));
@@ -253,17 +257,57 @@ async function act({ page, cdp }: Eye, s: Step, touch: boolean): Promise<void> {
   }
 }
 
+interface Timed { frames: number; /** Milliseconds. */ work: number }
+/** Runs in the page before its own code. Without a limit a page asks for frames faster than the graphics card draws them, so they're handed out at most `most` times a second, and what the page does in each is timed. */
+export function paced(most: number) {
+  const ask = window.requestAnimationFrame.bind(window), gap = 1000 / most;
+  const wanted = new Map<number, FrameRequestCallback>();
+  const timed: Timed = { frames: 0, work: 0 };
+  Object.assign(window, { launchpadFrames: timed });
+  let last = 0, count = 0, coming = false;
+  const next = (now: number) => {
+    const early = last + gap - now;
+    if (early > 0.5) return void (early > 3 ? setTimeout(() => ask(next), early - 2) : ask(next));
+    last = early < -gap ? now : last + gap;
+    coming = false;
+    // One that's asked for or cancelled meanwhile behaves as in any browser: later, and not at all.
+    const upTo = count, from = performance.now();
+    for (const [n, f] of wanted) {
+      if (n > upTo) break;
+      wanted.delete(n);
+      try { f(now); } catch (e) { reportError(e); }
+    }
+    timed.frames++;
+    timed.work += performance.now() - from;
+  };
+  window.requestAnimationFrame = (f) => {
+    wanted.set(++count, f);
+    if (!coming) (coming = true, ask(next));
+    return count;
+  };
+  window.cancelAnimationFrame = (n) => void wanted.delete(n);
+}
+/** What a look says about speed. */
+export const speed = (frames: number, work: number | null, game: boolean) => [
+  `It draws ${frames} frames a second here${work === null ? "" : `, with ${work.toFixed(1)} ms of its own work in each`}.`,
+  frames >= 60 && frames <= 62 ? "This browser may be what stops at 60, and not the app." + (work === null ? "" : " Judge it by the work in each frame: 100 frames a second leave 10 ms for everything.")
+    : game && (frames >= 100 ? "That's fast enough for a computer." : "That's too slow: a game should hold 100 or more on a computer. Measure which part takes the time and make that cheaper."),
+  "An ordinary phone is several times slower than this computer.",
+].filter(Boolean).join(" ");
+
 /** Runs in the page: how often it draws, if it draws by itself, and what can be pressed. */
 async function state() {
-  let frames: number | null = null;
+  let frames: number | null = null, work: number | null = null;
   if ([...document.querySelectorAll("canvas")].some((c) => c.clientWidth * c.clientHeight > 40_000)) {
     frames = 0;
+    const timed = (window as { launchpadFrames?: Timed }).launchpadFrames, was = { ...timed };
     const from = performance.now();
     await new Promise<void>((done) => {
       const next = () => (performance.now() - from > 800 ? done() : (frames!++, requestAnimationFrame(next)));
       requestAnimationFrame(next);
     });
     frames = Math.round(frames / 0.8);
+    if (timed) work = (timed.work - was.work!) / Math.max(1, timed.frames - was.frames!);
   }
   const names = [...document.querySelectorAll<HTMLElement>("button, a[href], input, textarea, select, [role=button], [role=tab], [role=switch], summary")].flatMap((e) => {
     const b = e.getBoundingClientRect();
@@ -271,7 +315,7 @@ async function state() {
     const label = (e.ariaLabel || (e as HTMLInputElement).labels?.[0]?.innerText || e.innerText || (e as HTMLInputElement).placeholder || e.title || "").trim().replace(/\s+/g, " ").slice(0, 50);
     return label ? [label] : [`(${e.tagName.toLowerCase()} with no label at ${Math.round(b.x + b.width / 2)},${Math.round(b.y + b.height / 2)})`];
   });
-  return { frames, names: [...new Set(names)].slice(0, 40), title: document.title };
+  return { frames, work, names: [...new Set(names)].slice(0, 40), title: document.title };
 }
 
 const shot = async (page: Page): Promise<Picture> => ({ type: "image/jpeg", data: (await page.screenshot({ type: "jpeg", quality: 70, timeout: 15_000 })).toString("base64") });
@@ -328,7 +372,7 @@ export async function look(i: z.infer<typeof LookAt>, repo: Repo, signal: AbortS
         `${size === "phone" ? "Phone, 390x844 with touch" : "Desktop, 1280x850"}, at ${at.pathname}${at.search}${now?.title ? `, titled “${now.title}”` : ""}.${pictures.length > 1 ? ` ${pictures.length} pictures, in the order they were taken.` : ""}`,
         ...done,
         ...wrong.map((w) => w.saw),
-        now?.frames != null && `It draws ${now.frames} frames a second here. An ordinary phone is several times slower than this computer.`,
+        now?.frames != null && speed(now.frames, now.work, app.game),
         eye.said.length > 0 && `Went wrong since the last look:\n${eye.said.splice(0).map((s) => `- ${s}`).join("\n")}`,
         now?.names.length && `Can be used on this page: ${now.names.join(" | ")}`,
         app.who && fresh && !i.signed_out && `Signed in as Sam (${app.who.email}, password ${app.who.password}).`,

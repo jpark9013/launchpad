@@ -3,6 +3,7 @@ import { endpoints } from "./config.ts";
 import { availableProviders } from "./connections.ts";
 import { repos, runs, settings } from "./db.ts";
 import { noteFault } from "./faults.ts";
+import { nextGames } from "./refresh.ts";
 import { git, isRepo } from "./git.ts";
 import { readPlan, usage } from "./limits.ts";
 import { busy, going, LOOK, noteFaults, start, UNWATCHED } from "./pipeline.ts";
@@ -22,6 +23,7 @@ const QUICK = endpoints.liveScheme === "http"; // the tests can't wait minutes
 
 export async function tend() {
   void stopWatch();
+  nextGames();
   for (const { id } of repos.all()) await outage(id).catch(failed(`Watching ${id}`));
   await visit().catch(failed("Trying apps out"));
   await review().catch(failed("Reviewing"));

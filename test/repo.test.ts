@@ -18,6 +18,7 @@ import { planApp, slugify } from "../server/triage.ts";
 import type { Instruction, Run } from "../server/types.ts";
 import { vault } from "../server/vault.ts";
 import endpoint from "../templates/endpoint/api/[step].mjs";
+import { PerfMeter, readingOf } from "../library/perf-meter/index.ts";
 import { kept, split, USUAL } from "../web/split.ts";
 import { gitRepo, put, repo, sh, tmp } from "./helpers.ts";
 
@@ -285,6 +286,31 @@ test("nothing in Launchpad's own source stops an edit to it from being sent", as
   expect(scanFiles(root, await trackedAndNew(root)).map((f) => `${f.file}:${f.line} ${f.what}`)).toEqual([]);
 });
 
+test("a performance reading tells the average from the stutter, and what the work alone would allow", () => {
+  const read = readingOf([...Array<number>(99).fill(8), 40], Array<number>(100).fill(2.5));
+  expect(read).toMatchObject({ low: 25, work: 2.5, could: 400 });
+  expect(read.fps).toBeCloseTo(1000 / 8.32, 5);
+  expect(readingOf([], [])).toEqual({ fps: 0, low: 0, work: 0, could: 0 });
+});
+test("the performance meter keeps only so many frames, leaves out time away, and does nothing while it's off", () => {
+  const meter = new PerfMeter(4);
+  const frame = (at: number, work: number) => { meter.begin(at); meter.begin(at + 1); meter.end(at + work); };
+  (frame(0, 5), frame(10, 5));
+  expect(meter.read()).toEqual({ fps: 0, low: 0, work: 0, could: 0 });
+  meter.on = true;
+  for (let i = 0; i < 4; i++) frame(i * 50, 20);
+  for (let i = 1; i < 6; i++) frame(150 + i * 10, 2);
+  expect(meter.read()).toMatchObject({ fps: 100, work: 2, could: 500 });
+  // A pause isn't a slow frame.
+  (frame(9000, 2), frame(9010, 2));
+  expect(meter.read().low).toBe(100);
+  expect(meter.read(15).fps).toBe(100);
+  meter.end(9999);
+  expect(meter.read().work).toBe(2);
+  meter.on = false;
+  (frame(9020, 900), (meter.on = true));
+  expect(meter.read().fps).toBe(0);
+});
 test("the debugging preset asks for the cause and checks security", () => {
   const debug = PRESETS.find((p) => p.id === "debugging")!;
   expect(debug.for).toBe("debug");

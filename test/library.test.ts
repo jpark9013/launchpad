@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, expect, test, vi } from "vitest";
 import { checkDifficulty, type Level } from "../library/difficulty/index.ts";
@@ -140,15 +141,17 @@ test("the game loop's quality falls on slow frames, recovers, and doesn't flicke
   const slow = play(START, 20, () => 1 / 25);
   expect(slow.levels).toEqual([0.75, 0.5, 0.25, 0]);
   expect(play(slow.t, 60, () => 1 / 60).levels).toEqual([0.25, 0.5, 0.75, 1]);
-  expect(play(START, 60, () => 1 / 50).levels).toEqual([]);
+  expect(play(START, 60, () => 1 / 52).levels).toEqual([]);
   // One hitch isn't a slow game.
   expect(play(advance(START, 1, 60), 10, () => 1 / 60).levels).toEqual([]);
-  // Full detail is just too much here: it tries again less and less often.
-  // On a fast screen detail goes before smoothness does, but only down to half.
-  let fast = START;
-  for (let s = 0; s < 30; s += 1 / 70) fast = advance(fast, 1 / 70, 60, 120);
-  expect(fast.level).toBe(0.5);
+  // On a fast screen all detail goes before it settles for fewer than 100, and none once it has those.
+  for (const [rate, level] of [[70, 0], [99, 0], [102, 1]]) {
+    let fast = START;
+    for (let s = 0; s < 30; s += 1 / rate) fast = advance(fast, 1 / rate, 60, 120);
+    expect(fast.level, `${rate}`).toBe(level);
+  }
 
+  // Full detail is just too much here: it tries again less and less often.
   const edge = play(START, 600, (level) => (level === 1 ? 1 / 40 : 1 / 60)).levels;
   expect(new Set(edge)).toEqual(new Set([0.75, 1]));
   expect(edge.length).toBeLessThan(30);
@@ -237,4 +240,49 @@ test("the weather is asked for once, without saying exactly where, and days are 
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test("a piece improved in a newer Launchpad replaces the older one, here and in apps, unless an app has improved it", async () => {
+  await pieces();
+  const shipped = read({ path: LIBRARY }, "game-loop/index.ts"), file = path.join(LIBRARY, "past.json"), ours = path.join(LIBRARY, "shipped.json");
+  const newest = JSON.parse(readFileSync(file, "utf8"))["game-loop"][0];
+  /** As after an update of Launchpad: what it came with before, and an app that has that version. */
+  const older = async (text: string) => {
+    put(LIBRARY, { "game-loop/index.ts": text });
+    const r = app({ "common/game-loop/piece.json": read({ path: LIBRARY }, "game-loop/piece.json"), "common/game-loop/index.ts": text });
+    const hash = createHash("sha256");
+    for (const f of ["index.ts", "piece.json"]) hash.update(`${f}\0`).update(read(r, `common/game-loop/${f}`)).update("\0");
+    return { r, hash: hash.digest("hex") };
+  };
+  const past = (h: string[]) => writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), "game-loop": h }));
+  const now = () => read({ path: LIBRARY }, "game-loop/index.ts");
+
+  // Installed before it was written down which versions are Launchpad's: a single one is.
+  const { r, hash } = await older("// old");
+  past([hash]);
+  rmSync(ours);
+  expect((await takeOut(r)).updated).toEqual(["game-loop"]);
+  expect(now()).toBe(shipped);
+  expect(read(r, "common/game-loop/index.ts")).toBe(shipped);
+  expect(sh(LIBRARY, "log", "-1", "--format=%s")).toContain("Update game-loop from Launchpad");
+
+  // The next update is told apart from one an app wrote.
+  const next = await older("// older still");
+  past([hash, next.hash]);
+  writeFileSync(ours, JSON.stringify({ "game-loop": [hash] }));
+  await pieces();
+  expect(now()).toBe("// older still");
+  writeFileSync(ours, JSON.stringify({ "game-loop": [hash, next.hash] }));
+  await pieces();
+  expect(now()).toBe(shipped);
+  expect(JSON.parse(readFileSync(ours, "utf8"))["game-loop"]).toContain(newest);
+
+  // Changed by hand, or deleted, it's the person's.
+  put(LIBRARY, { "game-loop/index.ts": "// mine" });
+  past([next.hash]);
+  writeFileSync(ours, JSON.stringify({ "game-loop": [next.hash] }));
+  await pieces();
+  expect(now()).toBe("// mine");
+  rmSync(path.join(LIBRARY, "game-loop"), { recursive: true });
+  expect((await pieces()).map((p) => p.name)).not.toContain("game-loop");
 });

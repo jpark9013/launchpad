@@ -47,8 +47,10 @@ export function OwnPage({ id, runId, connections, onChange }: { id: string; runI
           <h1 className="text-lg font-semibold tracking-tight">Edit Launchpad</h1>
           <p className="text-soft">Work happens in a separate copy, so the one you're using keeps running until you release the change.</p>
         </div>
+        <span className="flex gap-2">
         {!WEB && repo.status?.exists && <button className="btn" onClick={() => void act(() => api("POST", `/api/repos/${id}/open`, { where: "editor" }))}><Code2 className="size-4" /> Open in VS Code</button>}
         <a className="btn" href={`https://github.com/${repo.github}`} target="_blank" rel="noreferrer"><GitHubMark className="size-4" /> GitHub <ExternalLink className="size-3.5" /></a>
+        </span>
       </header>
       <DeployStrip repo={repo} runs={runs} runId={runId} again={again} />
       {c && !c.done && (c.state === "open" || c.step || c.problem) && (

@@ -46,7 +46,7 @@ function Choice<T extends string>({ name, options, value, onPick, swatch }: { na
       <legend className="mb-1.5 font-medium">{name}</legend>
       <div className="flex flex-wrap gap-2">
         {options.map(([v, label]) => (
-          <label key={v} className="flex min-h-10 cursor-pointer items-center gap-2 rounded-md border border-line bg-panel px-3.5 hover:border-soft has-checked:border-ink has-checked:font-semibold has-checked:ring-1 has-checked:ring-ink has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink">
+          <label key={v} className="flex min-h-(--tall) cursor-pointer items-center justify-center gap-2 max-sm:grow rounded-md border border-line bg-panel px-3.5 hover:border-soft has-checked:border-ink has-checked:font-semibold has-checked:ring-1 has-checked:ring-ink has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ink">
             <input type="radio" className="sr-only" name={name} checked={value === v} onChange={() => onPick(v)} />
             {swatch && <span aria-hidden="true" data-accent={v} className="size-4 rounded-full bg-go ring-1 ring-ink/20" />}
             {label}

@@ -20,7 +20,8 @@ const GAME = [
   "Pause, restart and sound off work at any moment, and coming back finds the progress saved.",
   "It draws as many frames a second as this screen shows, steadily, and turning around is smooth.",
   "Levels are laid out on purpose: each has an idea of its own, and the later ones are hard for someone who knows this kind of game.",
-  "Whoever plays against you moves by the same rules as you, has a plan, and makes mistakes a person would make. Nobody twitches, gets stuck or aims perfectly.",
+  "Whoever plays against you moves by the same rules as you, has a plan, and makes mistakes a person would make. It looks like a recording of a good player: nobody twitches, gets stuck, walks about or aims perfectly.",
+  "Settings have a performance display, with off, the frame rate and everything that's measured.",
 ];
 const TOOL = [
   "Adding the first thing takes a few seconds, and an empty screen says how.",
@@ -80,7 +81,7 @@ const KINDS: Record<string, { good: string[]; flows: string[] }> = {
     "Time so far, best time and the difference at each gate are there without getting in the way.",
     "Practice never counts as a clean finish, and it's plain which one you're in.",
     "The next landing can be seen before you have to commit to it.",
-    "Rivals ride the same ramps with the same physics, and can be watched to learn the line.",
+    "Rivals ride the same ramps with the same physics, fly from stage to stage and never walk between ramps. Watching one teaches the line.",
   ], flows: ["Finish the first map.", "Fall off on purpose, then turn on practice and start from the middle.", "Beat your own time against your ghost."] },
   sports: { good: [
     "The sport is right: the rules people know, the lines, the score, and what happens when the ball goes out.",

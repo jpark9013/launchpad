@@ -85,11 +85,11 @@ export function EndpointPart({ c, part }: { c: Connections; part: Part }) {
         <li key={i}>
           {step}
           {i === all.length - 1 && (
-            <form className="mt-1.5 flex flex-wrap items-end gap-2" onSubmit={(x) => (x.preventDefault(), void call("PUT", at, { [told.fields[0].key]: one, [told.fields[1].key]: two }))}>
-              <label className="min-w-0 flex-1 basis-48 font-medium">{told.fields[0].label}<input className="field mt-1 font-normal" autoComplete="off" spellCheck={false} value={one} onChange={(x) => setOne(x.target.value)} /></label>
-              <label className="min-w-0 flex-1 basis-48 font-medium">{told.fields[1].label}<input type="password" className="field mt-1 font-normal" autoComplete="off" value={two} onChange={(x) => setTwo(x.target.value)} /></label>
+            <div className="@container mt-1.5"><form className="ask" onSubmit={(x) => (x.preventDefault(), void call("PUT", at, { [told.fields[0].key]: one, [told.fields[1].key]: two }))}>
+              <label>{told.fields[0].label}<input className="field mt-1 font-normal" autoComplete="off" spellCheck={false} value={one} onChange={(x) => setOne(x.target.value)} /></label>
+              <label>{told.fields[1].label}<input type="password" className="field mt-1 font-normal" autoComplete="off" value={two} onChange={(x) => setTwo(x.target.value)} /></label>
               <button className="btn" disabled={busy || !one.trim() || !two.trim()}>{busy ? "Putting it online…" : "Save"}</button>
-            </form>
+            </form></div>
           )}
         </li>
       ))}
@@ -111,11 +111,11 @@ export function EndpointPart({ c, part }: { c: Connections; part: Part }) {
             <p className="flex items-center gap-2.5"><Dot state="ok" /><span className="font-medium">On{part === "mail" && `, from ${now.on}`}</span></p>
             <p className="max-w-prose">{now.apps.length ? `${and(now.apps)} ${now.apps.length > 1 ? "have" : "has"} ${told.button}. Other eligible apps get it` : `No app has ${told.button} yet. Apps with accounts get it`} the next time you ship them.</p>
             {now.without.length > 0 && <p className="max-w-prose">{and(now.without)} {now.without.length > 1 ? "were" : "was"} made before new apps came with this. Ask for "{told.ask}" on {now.without.length > 1 ? "their pages" : "its page"} first.</p>}
-            <p className="flex flex-wrap items-center gap-x-5">
-              {now.tryIt && <a className="link inline-flex min-h-9 items-center" href={now.tryIt} target="_blank" rel="noreferrer">Try it</a>}
-              {part === "mail" && <button className="link min-h-9 disabled:opacity-50" disabled={busy} onClick={() => void act(async () => (await api("POST", `${at}/try`), setSent(true)))}>{sent ? "Sent. Send another" : "Send yourself one"}</button>}
-              <button className="link min-h-9" aria-expanded={open} onClick={() => setOpen(!open)}>{told.another}</button>
-              <button className="link min-h-9 disabled:opacity-50" disabled={busy} onClick={() => confirm(told.off) && void call("DELETE", at)}>Turn off</button>
+            <p className="flex gap-x-5 max-sm:flex-col max-sm:items-start sm:flex-wrap">
+              {now.tryIt && <a className="btn-link" href={now.tryIt} target="_blank" rel="noreferrer">Try it</a>}
+              {part === "mail" && <button className="btn-link" disabled={busy} onClick={() => void act(async () => (await api("POST", `${at}/try`), setSent(true)))}>{sent ? "Sent. Send another" : "Send yourself one"}</button>}
+              <button className="btn-link" aria-expanded={open} onClick={() => setOpen(!open)}>{told.another}</button>
+              <button className="btn-link" disabled={busy} onClick={() => confirm(told.off) && void call("DELETE", at)}>Turn off</button>
             </p>
             {open && steps}
           </div>
@@ -123,7 +123,7 @@ export function EndpointPart({ c, part }: { c: Connections; part: Part }) {
           <div className="space-y-4">
             {now.apps.length > 0 && <p className="max-w-prose">It's off, but {and(now.apps)} {now.apps.length > 1 ? "keep" : "keeps"} {told.button} until you ship {now.apps.length > 1 ? "them" : "it"} again.</p>}
             {steps}
-            {!now.apps.length && !others && <button className="link min-h-9 disabled:opacity-50" disabled={busy} onClick={() => confirm("Delete the endpoint from your Vercel? Anyone can take its address after that, so make sure nothing that's still online uses it.") && void call("DELETE", at)}>Delete the endpoint</button>}
+            {!now.apps.length && !others && <button className="btn-link" disabled={busy} onClick={() => confirm("Delete the endpoint from your Vercel? Anyone can take its address after that, so make sure nothing that's still online uses it.") && void call("DELETE", at)}>Delete the endpoint</button>}
           </div>
         )}
       <div className="mt-3 empty:hidden"><Err>{error}</Err></div>

@@ -28,3 +28,10 @@ body {
   .actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); gap: 0.5rem; }
 }
 :focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; }
+
+/* Safari, and every Mac window that shows web pages, draws a menu at a height of its own and ignores ours. Without that look a menu is as tall as the buttons beside it, and has its arrow from here. */
+select:not([multiple], [size]) {
+  appearance: none; text-overflow: ellipsis; padding-right: 1.9rem;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%);
+  background-position: right 1rem center, right 0.7rem center; background-size: 0.3rem 0.3rem; background-repeat: no-repeat;
+}

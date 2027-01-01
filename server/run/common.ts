@@ -38,6 +38,8 @@ export interface RunRequest extends Setup {
   manual?: Manual;
   /** Set when Launchpad started this by itself. */
   auto?: Run["auto"];
+  /** It brings a game up to this version of Launchpad's engine and rules. */
+  games?: number;
   /** The run that stopped part-way and is carried on here. */
   resumes?: string;
   /** Never wait for a better model. */

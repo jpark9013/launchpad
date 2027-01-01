@@ -57,7 +57,7 @@ function Strip({ run, repo, chosen, again }: { run: Run; repo: LiveRepo; chosen:
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                 {!fine && <p className={`min-w-0 font-medium break-words ${run.state === "failed" ? "text-bad" : ""}`}>{lineOf(run) || said}</p>}
                 <span className="text-soft">{running ? took : `${fine ? "" : `${ago(run.finishedAt ?? run.startedAt)}, `}took ${took}`}</span>
-                {!chosen && <a className="link" href={`#/run/${run.id}`}>Show the work</a>}
+                {!chosen && <a className="btn-link" href={`#/run/${run.id}`}>Show the work</a>}
                 {run.state === "failed" && triesToShip(run) && !repo.busy && !(chosen && run.mode === "ship") && <button className="btn" disabled={busy} title="Tries the deploy again, reads the log if it still fails, and fixes the cause" onClick={() => void debug()}><Bug className="size-4" /> Debug</button>}
               </div>
               {!running && run.error && <p className={`line-clamp-3 max-w-prose break-words whitespace-pre-wrap ${run.state === "failed" ? "text-bad" : "text-soft"}`}>{run.error}</p>}

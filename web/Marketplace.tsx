@@ -62,12 +62,12 @@ export function ServiceRow({ id, c, reload, byKey }: { id: Service; c: Connectio
         </div>
         {going ? <button className="btn max-sm:ml-6.5" onClick={() => void stop()}>Cancel</button> : now.ok ? (
           <span className="flex items-center gap-4 max-sm:pl-6.5">
-            {info.key && now.via === "key" && <button className="link min-h-9" aria-expanded={open} onClick={() => setOpen(!open)}>Replace key</button>}
-            {id !== "github" && <button className="link min-h-9 disabled:opacity-50" disabled={busy} onClick={disconnect}>Disconnect</button>}
+            {info.key && now.via === "key" && <button className="btn-link" aria-expanded={open} onClick={() => setOpen(!open)}>Replace key</button>}
+            {id !== "github" && <button className="btn-link" disabled={busy} onClick={disconnect}>Disconnect</button>}
           </span>
         ) : (
           <span className="flex items-center gap-4 max-sm:pl-6.5">
-            {id === "claude" && browser && <button className="link min-h-9" aria-expanded={open} onClick={() => setOpen(!open)}>Use a key</button>}
+            {id === "claude" && browser && <button className="btn-link" aria-expanded={open} onClick={() => setOpen(!open)}>Use a key</button>}
             {browser ? <button className="btn" disabled={busy} onClick={() => void signIn()}>{now.ready && flow.state !== "failed" ? "Use this account" : (info.button ?? `Sign in to ${info.name}`)}</button>
               : <button className="btn" aria-expanded={open} onClick={() => setOpen(!open)}>Add key</button>}
           </span>
@@ -92,7 +92,7 @@ export function Waiting({ flow, name }: { flow: SignIn; name: string }) {
           <button className="btn" onClick={() => void copy(flow.code!).then(() => setCopied(true), () => {})}><Copy className="size-4" /> {copied ? "Copied" : "Copy"}</button>
         </span>
       )}
-      {flow.url && <a href={flow.url} target="_blank" rel="noreferrer" className="link mt-1 inline-flex min-h-9 items-center">{WEB ? `Open the ${name} page` : "Page didn't open? Open it here"}</a>}
+      {flow.url && <a href={flow.url} target="_blank" rel="noreferrer" className="btn-link mt-1">{WEB ? `Open the ${name} page` : "Page didn't open? Open it here"}</a>}
     </div>
   );
 }
@@ -109,13 +109,13 @@ function KeyForm({ id, name, url, done }: { id: Service; name: string; url: stri
       done();
     });
   return (
-    <form className="mt-3 space-y-2" onSubmit={(e) => (e.preventDefault(), void save(key))}>
-      <div className="flex flex-wrap items-center gap-2">
+    <form className="@container mt-3 space-y-2" onSubmit={(e) => (e.preventDefault(), void save(key))}>
+      <div className="actions">
         <a href={url} target="_blank" rel="noreferrer" className="btn">1. Create a key</a>
         <button type="button" className="btn" disabled={busy} onClick={() => void useKey()}><ClipboardPaste className="size-4" /> 2. Use the copied key</button>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <input type="password" autoComplete="off" className="field flex-1 basis-60" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Or paste the key here" aria-label={`${name} key`} />
+      <div className="flex gap-2">
+        <input type="password" autoComplete="off" className="field min-w-0 flex-1" value={key} onChange={(e) => setKey(e.target.value)} placeholder="Or paste the key here" aria-label={`${name} key`} />
         <button className="btn" disabled={busy || key.trim().length < 10}>{busy ? "Checking…" : "Save key"}</button>
       </div>
       <Err>{error}</Err>
@@ -154,8 +154,10 @@ function Mcp() {
                 <span className="flex items-center gap-2.5"><Dot state={s.on ? "ok" : "idle"} /><span className="truncate font-medium">{s.name}</span><span className="shrink-0 text-soft">{s.on ? `${s.tools.length} ${s.tools.length === 1 ? "tool" : "tools"}` : "off"}</span></span>
                 <span className="ml-5 block truncate font-mono text-xs text-soft" title={s.tools.map((t) => t.name).join(", ")}>{s.url ?? [s.command, ...(s.args ?? [])].join(" ")}</span>
               </span>
+              <span className="flex gap-2">
               <button className="btn" disabled={busy} aria-label={`${s.on ? "Turn off" : "Turn on"} ${s.name}`} onClick={() => void call("PATCH", `/${s.name}`, { on: !s.on })}>{s.on ? "Turn off" : "Turn on"}</button>
               <button className="btn" disabled={busy} aria-label={`Remove ${s.name}`} onClick={() => confirm(`Remove ${s.name}? Any key you gave it is deleted from Launchpad.`) && void call("DELETE", `/${s.name}`)}>Remove</button>
+              </span>
             </li>
           ))}
         </ul>
@@ -169,8 +171,8 @@ function Mcp() {
         <label className="block font-medium">Add another
           <textarea className="field mt-1 resize-y font-mono text-[13px] font-normal" rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder={'Its address, the command that starts it, or the { "mcpServers": … } block from its instructions'} spellCheck={false} />
         </label>
-        <div className="flex flex-wrap gap-2">
-          {/^https?:/.test(text.trim()) && <input type="password" autoComplete="off" className="field flex-1 basis-60" aria-label="Key, if it needs one" placeholder="Key, if it needs one" value={key} onChange={(e) => setKey(e.target.value)} />}
+        <div className="flex gap-2">
+          {/^https?:/.test(text.trim()) && <input type="password" autoComplete="off" className="field min-w-0 flex-1" aria-label="Key, if it needs one" placeholder="Key, if it needs one" value={key} onChange={(e) => setKey(e.target.value)} />}
           <button className="btn" disabled={busy || text.trim().length < 3}>{busy ? "Trying it…" : "Add"}</button>
         </div>
       </form>
@@ -223,7 +225,7 @@ function catalog(c: Connections, data: ReturnType<typeof useAddons>["data"]): En
     return { name, about, ok: data && Boolean(s?.on && s.tools.length), category: "MCP", href: "#/marketplace/mcp", icon: Boxes };
   });
   const extra = installed.filter((s) => !matched.has(s.name)).map((s) => ({
-    name: s.name, about: s.tools.length + " tools · " + s.tools.slice(0, 3).map((t) => t.name).join(", "),
+    name: s.name, about: s.tools.length + (s.tools.length === 1 ? " tool: " : " tools: ") + s.tools.slice(0, 3).map((t) => t.name).join(", "),
     ok: s.on && s.tools.length > 0, category: "MCP", href: "#/marketplace/mcp", icon: Plug,
   }));
   return [...apps, ...mcp, ...extra];
@@ -243,7 +245,7 @@ export function Marketplace({ c, reload, item }: { c: Connections; reload: () =>
     <Page title="Marketplace" note="Connect services for your apps and tools for your AI.">
       {id || item === "mcp" ? (
         <div className="max-w-3xl">
-          <a className="link mb-5 inline-flex min-h-9 items-center gap-2" href="#/marketplace"><ArrowLeft className="size-4" /> All integrations</a>
+          <a className="btn-link mb-5" href="#/marketplace"><ArrowLeft className="size-4" /> All integrations</a>
           {item === "mcp" ? (
             <Section title="MCP servers" note="These tools run outside the sandbox and can see what models send them. Only add servers you trust. Enabling a server makes its tools available across apps.">
               <Mcp />
@@ -258,8 +260,8 @@ export function Marketplace({ c, reload, item }: { c: Connections; reload: () =>
         </div>
       ) : <>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="relative w-full sm:w-72"><Search className="absolute top-3 left-3 size-4 text-soft" /><input type="search" className="field pl-9" placeholder="Search integrations" aria-label="Search integrations" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
-          <div className="flex flex-wrap gap-1">{["All", "Apps", "MCP", "Connected"].map((s) => <button key={s} className="min-h-9 rounded-md px-3 text-soft aria-pressed:bg-panel aria-pressed:font-medium aria-pressed:text-ink" aria-pressed={filter === s} onClick={() => setFilter(s)}>{s}</button>)}</div>
+          <label className="relative w-full sm:w-72"><Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-soft" /><input type="search" className="field pl-9" placeholder="Search integrations" aria-label="Search integrations" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+          <div role="group" aria-label="Which ones" className="seg">{["All", "Apps", "MCP", "Connected"].map((s) => <button key={s} aria-pressed={filter === s} onClick={() => setFilter(s)}>{s}</button>)}</div>
         </div>
         <Directory c={c} search={search} filter={filter} />
         <a className="btn mt-5" href="#/marketplace/mcp"><Plug className="size-4" /> Manage MCP servers</a>
@@ -354,7 +356,7 @@ export function SetupReview({ prompt, setup, close, proceed, busy, error }: { pr
           ])}
           {!ai && <p className="mt-2 text-sm text-bad">Connect an AI model to start building.</p>}
           {setup.visitorAi && <p className="mt-2 text-sm text-soft">Visitors connect their own OpenRouter account inside the app.</p>}
-          {tools.length ? rows("Suggested MCP tools · optional", tools) : <a className="link mt-4 inline-block" href="#/marketplace/mcp">Browse optional MCP tools</a>}
+          {tools.length ? rows("Suggested MCP tools, if you want them", tools) : <a className="link mt-4 inline-block" href="#/marketplace/mcp">Browse optional MCP tools</a>}
           {data && !setup.passwordOnly && backend && !data.endpoint?.google.on && <p className="mt-3 text-sm text-soft">Email and password work while Google sign-in is off.</p>}
           {ai && (!c.github.ok || services.some((x) => !x.ok && x.category !== "Authentication" && x.category !== "Email")) && <p className="mt-3 text-sm">You can build locally. Connect missing hosting, database or GitHub services before publishing.</p>}
         </>}

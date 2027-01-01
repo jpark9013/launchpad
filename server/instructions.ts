@@ -40,13 +40,19 @@ export function addNewPresets() {
 export const inWords = (list: Instruction[] = [], work: "build" | "debug" = "build", game = true) =>
   list.filter((i) => i.on && i.text.trim() && (!i.for || i.for === work || (i.for === "game" && game))).map((i) => (i.title.trim() ? `## ${i.title.trim()}\n${i.text.trim()}` : i.text.trim())).join("\n\n");
 
+/** Goes up when new games start with something the earlier ones should get as well. Home then offers to update those. */
+export const GAMES = 1;
 const ENGINES = /^(phaser|three|pixi\.js|@babylonjs\/core|babylonjs|@react-three\/fiber|@dimforge\/rapier.*|cannon-es|matter-js|planck|kaboom|kaplay|excalibur|melonjs|playcanvas|chess\.js|boardgame\.io)$/;
 /** Whether it's a game or a simulation, from what it's called and what it's built with. */
 export function isGame(repo: Pick<Repo, "path" | "name" | "description">): boolean {
-  if (gameRequest(`${repo.name} ${repo.description}`)) return true;
+  return gameRequest(`${repo.name} ${repo.description}`) || uses(repo, ENGINES);
+}
+/** Whether what's drawn in it is 3D, as in Launchpad's own 3D games. */
+export const isSolid = (repo: Pick<Repo, "path">) => uses(repo, /^(three|@react-three\/fiber|@babylonjs\/core|babylonjs|playcanvas)$/);
+function uses(repo: Pick<Repo, "path">, what: RegExp) {
   try {
     const { dependencies } = JSON.parse(readFileSync(path.join(repo.path, "package.json"), "utf8")) as { dependencies?: object };
-    return Object.keys(dependencies ?? {}).some((d) => ENGINES.test(d));
+    return Object.keys(dependencies ?? {}).some((d) => what.test(d));
   } catch {
     return false;
   }

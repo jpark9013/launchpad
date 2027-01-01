@@ -22,7 +22,7 @@ export function RoomsPart({ c }: { c: Connections }) {
             {waiting}
             <p className="flex flex-wrap items-center gap-x-5">
               {r.old && <button className="btn" disabled={busy} onClick={() => confirm("Update the room server? Rooms that are open now are interrupted for a few seconds.") && void call("POST")}>{busy ? "Updating…" : "Update it"}</button>}
-              <button className="link min-h-9 disabled:opacity-50" disabled={busy} onClick={() => confirm(`Delete the room server from your Fly.io? ${r.apps.length ? `People can't meet in ${and(r.apps)} until you set it up again and ship ${r.apps.length > 1 ? "them" : "it"}.` : "No app uses it."}`) && void call("DELETE")}>Turn off</button>
+              <button className="btn-link" disabled={busy} onClick={() => confirm(`Delete the room server from your Fly.io? ${r.apps.length ? `People can't meet in ${and(r.apps)} until you set it up again and ship ${r.apps.length > 1 ? "them" : "it"}.` : "No app uses it."}`) && void call("DELETE")}>Turn off</button>
             </p>
           </div>
         ) : !c.fly.ok ? <p>Connect <a href="#/marketplace/fly" className="link">Fly.io</a> first. The server runs there.</p> : (

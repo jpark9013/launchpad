@@ -69,7 +69,7 @@ export function Instructions({ value, save, presets }: { value: Instruction[]; s
                   <div className="mb-2 flex flex-wrap items-center gap-2">
                     <input className="field min-w-0 flex-1 basis-40 bg-transparent px-1 font-medium placeholder:font-normal placeholder:text-soft" aria-label={`Name of ${name}`} placeholder="Name, such as Style or Data" maxLength={80} value={i.title} onChange={(e) => edit(i.id, { title: e.target.value })} />
                     {/* Where there's no room beside the name, it goes on a line of its own under it. */}
-                    <select className="pick @max-md:order-last" aria-label={`Who follows ${name}`} value={i.for ?? ""} onChange={(e) => edit(i.id, { for: (e.target.value || undefined) as Instruction["for"] }, 0)}>
+                    <select className="pick @max-md:order-last @max-md:w-full" aria-label={`Who follows ${name}`} value={i.for ?? ""} onChange={(e) => edit(i.id, { for: (e.target.value || undefined) as Instruction["for"] }, 0)}>
                       <option value="">Every agent</option>
                       <option value="build">Building only</option>
                       <option value="debug">Debugging only</option>
@@ -84,12 +84,12 @@ export function Instructions({ value, save, presets }: { value: Instruction[]; s
           })}
         </ul>
       )}
-      <div className={`flex flex-wrap items-center gap-2 ${list.length ? "mt-3" : ""}`}>
+      <div className={`@container ${list.length ? "mt-3" : ""}`}><div className="actions">
         <button type="button" className="btn" disabled={list.length >= MOST} onClick={() => add({ id: crypto.randomUUID().slice(0, 8), title: "", text: "", on: true })}><Plus className="size-4" /> Add instructions</button>
         {!list.some((i) => i.for === "debug") && list.length < MOST && !presets && <button type="button" className="btn" title="Only agents that look into what's broken follow these" onClick={() => add({ id: crypto.randomUUID().slice(0, 8), title: "Debugging", text: "", on: true, for: "debug" })}><Bug className="size-4" /> Add debugging instructions</button>}
-        {presets && list.length < MOST && PRESETS.some((p) => !has(list, p)) && <details><summary className="link py-2">Add a preset</summary><div className="flex flex-wrap gap-2">{PRESETS.filter((p) => !has(list, p)).map((p) => <button key={p.id} type="button" className="btn" onClick={() => add(p)}>Add "{p.title}"</button>)}</div></details>}
+        {presets && list.length < MOST && PRESETS.some((p) => !has(list, p)) && <details className="group"><summary className="btn-link list-none">Add a preset <ChevronDown className="size-4 group-open:rotate-180" /></summary><div className="flex flex-wrap gap-2">{PRESETS.filter((p) => !has(list, p)).map((p) => <button key={p.id} type="button" className="btn" onClick={() => add(p)}>Add "{p.title}"</button>)}</div></details>}
         <span role="status" className="text-soft">{state === "saving" ? "Saving…" : state === "saved" ? "Saved" : ""}</span>
-      </div>
+      </div></div>
       <div className="mt-2 empty:hidden"><Err>{error}</Err></div>
     </div>
   );

@@ -21,8 +21,8 @@ export function Templates({ onUse }: { onUse: (s: Start) => boolean }) {
         </label>
       </div>
       {!words.trim() && (
-        <div role="group" aria-label="Kind of app" className="mt-3 flex flex-wrap gap-1">
-          {GROUPS.map((g) => <button key={g} aria-pressed={g === group} className="min-h-9 rounded-md px-3 text-soft hover:text-ink aria-pressed:bg-sunk aria-pressed:font-medium aria-pressed:text-ink" onClick={() => setGroup(g)}>{g}</button>)}
+        <div role="group" aria-label="Kind of app" className="seg mt-3">
+          {GROUPS.map((g) => <button key={g} aria-pressed={g === group} onClick={() => setGroup(g)}>{g}</button>)}
         </div>
       )}
       <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -41,7 +41,7 @@ function Choices({ t, back, onUse }: { t: Template; back: () => void; onUse: (s:
   const [picks, setPicks] = useState<Record<string, string>>(() => firstPicks(t));
   return (
     <section aria-labelledby="template" className="rounded-lg border border-line bg-panel p-5">
-      <button className="link inline-flex min-h-9 items-center gap-1.5" onClick={back}><ArrowLeft className="size-4" /> All templates</button>
+      <button className="btn-link" onClick={back}><ArrowLeft className="size-4" /> All templates</button>
       <h2 id="template" className="mt-2 text-lg font-semibold">{t.name}</h2>
       <p className="mt-1 text-soft">{t.about}</p>
       <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

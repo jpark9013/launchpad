@@ -1,18 +1,25 @@
-import { existsSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
 import path from "node:path";
-import { expect, onTestFinished, test } from "vitest";
-import { settings } from "../server/db.ts";
-import { addNewPresets, forEveryApp, isGame, MOST_BLOCKS, MOST_TEXT } from "../server/instructions.ts";
-import { staff } from "../server/pipeline.ts";
+import { expect, onTestFinished, test, vi } from "vitest";
+import { repos, runs, settings } from "../server/db.ts";
+import { addNewPresets, forEveryApp, GAMES, isGame, MOST_BLOCKS, MOST_TEXT } from "../server/instructions.ts";
+import { speed } from "../server/look.ts";
+import { going, recoverInterrupted, staff } from "../server/pipeline.ts";
 import { PRESETS } from "../server/presets.ts";
-import { nextPrompt, systemFor } from "../server/prompts.ts";
+import { gamePrompt, nextPrompt, systemFor } from "../server/prompts.ts";
+import { gameUpdates, leaveGame, nextGames, updateGames } from "../server/refresh.ts";
 import { choose, difficultyOf, escalate, rank, type Task } from "../server/router.ts";
+import { lendStarter } from "../server/scaffold.ts";
 import { lend, skillList, skillsFor } from "../server/skills.ts";
 import { askedAccess } from "../server/triage.ts";
 import type { Provider, Repo } from "../server/types.ts";
 import { gitRepo, repo, sh } from "./helpers.ts";
 
 /** What keeps a request from costing more than it has to. */
+
+/** Every run waits here first, and then ends without asking a model or the network for anything. */
+const door = vi.hoisted(() => ({ open: () => {}, shut: Promise.resolve() }));
+vi.mock("../server/sandbox.ts", async (real) => ({ ...(await real<object>()), sandboxProblem: () => door.shut.then(() => "Not in this test.") }));
 
 const plans: Provider[] = ["claudeplan", "chatgpt", "googleplan"];
 const easy: Task = { difficulty: difficultyOf(1), output: 800, context: 5000 };
@@ -123,4 +130,97 @@ test("a request to open sign-ups changes the setting, and only when it's said ou
   for (const p of ["Enable Launchpad's shared Google sign-in for this app using its server-side configuration, and set ACCESS_MODE=open to remove the invite requirement", "remove the invite code", "Please get rid of the annoying invitation code", "change ACCESS_MODE from invite to open", "let anyone sign up"]) expect(askedAccess(p), p).toBe("open");
   expect(askedAccess("Set ACCESS_MODE to invite")).toBe("invite");
   for (const p of ["Don't set ACCESS_MODE=open", "do not remove the invite code", "Remove the invite button from the header", "Make the invite code easier to copy", "why did you let anyone sign up", "Remove the old chart"]) expect(askedAccess(p), p).toBeNull();
+});
+
+test("menus are as tall as the buttons beside them in Safari too, here and in every new app", () => {
+  for (const f of ["web/style.css", "templates/base/app/globals.css", "templates/starters/everyday/kit/app/globals.css", "templates/starters/game-3d/app/globals.css"]) expect(readFileSync(f, "utf8"), f).toMatch(/\nselect:not\(\[multiple\], \[size\]\) \{\s+appearance: none;/);
+});
+
+test("every menu in Launchpad has a shared class, so that none is sized by itself", () => {
+  for (const f of readdirSync("web").filter((f) => f.endsWith(".tsx"))) {
+    // An arrow in a handler isn't the end of the tag.
+    for (const [tag] of readFileSync(`web/${f}`, "utf8").replaceAll("=>", "  ").matchAll(/<select\b(?:\{[^<]*\}|[^<>])*>/g)) expect(tag, f).toMatch(/className=(?:"|\{`)(?:field|pick)[ "]/);
+  }
+  const css = readFileSync("web/style.css", "utf8");
+  for (const c of ["btn", "btn-go", "btn-link", "field", "pick", "go"]) expect(css, c).toMatch(new RegExp(`\\n  \\.${c} \\{ @apply [^}]*min-h-\\(--tall\\)`));
+  expect(css).not.toMatch(/\.toolbar \{[^}]*flex-wrap/);
+});
+
+test("a look says how fast a game is, and doesn't mistake the browser's limit for the game's", () => {
+  expect(speed(144, 2.13, true)).toMatch(/144 frames a second here, with 2\.1 ms of its own work in each\. That's fast enough/);
+  expect(speed(60, 2, true)).toMatch(/may be what stops at 60.*work in each frame/);
+  expect(speed(48, 19, true)).toMatch(/too slow: a game should hold 100/);
+  expect(speed(48, null, false)).toBe("It draws 48 frames a second here. An ordinary phone is several times slower than this computer.");
+});
+
+test("games made earlier are offered an update, two go at once, none is started twice, and done means it succeeded", async () => {
+  const add = (id: string, over: Partial<Repo> = {}, deps = {}) => repos.insert(repo(gitRepo({ "package.json": JSON.stringify({ dependencies: deps }) }), { id, name: id, template: "base", origin: "created", description: "A surf game", ...over })).id;
+  const states = () => Object.fromEntries(gameUpdates().map((g) => [g.id, g.state]));
+  const shut = () => void (door.shut = new Promise((r) => (door.open = r)));
+  const games = [add("ramp"), add("delve", { description: "" }, { phaser: "4" }), add("kart")];
+  add("notes", { description: "Keeps notes" });
+  add("bot", { template: "service" });
+  add("foreign", { template: null, origin: "imported" });
+  add("resting", { paused: ["vercel"] });
+  add("new", { games: GAMES });
+  add("own", { self: true });
+  expect(states()).toEqual({ ramp: "ready", delve: "ready", kart: "ready" });
+  expect(() => updateGames(["notes", "new", "gone"])).toThrow(/nothing left/);
+
+  shut();
+  updateGames([...games, "ramp"]);
+  expect(() => updateGames(["ramp"])).toThrow(/nothing left/);
+  nextGames();
+  expect(states()).toEqual({ ramp: "working", delve: "working", kart: "queued" });
+  expect(going()).toBe(2);
+  expect(runs.forRepo("ramp")).toMatchObject([{ mode: "edit", state: "running", asked: { games: GAMES } }]);
+  leaveGame("kart");
+  expect(states().kart).toBe("ready");
+  updateGames(["kart"]);
+  expect(() => leaveGame("ramp")).toThrow(/already begun/);
+
+  // One that ends makes room for the next. Having failed, it isn't done and isn't started again by itself.
+  const first = door.open;
+  shut();
+  first();
+  await vi.waitFor(() => expect(states()).toEqual({ ramp: "failed", delve: "failed", kart: "working" }));
+  expect(gameUpdates().find((g) => g.id === "ramp")).toMatchObject({ why: "Not in this test.", run: runs.forRepo("ramp")[0].id });
+  nextGames();
+  expect(runs.forRepo("ramp")).toHaveLength(1);
+  // Asked for again, it goes on from where it was.
+  updateGames(["ramp"]);
+  expect(runs.forRepo("ramp")).toMatchObject([{ state: "running", resumes: runs.forRepo("ramp")[1].id }, { state: "failed" }]);
+  door.open();
+  await vi.waitFor(() => expect(going()).toBe(0));
+
+  // Cut off by a restart, it's carried on once and not begun anew.
+  updateGames(["delve"]);
+  await vi.waitFor(() => expect(going()).toBe(0));
+  runs.update(runs.forRepo("delve", 1)[0].id, { state: "running", resumes: undefined, finishedAt: null, error: null });
+  const before = runs.forRepo("delve").length;
+  nextGames();
+  expect(states().delve).toBe("working");
+  shut();
+  await recoverInterrupted();
+  nextGames();
+  expect(states().delve).toBe("working");
+  expect(runs.forRepo("delve")).toHaveLength(before + 1);
+  door.open();
+  await vi.waitFor(() => expect(going()).toBe(0));
+
+  // The list goes away once all of them are done.
+  repos.update("ramp", { games: GAMES });
+  expect(states()).toEqual({ ramp: "done", delve: "failed", kart: "failed" });
+  for (const id of ["delve", "kart"]) repos.update(id, { games: GAMES });
+  expect(gameUpdates()).toEqual([]);
+});
+
+test("a 3D game is shown the newest engine while it's brought up to date, and a 2D one only the aims", () => {
+  const made = (deps: object, description: string) => repo(gitRepo({ "package.json": JSON.stringify({ dependencies: deps }) }), { name: "Ramp", description, template: "base" });
+  const solid = made({ three: "1" }, "A surf game");
+  expect(gamePrompt(solid)).toMatch(/\.launchpad-files\/starter.*samples\/surf\/ come.*Off, Frame rate and Full.*never walk between ramps.*saved progress/s);
+  expect(gamePrompt(made({ phaser: "4" }, "A dungeon game"))).not.toMatch(/starter|ramp/);
+  lendStarter(solid.path);
+  for (const f of ["engine/strafe.ts", "components/game.tsx", "samples/surf/sim.ts"]) expect(existsSync(path.join(solid.path, ".launchpad-files/starter", f)), f).toBe(true);
+  expect(sh(solid.path, "status", "--porcelain")).toBe("");
 });

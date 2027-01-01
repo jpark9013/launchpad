@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect, test } from "vitest";
 import { build } from "vite";
 import { DATA_DIR } from "../server/config.ts";
 import { events, repos, runs } from "../server/db.ts";
-import { openBrowser } from "../server/tryout.ts";
+import { layoutOf, openBrowser } from "../server/tryout.ts";
 import { launch } from "./harness.ts";
 import type { Run, Stage } from "../server/types.ts";
 import { gitRepo, patient, publish } from "./helpers.ts";
@@ -155,7 +155,9 @@ test("a chat has tabs, and the model can be picked by hand and stays picked", { 
   expect(await how.locator("optgroup").evaluateAll((g) => g.map((x) => (x as HTMLOptGroupElement).label))).toEqual(["Launchpad picks the model", "Pick it yourself"]);
   expect(await page.getByLabel("How hard it thinks").count()).toBe(0);
   await how.selectOption({ label: "Claude Opus 5.6" });
-  await page.getByText("one agent, Claude Opus 5.6").waitFor();
+  // How hard it thinks is beside the number of agents, under what it will use.
+  await page.getByText("one agent, Claude Opus 5.6").click();
+  await page.getByLabel("Agents", { exact: true }).waitFor();
   await page.getByLabel("How hard it thinks").selectOption("low");
   await page.getByText(/Claude Opus 5\.6, low effort/).waitFor();
   // Wide enough to read what's picked, also beside the preview.
@@ -177,12 +179,62 @@ test("a chat has tabs, and the model can be picked by hand and stays picked", { 
   const phone = await open(390);
   await phone.goto(`${app.base}/#/repo/${id}`);
   await phone.getByLabel("How to choose the model and agents").selectOption({ label: "Claude Sonnet 5.6" });
-  await phone.getByLabel("How hard it thinks").waitFor();
-  expect((await phone.getByLabel("How to choose the model and agents").boundingBox())!.width).toBeGreaterThan(120);
+  await phone.getByText("one agent, Claude Sonnet 5.6").waitFor();
+  expect(await phone.getByLabel("How hard it thinks").count()).toBe(0);
+  expect((await phone.getByLabel("How to choose the model and agents").boundingBox())!.width).toBeGreaterThan(80);
   expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   if (process.env.SHOTS) await phone.screenshot({ path: path.join(process.env.SHOTS, "model-phone.png") });
   await Promise.all([page.context().close(), phone.context().close()]);
   expect(wrong).toEqual([]);
+});
+
+test("everything under a prompt box stays on one row and equally tall, at every width and text size", { timeout: patient(120_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const page = await open(1280);
+  for (const [to, model] of [[`/repo/${quiet}`, "auto"], [`/repo/${quiet}`, "claude|claude-opus-5-6"], ["/new", "auto"]]) {
+    await page.goto(`${app.base}/#${to}`);
+    const how = page.getByLabel("How to choose the model and agents");
+    await how.locator("option", { hasText: "Claude Opus 5.6" }).waitFor({ state: "attached" });
+    await how.selectOption(model);
+    for (const width of [390, 490, 530, 700, 800, 1024, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const size of ["small", "normal", "large", "huge"]) {
+        await page.evaluate((s) => (document.documentElement.dataset.size = s), size);
+        const row = await page.locator(".toolbar").evaluate((bar) => {
+          const all = [...bar.children].map((e) => e.getBoundingClientRect()).filter((b) => b.width > 1), round = (n: number) => Math.round(n);
+          const box = bar.getBoundingClientRect(), name = bar.querySelector("select")!;
+          return { tall: new Set(all.map((b) => round(b.height))).size, lines: new Set(all.map((b) => round(b.top + b.height / 2))).size, inside: all.every((b) => b.left >= box.left && b.right <= box.right + 0.5), menu: name.clientWidth, unit: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+        });
+        // Wide enough to read "Auto" next to its arrow.
+        expect(row, `${to} with ${model} at ${width}, ${size}`).toMatchObject({ tall: 1, lines: 1, inside: true });
+        expect(row.menu / row.unit, `${to} at ${width}, ${size}`).toBeGreaterThan(4.4);
+      }
+    }
+    for (const name of to === "/new" ? [] : ["Build", "Plan", "Ask"]) expect(await page.getByRole("button", { name, exact: true }).count()).toBe(1);
+    await how.selectOption("auto");
+  }
+  await page.context().close();
+  expect(wrong).toEqual([]);
+});
+
+test("controls that don't line up are noticed inside groups and wrappers too, and things stacked on purpose aren't", { timeout: patient(60_000) }, async ({ skip }) => {
+  if (!browser) return skip("There's no browser here.");
+  const page = await browser.newPage({ viewport: { width: 560, height: 700 } });
+  const b = "height:36px;background:#ddd;border:0", part = "height:32px;border:0;background:none";
+  const group = `<div role="group" aria-label="What to do" style="display:flex;background:#eee;padding:2px"><button style="${part};background:#fff">Build</button><button style="${part}">Plan</button><button style="${part}">Ask</button></div>`;
+  const row = (inside: string, more = "") => `<div style="display:flex;gap:6px;align-items:center;${more}">${inside}</div>`, button = (name: string) => `<button style="${b}">${name}</button>`;
+  const said = async (html: string) => (await page.setContent(html), (await layoutOf(page, false, false)).map((f) => f.saw).join(" "));
+  // The prompt box as it was: the menu by itself on a second line, and shorter.
+  expect(await said(row(`${group}<div style="order:9;width:100%;display:flex"><select style="height:24px"><option>Auto</option></select></div><button style="${b};margin-left:auto">Send</button>`, "flex-wrap:wrap;width:490px"))).toMatch(/“What to do”, “Auto”, “Send” don't fit on one line, and the last is left alone below, at another height/);
+  expect(await said(row(`${group}<span><select style="height:24px"><option>Auto</option></select></span>${button("Send")}`))).toMatch(/“What to do”, “Auto”, “Send” stand side by side but aren't equally tall/);
+  for (const fine of [
+    row(`${group}<select style="${b}"><option>Auto</option></select>${button("Send")}`),
+    `<div style="display:flex;flex-direction:column;gap:8px">${row(button("One") + button("Two"))}${row(button("Save"))}</div>`,
+    `<div style="display:grid;gap:8px;width:300px">${button("One")}${button("Two")}${button("Three")}</div>`,
+    row(`<input aria-label="Folder" style="height:36px;width:100%">${button("Choose")}${button("Save")}`, "flex-wrap:wrap;width:350px"),
+    row(`<p style="flex:1 1 260px">Words about it</p><span style="display:flex;gap:8px">${button("Pause")}${button("Remove")}</span>`, "flex-wrap:wrap;width:300px"),
+  ]) expect(await said(fine)).toBe("");
+  await page.close();
 });
 
 test("the owner switches free uses on by approving a key", { timeout: patient(60_000) }, async ({ skip }) => {

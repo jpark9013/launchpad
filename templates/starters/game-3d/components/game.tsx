@@ -2,17 +2,21 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { screenRate, startLoop } from "@/common/game-loop";
+import { PerfMeter } from "@/common/perf-meter";
 import type { Device, Input } from "@/engine/input";
 import { promptFor } from "@/engine/input";
 import type { Difficulty, Kit, Result, Running } from "@/engine/game";
 import { loadProgress, loadSettings, saveProgress, saveSettings, type Settings } from "@/engine/save";
 import { game } from "@/game";
+import { type Measured, Meter, NOTHING, ROOM } from "./meter";
 import { Touch } from "./touch";
 
 type Hud = typeof game.first;
 type Screen = "menu" | "playing" | "paused" | "over";
 interface Progress { open: number; level: number; difficulty: Difficulty; pick: number }
 const FIRST: Progress = { open: 1, level: 0, difficulty: "normal", pick: 0 };
+/** What F3 goes to from each. */
+const NEXT = { off: "rate", rate: "full", full: "off" } as const;
 
 /** What runs outside React, from the first frame until the page is left. */
 interface Machine { input: Input; play(p: Progress): Promise<void>; go(): void; /** Stops the game. In the menu the level turns behind it. */ hold(menu: boolean): void; apply(s: Settings): void; dispose(): void }
@@ -27,7 +31,8 @@ export function GameScreen({ name }: { name: string }) {
   const [device, setDevice] = useState<Device>("keys");
   const [settings, setSettings] = useState<Settings | null>(null);
   const [progress, setProgress] = useState<Progress>(FIRST);
-  const [rate, setRate] = useState(0);
+  const [measured, setMeasured] = useState<Measured>(NOTHING);
+  const [limit, setLimit] = useState("");
   const [panel, setPanel] = useState<"settings" | "help" | null>(null);
 
   const pause = useCallback(() => setScreen((s) => (s === "playing" ? "paused" : s)), []);
@@ -45,7 +50,9 @@ export function GameScreen({ name }: { name: string }) {
         (setResult(r), setScreen("over"));
         if (r.won) setProgress((p) => { const next = { ...p, open: Math.min(game.levels.length, Math.max(p.open, p.level + 2)) }; saveProgress(next); return next; });
       },
-      pause, device: setDevice, rate: setRate, loaded: (n) => !gone && setLoaded(n),
+      pause, device: setDevice, measured: setMeasured, screen: (n) => !gone && setLimit(limitOf(n)),
+      display: () => setSettings((s) => { if (!s) return s; const next = { ...s, display: NEXT[s.display] }; (saveSettings(next), machine.current?.apply(next)); return next; }),
+      loaded: (n) => !gone && setLoaded(n),
     }, was, () => gone).then((m) => {
       if (!m) return;
       if (gone) return m.dispose();
@@ -75,9 +82,9 @@ export function GameScreen({ name }: { name: string }) {
   const back = useCallback(() => { if (panel) setPanel(null); else setScreen((s) => (s === "paused" ? "playing" : s)); }, [panel]);
   useMenus(screen !== "playing", back);
 
-  const ready = loaded >= 1, { Hud } = game;
+  const ready = loaded >= 1, { Hud } = game, display = screen === "playing" ? (settings?.display ?? "off") : "off";
   return (
-    <main ref={box} className="fixed inset-0 overflow-hidden bg-[var(--dark)] text-white" data-screen={screen}>
+    <main ref={box} className="fixed inset-0 overflow-hidden bg-[var(--dark)] text-white" data-screen={screen} style={{ "--meter": ROOM[display] } as React.CSSProperties}>
       <canvas ref={canvas} className="absolute inset-0 size-full outline-none" aria-label={name} />
       {screen !== "menu" && <div className="pointer-events-none absolute inset-0 z-10"><Hud hud={hud} device={device} /></div>}
       {screen === "playing" && device === "touch" && machine.current && <Touch input={machine.current.input} />}
@@ -88,7 +95,7 @@ export function GameScreen({ name }: { name: string }) {
         </div>
       )}
 
-      {settings?.rate && screen === "playing" && <p className="pointer-events-none absolute bottom-0 left-1/2 z-30 -translate-x-1/2 bg-black/60 px-2 py-0.5 text-sm tabular-nums" style={{ marginBottom: "env(safe-area-inset-bottom)" }}>{rate} frames a second</p>}
+      {display !== "off" && <Meter of={measured} full={display === "full"} />}
 
       {screen === "menu" && (
         <Panel side>
@@ -148,6 +155,7 @@ export function GameScreen({ name }: { name: string }) {
                   <Row k={game.controls.move} v={device === "touch" ? "Drag on the left" : device === "pad" ? "Left stick" : "WASD or arrows"} />
                   {game.controls.look && <Row k="Look" v={device === "touch" ? "Drag on the right" : device === "pad" ? "Right stick" : "Mouse"} />}
                   {game.controls.actions.filter((a) => device === "keys" || a.pad).map((a) => <Row key={a.id} k={a.label} v={device === "touch" ? (a.touch ? "Its button" : "By itself") : promptFor(a, device)} />)}
+                  <Row k="Performance display" v={device === "keys" ? "F3, or fn and F3 on a Mac" : "In Settings"} />
                 </dl>
               </>
             ) : (
@@ -159,8 +167,10 @@ export function GameScreen({ name }: { name: string }) {
                 {game.controls.look && <Slide label="Look speed" value={settings.sensitivity} min={0.3} max={2.5} onChange={(sensitivity) => change({ sensitivity })} />}
                 {(game.controls.look || game.controls.tilt) && <Tick label={game.controls.look ? "Up looks down" : "Up dives, like a real stick"} on={settings.invert} onChange={(invert) => change({ invert })} />}
                 <Tick label="Less camera movement" on={settings.calm} onChange={(calm) => change({ calm })} />
-                <Tick label="Show frames a second" on={settings.rate} onChange={(rate) => change({ rate })} />
-                <label className="mt-4 flex items-center justify-between gap-4">Detail<select className="h-11 rounded-lg bg-white/15 px-3 text-base" value={settings.quality} onChange={(e) => change({ quality: e.target.value as Settings["quality"] })}><option className="text-black" value="auto">Automatic</option><option className="text-black" value="low">Low</option><option className="text-black" value="high">High</option></select></label>
+                <Choose label="Performance display" value={settings.display} of={{ off: "Off", rate: "Frame rate", full: "Full" }} onChange={(display) => change({ display })} />
+                {settings.display === "full" && <p className="mt-2 text-sm text-white/75">Work is the time the game's own code takes for a frame, and how many frames a second that alone would allow. The graphics card isn't counted and may allow fewer.</p>}
+                {limit && <p className="mt-2 text-sm text-white/75">{limit}</p>}
+                <Choose label="Detail" value={settings.quality} of={{ auto: "Automatic", low: "Most frames", high: "Best looks" }} onChange={(quality) => change({ quality })} />
               </>
             )}
             <div className="mt-6 grid"><Go autoFocus onClick={() => setPanel(null)}>Done</Go></div>
@@ -171,17 +181,19 @@ export function GameScreen({ name }: { name: string }) {
   );
 }
 
-interface Told { hud(part: Partial<Hud>): void; over(r: Result): void; pause(): void; device(d: Device): void; /** Frames a second. */ rate(n: number): void; loaded(part: number): void }
+interface Told { hud(part: Partial<Hud>): void; over(r: Result): void; pause(): void; device(d: Device): void; /** Twice a second, while the display is on. */ measured(m: Measured): void; /** What the screen can show, measured before the game is drawn. */ screen(rate: number): void; /** F3. */ display(): void; loaded(part: number): void }
 
 async function build(canvas: HTMLCanvasElement, box: HTMLElement, first: Settings, told: Told, at: Progress, gone: () => boolean): Promise<Machine | null> {
   const [THREE, { Stage, free }, { Art }, { Effects }, { Sound }, { Input }, { Physics }] = await Promise.all([import("three"), import("@/engine/stage"), import("@/engine/art"), import("@/engine/effects"), import("@/engine/sound"), import("@/engine/input"), import("@/engine/physics")]);
   const fps = await screenRate(); // before anything heavy is drawn
   if (gone()) return null;
+  told.screen(fps);
   const stage = new Stage(canvas), art = new Art(), sound = new Sound();
   const settings = { ...first };
-  const input = new Input(game.controls, canvas, { pause: told.pause, device: told.device });
+  const input = new Input(game.controls, canvas, { pause: told.pause, device: told.device, display: told.display });
   let running: Running | null = null, root = new THREE.Group(), physics: Awaited<ReturnType<typeof Physics.create>> | null = null, effects: InstanceType<typeof Effects> | null = null;
-  let playing = false, menu = true, still = false, ended = 0, time = 0, turn = 0, auto = 1, frames = 0, since = 0;
+  let playing = false, menu = true, still = false, ended = 0, time = 0, turn = 0, auto = 1, since = 0;
+  const meter = new PerfMeter();
 
   const clear = () => {
     running?.dispose?.();
@@ -191,6 +203,7 @@ async function build(canvas: HTMLCanvasElement, box: HTMLElement, first: Setting
   const apply = (s: Settings) => {
     Object.assign(settings, s);
     sound.set(s);
+    meter.on = s.display !== "off";
     (input.sensitivity = s.sensitivity, input.invert = s.invert);
     stage.setQuality(s.quality === "low" ? 0 : s.quality === "high" ? 1 : auto);
   };
@@ -218,11 +231,11 @@ async function build(canvas: HTMLCanvasElement, box: HTMLElement, first: Setting
   apply(settings);
 
   const stop = startLoop({
-    step: (seconds) => { if (playing && running) (running.step(seconds), input.settle()); },
+    step: (seconds) => { if (playing && running) (meter.begin(), running.step(seconds), input.settle()); },
     draw: (alpha, seconds) => {
       if (!running) return;
+      if (playing) meter.begin();
       time += seconds;
-      if (settings.rate && (frames++, (since += seconds) > 0.5)) (told.rate(Math.round(frames / since)), (frames = since = 0));
       // Nothing moves while it's paused, so the last picture stays.
       if (still && !stage.stale) return;
       input.poll(seconds);
@@ -240,6 +253,8 @@ async function build(canvas: HTMLCanvasElement, box: HTMLElement, first: Setting
       sound.listen(stage.camera);
       stage.draw(running.centre);
       still = !playing && (!menu || settings.calm);
+      meter.end();
+      if (meter.on && playing && (since += seconds) > 0.5) ((since = 0), told.measured({ ...meter.read(), ...stage.drawn, screen: fps }));
     },
     onQuality: (level) => { auto = level; if (settings.quality === "auto") stage.setQuality(level); },
     fps,
@@ -247,7 +262,7 @@ async function build(canvas: HTMLCanvasElement, box: HTMLElement, first: Setting
 
   return {
     input, play, apply,
-    go: () => { (playing = true, menu = still = false, input.clear(), (input.enabled = true), input.capture(), void sound.start().then(() => sound.resume())); },
+    go: () => { (playing = true, menu = still = false, meter.clear(), input.clear(), (input.enabled = true), input.capture(), void sound.start().then(() => sound.resume())); },
     hold: (on) => { (playing = false, menu = on, still = false, (input.enabled = false), input.release(), sound.pause()); },
     dispose: () => { (stop(), clear(), input.dispose(), sound.dispose(), stage.dispose()); },
   };
@@ -269,6 +284,15 @@ const Round = ({ label, onClick, children }: { label: string; onClick: () => voi
 const Row = ({ k, v }: { k: string; v: string }) => <div className="flex justify-between gap-4 py-2"><dt>{k}</dt><dd className="text-right font-semibold">{v}</dd></div>;
 const Slide = ({ label, value, min = 0, max = 1, onChange }: { label: string; value: number; min?: number; max?: number; onChange: (v: number) => void }) => <label className="mt-4 block">{label}<input type="range" className="mt-1 block h-8 w-full accent-[var(--accent)]" min={min} max={max} step={0.05} value={value} onChange={(e) => onChange(Number(e.target.value))} /></label>;
 const Tick = ({ label, on, onChange }: { label: string; on: boolean; onChange: (v: boolean) => void }) => <label className="mt-3 flex min-h-11 items-center justify-between gap-4">{label}<input type="checkbox" className="size-6 accent-[var(--accent)]" checked={on} onChange={(e) => onChange(e.target.checked)} /></label>;
+
+const Choose = <T extends string>({ label, value, of, onChange }: { label: string; value: T; of: Record<T, string>; onChange: (v: T) => void }) => <label className="mt-4 flex items-center justify-between gap-4">{label}<select className={`h-11 w-36 shrink-0 rounded-lg bg-white/15 px-3 text-base ${RING}`} value={value} onChange={(e) => onChange(e.target.value as T)}>{(Object.keys(of) as T[]).map((v) => <option key={v} className="text-black" value={v}>{of[v]}</option>)}</select></label>;
+
+/** Safari, and Mac windows built on it, hold a page near 60 frames a second whatever the screen could do. Nothing to say anywhere else. */
+function limitOf(rate: number) {
+  const { userAgent: is, maxTouchPoints } = navigator;
+  if (rate > 66 || !/AppleWebKit/.test(is) || /Chrome|Chromium|Android/.test(is)) return "";
+  return /Macintosh/.test(is) && maxTouchPoints < 2 ? "Safari limits pages to about 60 frames a second. Chrome follows the screen." : "iPhones and iPads limit web pages to about 60 frames a second.";
+}
 
 /** Escape goes back, and a gamepad works in the menus too: up and down move, A presses, B goes back. */
 function useMenus(on: boolean, back: () => void) {

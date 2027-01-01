@@ -43,6 +43,8 @@
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
 }
 @layer base {
+  /* How tall everything is that's pressed, typed in or picked from. It's set for a place and never for one button, so whatever stands side by side lines up. */
+  :root { --tall: 2.5rem; }
   body { background: var(--bg); color: var(--ink); font-size: 0.9375rem; line-height: 1.5; -webkit-font-smoothing: antialiased; }
   button:not(:disabled), select, summary { cursor: pointer; }
   :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -52,9 +54,24 @@
   li::marker { font-variant-numeric: normal; }
 }
 @layer components {
-  /* A button, a field and a menu that stand side by side are equally tall. Inside a toolbar everything is a size smaller instead. */
-  .btn { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-line bg-panel px-3.5 font-medium whitespace-nowrap hover:border-soft disabled:opacity-50; }
-  .btn-go { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-go px-4 font-semibold whitespace-nowrap text-go-ink hover:brightness-95 disabled:opacity-50; }
+  /* A prompt box's toolbar and the lists in the sidebar are a size smaller. */
+  .tight, .toolbar { --tall: 2.25rem; }
+  .btn { @apply inline-flex min-h-(--tall) items-center justify-center gap-2 rounded-md border border-line bg-panel px-3.5 font-medium whitespace-nowrap hover:border-soft disabled:opacity-50; }
+  .btn-go { @apply inline-flex min-h-(--tall) items-center justify-center gap-2 rounded-md bg-go px-4 font-semibold whitespace-nowrap text-go-ink hover:brightness-95 disabled:opacity-50; }
+  /* Words that do something, as tall as the buttons they stand beside. */
+  .btn-link { @apply inline-flex min-h-(--tall) items-center gap-1.5 text-left underline decoration-line decoration-2 underline-offset-4 hover:decoration-ink disabled:opacity-50; }
+  /* Buttons that belong together. Inside an @container they share one line, or all get their own, so that none is left over below. */
+  .actions { @apply flex flex-wrap items-center gap-2 @max-lg:flex-col @max-lg:items-stretch; }
+  /* The same for fields and the button that sends them. */
+  .ask { @apply flex items-end gap-3 @max-lg:flex-col @max-lg:items-stretch; }
+  .ask > label { @apply min-w-0 flex-1 font-medium; }
+  /* A line in the sidebar. */
+  .item { @apply flex min-h-(--tall) items-center gap-2 rounded-md px-2 hover:bg-sunk aria-[current=page]:bg-sunk aria-[current=page]:font-medium; }
+  /* A few choices of which one is on. When they don't fit, they scroll. */
+  .seg { @apply flex w-fit max-w-full shrink-0 overflow-x-auto rounded-md bg-sunk p-0.5; scrollbar-width: none; }
+  .seg > button { @apply inline-flex min-h-[calc(var(--tall)-0.25rem)] shrink-0 items-center gap-1.5 rounded px-3 font-medium whitespace-nowrap text-soft hover:text-ink focus-visible:-outline-offset-2 aria-pressed:bg-panel aria-pressed:text-ink; }
+  /* A menu as wide as its words. One that fills its column is a .field. */
+  .pick { @apply min-h-(--tall) max-w-full min-w-0 truncate rounded-md border border-line bg-panel px-3 font-medium hover:border-soft; }
   /* What sticks stops at a scroller's padding and leaves a gap that text shows through, so the space at the top scrolls along instead. */
   .scroller { @apply min-h-0 flex-1 overflow-y-auto pb-5 before:block before:h-5; }
   /* What's read, at a comfortable width in a pane of any size. The scroller itself stays as wide as its pane, so its scrollbar is at the pane's edge. */
@@ -65,16 +82,21 @@
   /* The selected tab's line rests on the row's own. A row that's too long scrolls without a scrollbar in it. */
   .tabs { @apply shrink-0 overflow-x-auto overflow-y-hidden border-b border-line; scrollbar-width: none; }
   .tab { @apply shrink-0 border-b-2 border-transparent pt-2.5 pb-2 font-medium whitespace-nowrap text-soft hover:text-ink focus-visible:-outline-offset-2 aria-selected:border-ink aria-selected:text-ink; }
-  .field { @apply min-h-10 w-full rounded-md border border-line bg-panel px-3 py-2 placeholder:text-soft; }
-  /* One row at every width: menus give way first, then words give way to icons. */
-  .toolbar { @apply flex shrink-0 items-center gap-1.5 px-3 pb-3 @max-2xl:flex-wrap; }
-  .picks { @apply flex min-w-0 items-center gap-1.5 @max-2xl:order-last @max-2xl:w-full @max-2xl:flex-wrap; }
-  .tool { @apply grid size-9 shrink-0 place-items-center rounded-md hover:bg-sunk; }
+  .field { @apply min-h-(--tall) w-full rounded-md border border-line bg-panel px-3 py-2 placeholder:text-soft; }
+  .tool { @apply grid size-(--tall) shrink-0 place-items-center rounded-md hover:bg-sunk disabled:opacity-50; }
+  /* One row at every width: the last button's words go first, then those of the choices, and the menu is cut short. */
+  .toolbar { @apply flex shrink-0 items-center gap-1.5 px-3 pb-3 @max-xs:gap-1 @max-xs:px-2 @max-xs:pb-2; }
+  .toolbar .pick, .toolbar .btn { @apply min-w-0 shrink border-transparent bg-sunk px-2.5 hover:border-line; }
+  .toolbar .seg > button { @apply px-2.5 @max-md:px-2 @max-xs:px-1.5; }
+  .toolbar .seg svg { @apply size-4 @md:@max-2xl:hidden; }
+  .toolbar .seg span { @apply @max-md:sr-only; }
+  /* With very large letters in a very small box: typing @ does the same as its button. */
+  .toolbar .tool + .tool { @apply @max-xs:hidden; }
   .menu { @apply absolute top-full z-30 mt-1 w-max min-w-44 rounded-md border border-line bg-panel p-1 shadow-lg; }
   .menu > button { @apply flex min-h-9 w-full items-center gap-2.5 rounded px-2.5 text-left hover:bg-sunk disabled:opacity-50; }
-  .pick { @apply min-h-9 min-w-0 shrink truncate rounded-md bg-sunk px-2 font-medium; }
-  .go { @apply inline-flex items-center justify-center gap-2 rounded-md bg-go font-semibold whitespace-nowrap text-go-ink hover:brightness-95 disabled:opacity-50 ml-auto min-h-9 shrink-0 px-3.5 @max-lg:px-2.5; }
-  .go > span { @apply @max-lg:sr-only; }
+  .go { @apply ml-auto inline-flex min-h-(--tall) shrink-0 items-center justify-center gap-2 rounded-md bg-go px-3.5 font-semibold whitespace-nowrap text-go-ink hover:brightness-95 disabled:opacity-50 @max-2xl:px-2.5; }
+  .go > span { @apply @max-2xl:sr-only; }
+  /* Inside a sentence. */
   .link { @apply underline decoration-line decoration-2 underline-offset-4 hover:decoration-ink; }
   .prose-run p, .prose-run ul, .prose-run ol, .prose-run pre { @apply my-2; }
   .prose-run ul { @apply list-disc pl-5; }
@@ -88,3 +110,10 @@
 @keyframes pulse-go { 50% { opacity: 0.35; } }
 .pulsing { animation: pulse-go 1.4s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .pulsing { animation: none; } }
+
+/* Safari, and every Mac window that shows web pages, draws a menu at a height of its own and ignores ours. Without that look a menu is as tall as the buttons beside it, and has its arrow from here. */
+select:not([multiple], [size]) {
+  appearance: none; text-overflow: ellipsis; padding-right: 1.9rem;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%);
+  background-position: right 1rem center, right 0.7rem center; background-size: 0.3rem 0.3rem; background-repeat: no-repeat;
+}

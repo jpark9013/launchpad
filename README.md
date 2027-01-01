@@ -82,6 +82,10 @@ Some templates begin from a small finished app instead of an empty page, which i
 
 What makes each of these good, and what to try with it, is in [server/checklists.ts](server/checklists.ts). Whoever builds the app and whoever tries it out both get that list.
 
+**Updating games you already have.** When Launchpad's way of making games has improved, Home lists the games it made that don't have it yet. Tick some and press **Update**: each gets an ordinary change that keeps its idea, look, levels and saves, is checked and put online like any other, and uses your AI plan. Two are worked on at a time, nothing starts by itself, and the list goes away when it's empty (`server/refresh.ts`; raise `GAMES` in `server/instructions.ts` when there's something new to bring).
+
+**Frame rate.** Games aim for 100 or more frames a second on a computer and have a setting that shows the frame rate. On a screen faster than 60 Hz, Launchpad's window lets a preview draw that fast too, where macOS allows it.
+
 Computer opponents are ordinary code in the game, never an AI model, so nobody has to sign in to play. The templates are in [web/templates.ts](web/templates.ts).
 
 ## Your list of apps
@@ -96,7 +100,7 @@ Review the suggested services and MCP tools. Green means set up, red means setup
 
 1. **Plan.** A small model names the app and decides whether it needs a backend and who may sign up.
 2. **Set up.** Copies `templates/base` (Next.js), plus `templates/fullstack` (accounts, Postgres, rate limits) when there's a backend. 3D games and everyday apps get a starter from `templates/starters` on top (`sampleFor` and `kitFor` in `server/creation.ts` decide). A program that runs by itself, such as a chess bot or a scraper, gets `templates/service` instead.
-3. **Build.** The chosen model writes the app, and can open it in a browser as it goes: every model gets a `look` tool that taps, types and plays at phone and desktop size and sees the picture (`server/look.ts`).
+3. **Build.** The chosen model writes the app, and can open it in a browser as it goes: every model gets a `look` tool that taps, types and plays at phone and desktop size and sees the picture (`server/look.ts`). For a game it also measures frames a second, without the 60 a hidden browser is normally held to, and the work per frame.
 4. **Check.** Production build, types, a real boot, and for apps with accounts a refused and an accepted sign-up. The workspace starter also tests two accounts for data isolation, and shared everyday apps test groups with an owner, a guest and an outsider. New games asking for challenging levels run seeded simulations against the actual rules using the shared difficulty checker. Failures go back to the model twice, then to a stronger one. Nothing ships until this passes.
 5. **Try it.** For new apps and larger changes. A browser goes through the finished app on a phone and a desktop, and finds pages that scroll sideways and buttons something else covers. Then a model that didn't build it uses it, scores it and says what's broken and what could be better. What's broken goes back to the builder, twice at most. If something still is, the app isn't put online unless you press **Ship anyway**.
 6. **Ship.** Secret scan, private GitHub repo, its own Neon database, Vercel. Always-on programs go to one small machine on Fly.io, about $2 a month. A failed deploy goes back to be fixed (see below).
@@ -155,6 +159,7 @@ The same box is on the home page, a repo's page and under every finished run.
 - **`@`** points at a file in the repo. A picture named this way is shown to the model.
 - **`/`** lists commands: `/plan`, `/ask`, `/review`, `/ship`, and any you've saved for Claude Code or Cursor in `.claude/commands` or `.cursor/commands`, in the repo or your home folder.
 - **Plan** gets you a plan to change or approve before any file is touched.
+- **Auto**, beside Build, Plan and Ask, can be changed to another way of choosing or to one model. Press the line under the box to also choose the number of agents and how hard the model thinks.
 - **Enter** sends, Shift+Enter starts a new line, and the up arrow brings back earlier prompts.
 
 **While it runs**, add to the request or edit it, on the run's page, the repo's page or **Running and limits**. The model reads it after its current step; until then you can change it or take it back. In a team, the lead hears it once the parts are back. Something added after the model has finished starts the next request by itself.
@@ -183,6 +188,8 @@ Both are under **More** at the top of the page of any app that's online. The **S
 Your apps share one library, so the same thing isn't written twice. Before a model writes something general it looks there, and what it writes that another app could use goes back. **Settings → Common library** lets you search by piece or app, filter to pieces in use and expand one to see its description and users.
 
 Every app gets its own copy, in `common/<name>`, so it builds anywhere without a private package. When Launchpad next changes an app, copies the app hasn't altered are brought up to date first, and the app's check runs against them. Nothing that's online changes by itself. A piece is only taken in when the run passed the app's check and the piece stands alone, holds nothing that looks like a secret and doesn't reach an AI account. Copies a run didn't touch, such as ones that came with a repo you imported, are never taken in.
+
+When a new version of Launchpad improves a piece it came with, yours is replaced too, unless one of your apps or you changed it.
 
 The library is a git repo on your computer, at `~/.launchpad/library`.
 

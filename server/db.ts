@@ -86,6 +86,9 @@ export const runs = {
   get: (id: string) => parse<Run>(db.prepare("select data from runs where id = ?").get(id)),
   forRepo: (repoId: string, limit = 50) =>
     db.prepare("select data from runs where repo_id = ? order by started_at desc, rowid desc limit ?").all(repoId, limit).map((r) => parse<Run>(r)!),
+  /** The newest one since then that brings this game up to date. */
+  forGame: (repoId: string, since: number) =>
+    parse<Run>(db.prepare("select data from runs where repo_id = ? and started_at >= ? and data -> 'asked' ->> 'games' is not null order by started_at desc, rowid desc limit 1").get(repoId, since)),
   /** Those that tried to put the app online, newest first. A pull request to Launchpad never goes live, so it isn't one. Kept runs from before `passed` have only the stage they ended at. */
   deploys: (repoId: string, before = Number.MAX_SAFE_INTEGER, limit = 20) =>
     db.prepare(`select data from runs where repo_id = ? and started_at < ? and exists (select 1 from json_each(data, '$.stages') where value = 'live')

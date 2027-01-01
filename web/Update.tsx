@@ -26,7 +26,7 @@ export function UpdateButton({ about: { update: u, queued }, reload }: { about: 
   if (queued) return (
     <div className="space-y-1 text-sm">
       <p role="status">Launchpad updates when everything running has finished.</p>
-      <button className="link min-h-9" disabled={busy} onClick={() => void act(async () => (await api("DELETE", "/api/update"), await reload()))}>Don't update yet</button>
+      <button className="btn-link" disabled={busy} onClick={() => void act(async () => (await api("DELETE", "/api/update"), await reload()))}>Don't update yet</button>
       <Err>{error}</Err>
     </div>
   );

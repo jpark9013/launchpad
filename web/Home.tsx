@@ -4,6 +4,7 @@ import { go, type State } from "./App.tsx";
 import { Dot, gitLine, Page, repoState } from "./bits.tsx";
 import { Composer } from "./Composer.tsx";
 import { AppIcon } from "./AppIcon.tsx";
+import { Games } from "./Games.tsx";
 import { inFolder, Waiting, waiting } from "./AppList.tsx";
 import { SandboxWarning } from "./Settings.tsx";
 import { hasModel } from "./Marketplace.tsx";
@@ -31,10 +32,11 @@ export function Home({ fresh, state, connections: c, onChange, onConnect }: { fr
         <>
           {notice}
           <p className="mt-3"><a href="#/new" className="link font-medium">Browse templates</a> for games, tools, sites, bots and more.</p>
+          {hasModel(c) && <Games games={state.games} onChange={onChange} />}
           <section className="mt-12">
             <div className="mb-2 flex items-center justify-between gap-4">
               <h2 className="text-lg font-semibold">Your apps and repos</h2>
-              <a href="#/import" className="link inline-flex min-h-9 shrink-0 items-center">Import a repo</a>
+              <a href="#/import" className="btn-link shrink-0">Import a repo</a>
             </div>
             {state.repos.length ? <Apps state={state} /> : <p className="max-w-prose break-words text-soft">Nothing tracked yet. Describe an app above, or import a folder you already have. New apps are created in {state.parent}.</p>}
           </section>

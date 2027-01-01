@@ -144,8 +144,8 @@ function Row({ run, repo, live, children }: { run: Run; repo: LiveRepo; live?: L
             <span className="flex flex-wrap items-center gap-x-2 text-sm text-soft"><Dot state={tone} /><span className={tone === "bad" ? "text-bad" : "text-ink"}>{said}</span><span>{[when(run.startedAt), run.finishedAt && minutes((run.finishedAt - run.startedAt) / 60_000), to, tried(live)].filter(Boolean).join(", ")}</span></span>
           </span>
         </button>
-        {code && (repo.github ? <a className="link" href={`https://github.com/${repo.github}/commit/${commit}`} target="_blank" rel="noreferrer" title="Open this commit on GitHub">{code}</a> : code)}
-        <a className="link text-sm" href={`#/run/${run.id}`}>Show the work</a>
+        {code && (repo.github ? <a className="btn-link" href={`https://github.com/${repo.github}/commit/${commit}`} target="_blank" rel="noreferrer" title="Open this commit on GitHub">{code}</a> : code)}
+        <a className="btn-link text-sm" href={`#/run/${run.id}`}>Show the work</a>
         {children}
       </div>
       {open && (

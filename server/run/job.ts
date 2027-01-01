@@ -10,9 +10,9 @@ import { parentDir, repos, runs, settings } from "../db.ts";
 import * as fly from "../deploy/fly.ts";
 import { flowsFor, pointsFor } from "../checklists.ts";
 import { noteFault } from "../faults.ts";
-import { forEveryApp, inWords } from "../instructions.ts";
+import { forEveryApp, GAMES, inWords, isGame } from "../instructions.ts";
 import { changedSince, commitAll, gh, git, githubAccount, initRepo, isRepo, trackedAndNew } from "../git.ts";
-import { createPrompt, editPrompt } from "../prompts.ts";
+import { createPrompt, editPrompt, gamePrompt } from "../prompts.ts";
 import { clearFiles, describe, findFiles, mediaOf, placeFiles } from "../files.ts";
 import { noteFailure } from "../limits.ts";
 import { closeApp } from "../look.ts";
@@ -25,7 +25,7 @@ import { refresh } from "../tracker.ts";
 import { askedAccess, planApp, settle, sizeEdit, toTask } from "../triage.ts";
 import type { Repo, Run } from "../types.ts";
 import { Shipper } from "./ship.ts";
-import { active, type RunRequest, CLOSING, busy, PLAN, RECOVER, BACK, blank, tracked, howToRun, fingerprint, isOnline, servicesOf, subject, estimateTokens } from "./common.ts";
+import { active, type RunRequest, CLOSING, busy, PLAN, RECOVER, BACK, blank, isWeb, tracked, howToRun, fingerprint, isOnline, servicesOf, subject, estimateTokens } from "./common.ts";
 
 /** What happens, in order, for each kind of request. */
 export class Job extends Shipper {
@@ -39,6 +39,7 @@ export class Job extends Shipper {
       else if (this.req.outage) await this.recover(repos.get(this.run.repoId!)!);
       else if (this.req.mode === "ship") await this.ship(this.run.repoId!, this.req.debug ? "Update" : undefined);
       else await this.edit();
+      if (this.req.games) repos.update(this.run.repoId!, { games: this.req.games });
     } catch (e) {
       state = this.signal.aborted ? "cancelled" : "failed";
       if (this.signal.reason === CLOSING) return; // see below
@@ -114,6 +115,7 @@ export class Job extends Shipper {
       template: plan.kind === "service" ? "service" : plan.backend ? "fullstack" : "base", access, playtest: playtest || Boolean(sample), passwordOnly: this.req.passwordOnly, from: this.req.from, vercelProjectId: null, neonProjectId: null, flyApp: null, host: null, liveUrl: null, checkCommand: "npm run check",
       neededSecrets: plan.secrets, analysis: null, status: null, acceptedFindings: [],
     });
+    if (isWeb(repo) && (sample || isGame(repo))) repos.update(repo.id, { games: GAMES });
     active.get(this.id)!.repoId = repo.id;
     runs.update(this.id, { repoId: repo.id, services: servicesOf(repo) });
     await initRepo(dir);
@@ -154,10 +156,10 @@ export class Job extends Shipper {
     this.learnFromComplaint(history[0]);
     const files = isRepo(repo.path) ? await trackedAndNew(repo.path) : [];
     const repoTokens = await estimateTokens(repo.path, files);
-    // A review is small by design, so nobody is paid to size it.
-    const { size, cost } = this.req.auto === "review" ? { size: { level: 3, size: 2, parts: 1 }, cost: 0 } : await sizeEdit(this.req.prompt, files, repoTokens, providers, this.signal);
+    // A review is small by design and bringing a game up to date is large, so nobody is paid to size them.
+    const { size, cost } = this.req.auto === "review" ? { size: { level: 3, size: 2, parts: 1 }, cost: 0 } : this.req.games ? { size: { level: 5, size: 5, parts: 3 }, cost: 0 } : await sizeEdit(this.req.prompt, files, repoTokens, providers, this.signal);
     this.spend({ cost, input: 0, output: 0 });
-    const besides = [repo.self && lastRelease(), this.req.about];
+    const besides = [repo.self && lastRelease(), this.req.games ? gamePrompt(repo) : undefined, this.req.about];
     const prompt = [editPrompt(this.request, history), repo.self && ABOUT, ...besides].filter(Boolean).join("\n\n");
     this.last = await this.lastTalk(repo, history, besides);
     placeFiles(repo.path, this.files());
@@ -273,7 +275,7 @@ export function start(req: RunRequest): Run {
   const stages = req.back ? BACK : req.outage ? RECOVER : repo?.self && req.mode === "edit" ? [...PLAN.edit, "commit" as const] : req.mode === "edit" && repo?.autoShip ? [...PLAN.edit, ...PLAN.ship] : req.mode === "ship" && repo?.checkCommand ? ["check" as const, ...PLAN.ship] : PLAN[req.mode];
   const run = runs.insert({
     ...blank(), thread: planned?.thread ?? req.thread, repoId: repo?.id ?? null, mode: req.mode, prompt: req.prompt.trim() || (files.length ? `Go by what's attached: ${files.map((f) => f.name).join(", ")}` : ""), files, auto: req.auto, plan: req.plan, follows: req.follows, resumes: req.resumes,
-    asked: { priority: req.priority, agents: req.agents, manual: req.manual, cap: req.cap, access: req.access, kind: req.kind, session: req.session, passwordOnly: req.passwordOnly, visitorAi: req.visitorAi, from: req.from, debug: req.debug, weaker: req.weaker },
+    asked: { priority: req.priority, agents: req.agents, manual: req.manual, cap: req.cap, access: req.access, kind: req.kind, session: req.session, passwordOnly: req.passwordOnly, visitorAi: req.visitorAi, from: req.from, debug: req.debug, weaker: req.weaker, games: req.games },
     stages, services: req.back ? [req.back.host] : repo && stages.includes("live") ? servicesOf(repo) : undefined,
   });
   const abort = new AbortController();
