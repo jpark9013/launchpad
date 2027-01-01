@@ -7,7 +7,7 @@
     "build": "vite build --logLevel warn",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "quick": "npm run --silent typecheck && vitest run test/router.test.ts test/release.test.ts test/repo.test.ts test/lean.test.ts",
+    "quick": "npm run --silent typecheck && vitest run --silent=passed-only --reporter=dot test/router.test.ts test/release.test.ts test/repo.test.ts test/lean.test.ts",
     "check": "npm run --silent typecheck && vitest run",
     "desktop": "npm run --silent build && node scripts/desktop.mjs --dev",
     "package": "node scripts/desktop.mjs",

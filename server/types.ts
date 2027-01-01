@@ -258,7 +258,7 @@ export interface TeamMember {
 }
 
 export type RunState = "running" | "succeeded" | "failed" | "cancelled";
-export type Stage = "plan" | "scaffold" | "split" | "team" | "build" | "check" | "try" | "commit" | "database" | "hosting" | "deploy" | "live";
+export type Stage = "plan" | "scaffold" | "split" | "team" | "build" | "check" | "try" | "commit" | "test" | "database" | "hosting" | "deploy" | "live";
 
 /** What was found by using a finished app. Anything broken keeps it from going online by itself. */
 export interface Trial { broken: string[]; taste: string[]; /** Out of ten, from the model that tried it. */ score: number | null; by: string | null }

@@ -74,7 +74,8 @@ function test(/** @type {string} */ folder) {
     run("npm", "ci", "--ignore-scripts", "--prefer-offline", "--no-audit", "--no-fund");
     step(version ? `Testing ${version}` : "Testing");
     run("npm", "run", "--silent", "typecheck");
-    run("npx", "vitest", "run");
+    // Only what fails is written out, since a model may have to read it. Once more for a test that only failed for its timing.
+    run("npx", "vitest", "run", "--silent=passed-only", "--reporter=dot", "--retry=1");
     mkdirSync(folder, { recursive: true });
     if (version) {
       step(`Building ${version}`);

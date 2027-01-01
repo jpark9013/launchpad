@@ -4,9 +4,11 @@ import path from "node:path";
 import { expect, test, vi } from "vitest";
 import { nextVersion, notes, wellFormed } from "../scripts/release.mjs";
 import { repos, runs } from "../server/db.ts";
-import { carriesOn, going, recoverInterrupted, start, stopAll } from "../server/pipeline.ts";
+import { addNote, carriesOn, going, recoverInterrupted, start, stopAll } from "../server/pipeline.ts";
+import { active } from "../server/run/common.ts";
+import { Job } from "../server/run/job.ts";
 import { shipAll } from "../server/shipall.ts";
-import { ABOUT, combine, isTested, others, progressOf, releasing, stopTesting, testing, testPushed } from "../server/source.ts";
+import { ABOUT, combine, isTested, mendable, others, progressOf, releasing, stopTesting, testing, testPushed, unfinished } from "../server/source.ts";
 import { newer } from "../server/platform.ts";
 import type { Repo, Run, Stage } from "../server/types.ts";
 import { lineOf, outcomeOf, passedOf, servicesOf, stageName, stepsOf, triesToShip } from "../web/steps.ts";
@@ -191,6 +193,84 @@ test.skipIf(process.platform !== "darwin")("a pushed change is tested by itself,
   expect([testing(), releasing()]).toEqual([true, false]);
   await expect(testPushed(own, "https://github.com/x/pull/1")).rejects.toThrow(/already being tested/);
   await stopTesting();
+  expect(testing()).toBe(false);
+});
+
+test("only what a change to the code could fix goes to a model, and what's in the pull request isn't unfinished", () => {
+  const stopped = (log: string) => progressOf(log, false).problem!;
+  expect(mendable(stopped("== Testing 1.7.0\n FAIL  a test\n"))).toBe(true);
+  expect(mendable(stopped("== Testing\n FAIL  a test\n"))).toBe(true);
+  expect(mendable(stopped("== Trying the built app\nNo window\n"))).toBe(true);
+  expect(mendable(stopped("== Getting a clean copy\nThis change and main on GitHub both changed the same lines in a.ts.\n"))).toBe(true);
+  expect(mendable(stopped("== Getting what's new on main\nBuilding needs about 4 GB of free disk space.\n"))).toBe(false);
+  expect(mendable(stopped("== Getting a clean copy\nnpm error network\n"))).toBe(false);
+
+  const own = repos.insert(repo("/nowhere/own", { id: "own-left", self: true }));
+  runs.insert(made({ id: "left-in", repoId: own.id, thread: "a", state: "failed", pull: "https://github.com/x/pull/1" }));
+  runs.insert(made({ id: "left-out", repoId: own.id, thread: "b", state: "failed" }));
+  expect(unfinished(own).map((r) => r.id)).toEqual(["left-out"]);
+});
+
+test.skipIf(process.platform !== "darwin")("a change is done once the full tests pass: what fails is fixed and tested again, twice at most", { timeout: 60_000 }, async () => {
+  const url = "https://github.com/x/pull/1";
+  const publish = `import { existsSync, readFileSync } from "node:fs";
+if (existsSync("offline")) { console.log("== Getting what's new on main"); console.error("no network"); process.exit(1); }
+console.log("== Testing 1.7.0");
+if (existsSync("slow")) setInterval(() => {}, 1000);
+else if (existsSync("bad")) { console.error(" FAIL  test/x.test.ts > it adds up"); process.exit(1); }
+else console.log("== Tested 1.7.0");`;
+  /** The real thing, apart from the model. */
+  class Trial extends Job {
+    logs: string[] = [];
+    fix = (_: string) => {};
+    protected override async mend(own: Repo, _host: string, _problem: string, log: string) {
+      this.mended++;
+      this.logs.push(log);
+      this.fix(own.path);
+      sh(own.path, "add", "-A");
+      sh(own.path, "commit", "-qm", "test: x", "--allow-empty");
+      runs.update(this.id, { summary: "Added it up right." });
+    }
+    go = (own: Repo) => this.tryOwn(own, url);
+  }
+  const begin = (id: string, files: Record<string, string>) => {
+    const own = repos.insert(repo(gitRepo({ "scripts/publish.mjs": publish, ...files }), { id, self: true }));
+    runs.insert(made({ id, repoId: id, stages: ["plan", "build", "check", "commit", "test"], stage: "commit", passed: ["plan", "build", "check", "commit"], summary: "Added a sum." }));
+    const abort = new AbortController();
+    return { own, abort, job: new Trial(id, { mode: "edit", repoId: id, prompt: "Add a sum" }, abort.signal) };
+  };
+
+  const once = begin("full-once", { bad: "x" });
+  once.job.fix = (dir) => void sh(dir, "rm", "-q", "bad");
+  await once.job.go(once.own);
+  expect(once.job.logs).toEqual([expect.stringContaining("it adds up")]);
+  expect(runs.get("full-once")).toMatchObject({ stage: "test", summary: "Added a sum.\n\nTo get the full tests to pass: Added it up right." });
+  const passed = { ...runs.get("full-once")!, state: "succeeded" as const, pull: url };
+  expect(look(passed)).toEqual([...built, "Pull request done", "Full tests done"]);
+  expect(outcomeOf(passed).said).toBe("Tested and built, ready to release");
+
+  const never = begin("full-never", { bad: "x" });
+  await expect(never.job.go(never.own)).rejects.toThrow(/stopped at "Testing 1\.7\.0"[\s\S]*it adds up/);
+  expect(never.job.logs).toHaveLength(2);
+
+  const offline = begin("full-offline", { offline: "x" });
+  await expect(offline.job.go(offline.own)).rejects.toThrow(/no network/);
+  expect(offline.job.logs).toEqual([]);
+
+  // Something added meanwhile, or Stop, ends the tests. Closing Launchpad doesn't.
+  const slow = begin("full-slow", { slow: "x" });
+  active.set("full-slow", { abort: slow.abort, repoId: "full-slow" });
+  const during = slow.job.go(slow.own);
+  await vi.waitFor(() => expect(testing()).toBe(true));
+  addNote("full-slow", "And a product");
+  await during;
+  active.delete("full-slow");
+  expect(testing()).toBe(false);
+  runs.update("full-slow", { notes: [] });
+  const again = slow.job.go(slow.own);
+  await vi.waitFor(() => expect(testing()).toBe(true));
+  slow.abort.abort(new Error("Stopped."));
+  await expect(again).rejects.toThrow("Stopped.");
   expect(testing()).toBe(false);
 });
 
