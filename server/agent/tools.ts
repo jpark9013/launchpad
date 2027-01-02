@@ -5,7 +5,7 @@ import { FindArt, findArt, UseArt, useArt, usesArt } from "../assets.ts";
 import { git, trackedAndNew } from "../git.ts";
 import type { Picture } from "../files.ts";
 import { canLook, detailOf, look, LookAt } from "../look.ts";
-import { callMcp, mcpTools } from "../mcp.ts";
+import { callMcp, FIND, findMcp, mcpTools, USE } from "../mcp.ts";
 import { redact } from "../scan.ts";
 import { OS, real } from "../platform.ts";
 import { isEnv, runSandboxed } from "../sandbox.ts";
@@ -68,8 +68,8 @@ export const TOOLS: Tool[] = [
   }),
   tool({
     name: "read_file",
-    description: "Read a text file. Returns up to 2000 lines from `start_line`.",
-    schema: z.object({ path: z.string(), start_line: z.number().int().optional() }),
+    description: "Read a text file, whole lines from `start_line` on. Says so when there's more. Search first and read only the part you need of a long one.",
+    schema: z.object({ path: z.string(), start_line: z.number().int().optional(), lines: z.number().int().min(1).max(2000).optional().describe("How many. Left out, as many as fit") }),
     writes: false,
     detail: (i) => i.path,
     async run(i, { repo }) {
@@ -79,8 +79,18 @@ export const TOOLS: Tool[] = [
       if (buffer.subarray(0, 8000).includes(0)) return "That's a binary file.";
       const lines = buffer.toString("utf8").split("\n");
       const from = Math.max(1, i.start_line ?? 1);
-      const part = lines.slice(from - 1, from + 1999).join("\n");
-      return from + 1999 < lines.length ? `${part}\n[file continues to line ${lines.length}]` : part;
+      const part: string[] = [];
+      // Ends between two lines and says where, so nothing in the middle goes missing and has to be read again.
+      for (let size = 0; part.length < (i.lines ?? 2000) && from - 1 + part.length < lines.length; ) {
+        const line = lines[from - 1 + part.length];
+        if ((size += line.length + 1) > LIMIT - 200) {
+          if (!part.length) part.push(`${line.slice(0, LIMIT - 300)} [this line is ${line.length} characters long]`);
+          break;
+        }
+        part.push(line);
+      }
+      const to = from - 1 + part.length;
+      return to < lines.length ? `${part.join("\n")}\n[That was up to line ${to} of ${lines.length}. Go on with start_line ${to + 1}.]` : part.join("\n");
     },
   }),
   tool({
@@ -90,9 +100,11 @@ export const TOOLS: Tool[] = [
     writes: false,
     detail: (i) => i.pattern,
     async run(i, { repo }) {
-      return git(repo.path, ["grep", "-nIE", "--untracked", "-e", i.pattern, "--", i.glob ?? ".", ":(exclude,icase)**/.env", ":(exclude,icase)**/.env.*", ":(exclude)*package-lock.json"]).catch((e: Error) =>
+      const found = await git(repo.path, ["grep", "-nIE", "--untracked", "-e", i.pattern, "--", i.glob ?? ".", ":(exclude,icase)**/.env", ":(exclude,icase)**/.env.*", ":(exclude)*package-lock.json"]).catch((e: Error) =>
         /fatal|error/.test(e.message) ? Promise.reject<string>(e) : "No matches.",
       );
+      const lines = found.trimEnd().split("\n");
+      return lines.slice(0, 150).map((l) => (l.length > 300 ? `${l.slice(0, 300)}…` : l)).join("\n") + (lines.length > 150 ? `\n[${lines.length - 150} more; narrow it with glob or a longer pattern]` : "");
     },
   }),
   tool({
@@ -202,8 +214,15 @@ export async function callTool(name: string, input: unknown, ctx: ToolContext): 
   }
 }
 
-/** A tool from an MCP server. What it returns is treated like any command's output. */
+/** A tool from a plugin. What it returns is treated like any command's output. */
 async function callOther(name: string, input: unknown, ctx: ToolContext): Promise<Answer> {
+  const asked = (input ?? {}) as { words?: unknown; name?: unknown; input?: unknown };
+  if (name === FIND) {
+    const words = String(asked.words ?? "");
+    ctx.onTool({ name, detail: redact(words).slice(0, 300), ok: true });
+    return { text: clip(redact(findMcp(words, ctx.readOnly))), ok: true };
+  }
+  if (name === USE) [name, input] = [String(asked.name ?? ""), asked.input];
   const detail = redact(JSON.stringify(input ?? {})).slice(0, 300);
   let r: Awaited<ReturnType<typeof callMcp>>;
   try {

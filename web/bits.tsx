@@ -47,10 +47,10 @@ export const Err = ({ children }: { children: ReactNode }) => (children ? <p rol
 /** Where a section's link leads. */
 export const anchor = (title: string) => title.toLowerCase().replaceAll(" ", "-");
 
-/** A screen that isn't an app's: the same width, margins and size of title on each. */
+/** A screen that isn't an app's: the same margins and size of title on each, and all of the window to use. Text keeps to a width that reads well by itself. */
 export function Page({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
   return (
-    <div className="mx-auto max-w-5xl p-5 md:p-8">
+    <div className="page max-w-[120rem] p-5 md:p-8">
       <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
       {note && <p className="mt-1 max-w-prose text-soft">{note}</p>}
       <div className="mt-6">{children}</div>

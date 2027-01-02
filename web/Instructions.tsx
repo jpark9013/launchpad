@@ -43,20 +43,20 @@ export function Instructions({ value, save, presets }: { value: Instruction[]; s
   };
   const found = list.filter((i) => i.id === open || [i.title, i.text, i.for].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
   return (
-    <div>
+    <div className="@container">
       {(list.length > 3 || query) && <div className="mb-3 flex items-center gap-3">
         <input className="field min-w-0 flex-1" type="search" placeholder="Find instructions" aria-label="Find instructions" value={query} onChange={(e) => { setOpen(""); setQuery(e.target.value); }} />
         <span className="text-sm text-soft">{list.filter((i) => i.on).length} of {list.length} on</span>
       </div>}
       {query && !found.length && <p className="text-soft">No matching instructions.</p>}
       {found.length > 0 && (
-        <ul className="space-y-1.5" aria-label="Instructions">
+        <ul className="grid items-start gap-1.5 @5xl:grid-cols-2 @5xl:gap-x-4" aria-label="Instructions">
           {found.map((i) => {
             const n = list.indexOf(i);
             const expanded = i.id === open;
             const name = i.title.trim() || `block ${n + 1}`;
             return (
-              <li key={i.id} className="@container rounded-lg border border-line bg-panel">
+              <li key={i.id} className="@container min-w-0 rounded-lg border border-line bg-panel">
                 <div className="flex items-center gap-1 px-1.5 py-1">
                   <label className="tool cursor-pointer" title={i.on ? "On. Models follow this." : "Off. Models don't see this."}><input type="checkbox" className="size-4 accent-ink" aria-label={`Use ${name}`} checked={i.on} onChange={(e) => edit(i.id, { on: e.target.checked }, 0)} /></label>
                   <button type="button" className="flex min-h-10 min-w-0 flex-1 items-center gap-2 pr-2 text-left" aria-expanded={expanded} onClick={() => setOpen(expanded ? "" : i.id)}>

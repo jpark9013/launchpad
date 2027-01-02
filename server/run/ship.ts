@@ -72,11 +72,11 @@ export abstract class Shipper extends Mender {
     }
     if (!vault.has("provider", "Vercel token")) {
       this.need("vercel");
-      return this.notice("The code is ready. Connect Vercel in the Marketplace, then press Ship to put it online.", "warn");
+      return this.notice("The code is ready. Connect Vercel in Settings, then press Ship to put it online.", "warn");
     }
     if (repo.template === "fullstack" && !vault.has(`repo:${repo.id}`, "DATABASE_URL") && !vault.has("provider", "Neon API key")) {
       this.need("neon");
-      return this.notice("This app needs a database. Connect Neon in the Marketplace, then press Ship to put it online.", "warn");
+      return this.notice("This app needs a database. Connect Neon in Settings, then press Ship to put it online.", "warn");
     }
     await this.deploy(repo, plan.framework ?? (repo.template ? "nextjs" : null), plan.rootDirectory, github);
   }
@@ -164,7 +164,7 @@ export abstract class Shipper extends Mender {
     if (isWeb(repo) && has("vercel.json") && /"(schedules|crons)"/.test(readFileSync(path.join(repo.path, "vercel.json"), "utf8")) && !vault.has(scope, "CRON_SECRET")) vault.set(scope, "CRON_SECRET", randomBytes(32).toString("hex"));
     const live = roomVars(repo);
     await this.give(repo, projectId, live);
-    if (usesRooms(repo) && !live.ROOMS_URL) this.notice("People can't meet in this app's live rooms yet. Set up Live rooms in the Marketplace, then press Ship again.", "warn");
+    if (usesRooms(repo) && !live.ROOMS_URL) this.notice("People can't meet in this app's live rooms yet. Set up Live rooms in Settings, then press Ship again.", "warn");
     if (has("common/files/index.ts") && !repo.blobStoreId) {
       this.log("Creating a private store for this app's photos and files…");
       try {
@@ -181,7 +181,7 @@ export abstract class Shipper extends Mender {
   protected async shipToFly(repo: Repo, github: string | null) {
     if (!vault.has("provider", "Fly.io token")) {
       this.need("fly");
-      return this.notice("The code is ready. Connect Fly.io in the Marketplace, then press Ship to put it online.", "warn");
+      return this.notice("The code is ready. Connect Fly.io in Settings, then press Ship to put it online.", "warn");
     }
     const plan = async (files: string[]) => {
       const how = howToRun(repo, files);

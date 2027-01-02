@@ -1,1 +1,3 @@
 - Layout in web/ must be settled by CSS, never by JavaScript catching up: test/screens.test.ts measures in the same frame as it changes width or text size.
+- Plugin descriptions are read again at every step, so past 6,000 characters models get `find_plugin_tools` and `use_plugin_tool` instead (server/mcp.ts). Keep what's sent with every step small.
+- Everything that puts an app online asks `blocked()` in server/unfinished.ts first.

@@ -1,11 +1,13 @@
 import { copy, paste } from "./native.ts";
-import { ArrowLeft, Bell, Boxes, Image, KeyRound, Mail, MapPin, Megaphone, MessagesSquare, Plug, ClipboardPaste, Copy, Search, Users, X } from "lucide-react";
+import { ArrowLeft, ClipboardPaste, Copy, Plug, Search, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Setup, Service, SignIn, Endpoint, Rooms } from "../server/types.ts";
 import { appShape } from "../server/creation.ts";
 import { api, useAction, WEB, type Connections } from "./api.ts";
-import { Dot, Err, Page, Section, SERVICE_ICONS } from "./bits.tsx";
+import { Dot, Err, Section } from "./bits.tsx";
+import { PLUGINS } from "../server/plugins.ts";
 import { EndpointPart } from "./Endpoint.tsx";
+import { PluginPart, pluginOf, Servers, type Server } from "./Plugins.tsx";
 import { BUILT_IN, BuiltInPart, isBuiltIn, RoomsPart } from "./Rooms.tsx";
 
 interface Info { name: string; about: string; key?: string; button?: string; forget?: string }
@@ -123,79 +125,21 @@ function KeyForm({ id, name, url, done }: { id: Service; name: string; url: stri
   );
 }
 
-interface Server { name: string; on: boolean; url?: string; command?: string; args?: string[]; secrets: string[]; tools: { name: string; reads: boolean }[] }
-/** An exact version: this runs outside the sandbox, so new code only arrives with a reviewed change here. */
-const POPULAR: [string, string, string][] = [
-  ["Context7", "current documentation for most libraries", "https://mcp.context7.com/mcp"],
-  ["Playwright", "a browser, to look at pages and click through them", "npx -y @playwright/mcp@0.0.88 --headless --isolated"],
-];
-
-const matches = (s: Server, what: string) => what === s.url ||
-  (what.startsWith("npx ") && s.command === "npx" && what === [s.command, ...(s.args ?? [])].join(" "));
-
-/** MCP servers, shared by every model. */
-function Mcp() {
-  const [servers, setServers] = useState<Server[] | null>(null);
-  const [text, setText] = useState("");
-  const [key, setKey] = useState("");
-  const { busy, error, act } = useAction();
-  const call = (method: string, path = "", body?: unknown) => act(async () => setServers((await api<{ servers: Server[] }>(method, `/api/mcp${path}`, body)).servers));
-  const add = (what: string, secret = "") => act(async () => (setServers((await api<{ servers: Server[] }>("POST", "/api/mcp", { text: what, ...(secret ? { key: secret } : {}) })).servers), setText(""), setKey("")));
-  useEffect(() => void call("GET"), []);
-  if (!servers) return error ? <Err>{error}</Err> : <p className="text-soft">Loading…</p>;
-  const has = (what: string) => servers.some((s) => matches(s, what));
-  return (
-    <div className="space-y-4">
-      {servers.length > 0 && (
-        <ul className="divide-y divide-line rounded-lg border border-line bg-panel">
-          {servers.map((s) => (
-            <li key={s.name} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
-              <span className="min-w-0 flex-1 basis-56">
-                <span className="flex items-center gap-2.5"><Dot state={s.on ? "ok" : "idle"} /><span className="truncate font-medium">{s.name}</span><span className="shrink-0 text-soft">{s.on ? `${s.tools.length} ${s.tools.length === 1 ? "tool" : "tools"}` : "off"}</span></span>
-                <span className="ml-5 block truncate font-mono text-xs text-soft" title={s.tools.map((t) => t.name).join(", ")}>{s.url ?? [s.command, ...(s.args ?? [])].join(" ")}</span>
-              </span>
-              <span className="flex gap-2">
-              <button className="btn" disabled={busy} aria-label={`${s.on ? "Turn off" : "Turn on"} ${s.name}`} onClick={() => void call("PATCH", `/${s.name}`, { on: !s.on })}>{s.on ? "Turn off" : "Turn on"}</button>
-              <button className="btn" disabled={busy} aria-label={`Remove ${s.name}`} onClick={() => confirm(`Remove ${s.name}? Any key you gave it is deleted from Launchpad.`) && void call("DELETE", `/${s.name}`)}>Remove</button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-      {POPULAR.some(([, , what]) => !has(what)) && (
-        <ul className="space-y-3">
-          {POPULAR.filter(([, , what]) => !has(what)).map(([name, about, what]) => <li key={name} className="flex flex-wrap items-center gap-x-3 gap-y-1"><button className="btn" disabled={busy} onClick={() => void add(what)}>Add {name}</button><span className="text-soft">{about}</span></li>)}
-        </ul>
-      )}
-      <form className="space-y-2" onSubmit={(e) => (e.preventDefault(), void add(text, key))}>
-        <label className="block font-medium">Add another
-          <textarea className="field mt-1 resize-y font-mono text-[13px] font-normal" rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder={'Its address, the command that starts it, or the { "mcpServers": … } block from its instructions'} spellCheck={false} />
-        </label>
-        <div className="flex gap-2">
-          {/^https?:/.test(text.trim()) && <input type="password" autoComplete="off" className="field min-w-0 flex-1" aria-label="Key, if it needs one" placeholder="Key, if it needs one" value={key} onChange={(e) => setKey(e.target.value)} />}
-          <button className="btn" disabled={busy || text.trim().length < 3}>{busy ? "Trying it…" : "Add"}</button>
-        </div>
-      </form>
-      <Err>{error}</Err>
-    </div>
-  );
-}
-
 const AI = ["chatgpt", "claudeplan", "googleplan", "claude", "openai", "gemini"] as const;
 export const hasModel = (c: Connections) => AI.some((s) => c[s].ok);
 
 const APPS = [
-  { id: "vercel", icon: SERVICE_ICONS.vercel, category: "Hosting", about: "Publish websites and web apps." },
-  { id: "fly", icon: SERVICE_ICONS.fly, category: "Hosting", about: "Run bots, workers and scheduled jobs." },
-  { id: "neon", icon: SERVICE_ICONS.neon, category: "Data", about: "Store accounts and app data in Postgres." },
-  { id: "google", icon: KeyRound, category: "Authentication", about: "Let visitors sign in with Google." },
-  { id: "discord", icon: MessagesSquare, category: "Authentication", about: "Let visitors sign in with Discord." },
-  { id: "mail", icon: Mail, category: "Email", about: "Password resets, invitations and reminders, from your Gmail." },
-  { id: "rooms", icon: Users, category: "Live", about: "Friends play or work together at the same moment." },
-  { id: "files", icon: Image, category: "Built in", about: BUILT_IN.files.about },
-  { id: "push", icon: Bell, category: "Built in", about: BUILT_IN.push.about },
-  { id: "places", icon: MapPin, category: "Built in", about: BUILT_IN.places.about },
-  { id: "discord-posts", icon: Megaphone, category: "Built in", about: BUILT_IN["discord-posts"].about },
+  { id: "vercel", category: "Hosting", about: "Publish websites and web apps." },
+  { id: "fly", category: "Hosting", about: "Run bots, workers and scheduled jobs." },
+  { id: "neon", category: "Data", about: "Store accounts and app data in Postgres." },
+  { id: "google", category: "Authentication", about: "Let visitors sign in with Google." },
+  { id: "discord", category: "Authentication", about: "Let visitors sign in with Discord." },
+  { id: "mail", category: "Email", about: "Password resets, invitations and reminders, from your Gmail." },
+  { id: "rooms", category: "Live", about: "Friends play or work together at the same moment." },
+  { id: "files", category: "Built in", about: BUILT_IN.files.about },
+  { id: "push", category: "Built in", about: BUILT_IN.push.about },
+  { id: "places", category: "Built in", about: BUILT_IN.places.about },
+  { id: "discord-posts", category: "Built in", about: BUILT_IN["discord-posts"].about },
 ] as const;
 
 const PARTS = { google: "Google sign-in", discord: "Discord sign-in", mail: "Email" };
@@ -211,24 +155,19 @@ function useAddons() {
   return { data, error };
 }
 
-type Entry = { name: string; href: string; ok?: boolean; category: string; about: string; icon: React.ComponentType<{ className?: string }> };
+const HOME = "#/settings/marketplace";
+type Entry = { name: string; href: string; ok?: boolean; category: string; about: string; /** The heading it's listed under. */ group: string };
 function catalog(c: Connections, data: ReturnType<typeof useAddons>["data"]): Entry[] {
   const apps = APPS.map(({ id, ...app }) => ({
-    ...app, name: isPart(id) ? PARTS[id] : id === "rooms" ? "Live rooms" : isBuiltIn(id) ? BUILT_IN[id].name : SERVICES[id].name, href: "#/marketplace/" + id,
+    ...app, name: isPart(id) ? PARTS[id] : id === "rooms" ? "Live rooms" : isBuiltIn(id) ? BUILT_IN[id].name : SERVICES[id].name, href: `${HOME}/${id}`, group: app.category === "Built in" ? "Built into your apps" : "For your apps",
     ok: isPart(id) ? data && Boolean(data.endpoint?.[id].on) : id === "rooms" ? data && Boolean(data.rooms.on) : isBuiltIn(id) ? !BUILT_IN[id].needs || c.vercel.ok : c[id].ok,
   }));
-  const installed = data?.servers ?? [];
-  const matched = new Set<string>();
-  const mcp = POPULAR.map(([name, about, what]) => {
-    const s = installed.find((s) => matches(s, what));
-    if (s) matched.add(s.name);
-    return { name, about, ok: data && Boolean(s?.on && s.tools.length), category: "MCP", href: "#/marketplace/mcp", icon: Boxes };
-  });
-  const extra = installed.filter((s) => !matched.has(s.name)).map((s) => ({
-    name: s.name, about: s.tools.length + (s.tools.length === 1 ? " tool: " : " tools: ") + s.tools.slice(0, 3).map((t) => t.name).join(", "),
-    ok: s.on && s.tools.length > 0, category: "MCP", href: "#/marketplace/mcp", icon: Plug,
+  const works = (s?: Server) => Boolean(s?.on && s.tools.length && s.login !== "again");
+  const plugins = PLUGINS.map((p) => ({ name: p.name, about: p.about, category: "MCP", group: `Plugins for ${p.group.toLowerCase()}`, href: `${HOME}/mcp/${p.id}`, ok: data && works(data.servers.find((s) => s.name === p.id)) }));
+  const own = (data?.servers ?? []).filter((s) => !pluginOf(s)).map((s) => ({
+    name: s.name, about: s.tools.slice(0, 3).map((t) => t.name).join(", "), category: "MCP", group: "Added by you", href: `${HOME}/mcp`, ok: works(s),
   }));
-  return [...apps, ...mcp, ...extra];
+  return [...apps, ...own, ...plugins];
 }
 
 function Status({ ok }: { ok?: boolean }) {
@@ -237,60 +176,61 @@ function Status({ ok }: { ok?: boolean }) {
   </span>;
 }
 
-export function Marketplace({ c, reload, item }: { c: Connections; reload: () => void; item?: string }) {
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("All");
+/** What apps and models can use besides what Launchpad brings. `item` is the one that's open, and `plugin` one of the tools for models. */
+export function Marketplace({ c, reload, item, plugin }: { c: Connections; reload: () => void; item?: string; plugin?: string }) {
   const id = APPS.find((a) => a.id === item)?.id;
+  const p = item === "mcp" ? PLUGINS.find((x) => x.id === plugin) : undefined;
+  if (!id && item !== "mcp") return <Directory c={c} />;
   return (
-    <Page title="Marketplace" note="Connect services for your apps and tools for your AI.">
-      {id || item === "mcp" ? (
-        <div className="max-w-3xl">
-          <a className="btn-link mb-5" href="#/marketplace"><ArrowLeft className="size-4" /> All integrations</a>
-          {item === "mcp" ? (
-            <Section title="MCP servers" note="These tools run outside the sandbox and can see what models send them. Only add servers you trust. Enabling a server makes its tools available across apps.">
-              <Mcp />
-            </Section>
-          ) : id && isPart(id) ? <EndpointPart key={id} c={c} part={id} /> : id === "rooms" ? <RoomsPart c={c} /> : id && isBuiltIn(id) ? <BuiltInPart id={id} c={c} /> : id && (
-            <Section key={id} title={SERVICES[id].name}>
-              <div className="rounded-lg border border-line bg-panel"><ServiceRow id={id} c={c} reload={reload} /></div>
-              {!c[id].ok && signsIn(id) && <details className="mt-3"><summary className="link">Use a key instead</summary><ServiceRow id={id} c={c} reload={reload} byKey /></details>}
-            </Section>
-          )}
-          <a href="#/new" className="btn mt-5">Back to new app</a>
-        </div>
-      ) : <>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <label className="relative w-full sm:w-72"><Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-soft" /><input type="search" className="field pl-9" placeholder="Search integrations" aria-label="Search integrations" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
-          <div role="group" aria-label="Which ones" className="seg">{["All", "Apps", "MCP", "Connected"].map((s) => <button key={s} aria-pressed={filter === s} onClick={() => setFilter(s)}>{s}</button>)}</div>
-        </div>
-        <Directory c={c} search={search} filter={filter} />
-        <a className="btn mt-5" href="#/marketplace/mcp"><Plug className="size-4" /> Manage MCP servers</a>
-      </>}
-    </Page>
+    <div className="max-w-3xl">
+      <a className="btn-link mb-5" href={HOME}><ArrowLeft className="size-4" /> Marketplace</a>
+      <div>
+        {p ? <PluginPart key={p.id} p={p} /> : item === "mcp" ? <Servers /> : id && isPart(id) ? <EndpointPart key={id} c={c} part={id} /> : id === "rooms" ? <RoomsPart c={c} /> : id && isBuiltIn(id) ? <BuiltInPart id={id} c={c} /> : id && (
+          <Section key={id} title={SERVICES[id].name}>
+            <div className="rounded-lg border border-line bg-panel"><ServiceRow id={id} c={c} reload={reload} /></div>
+            {!c[id].ok && signsIn(id) && <details className="mt-3"><summary className="link">Use a key instead</summary><ServiceRow id={id} c={c} reload={reload} byKey /></details>}
+          </Section>
+        )}
+      </div>
+      <a href="#/new" className="btn mt-5">Back to new app</a>
+    </div>
   );
 }
 
-function Directory({ c, search, filter }: { c: Connections; search: string; filter: string }) {
+const SHOWN = ["All", "For apps", "Plugins", "Connected"] as const;
+function Directory({ c }: { c: Connections }) {
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<(typeof SHOWN)[number]>("All");
   const { data, error } = useAddons();
   const entries = catalog(c, data).filter((x) =>
-    (filter === "All" || (filter === "Connected" ? x.ok : (filter === "MCP") === (x.category === "MCP"))) &&
-    [x.name, x.category, x.about].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
-  return <>
-    <Err>{error}</Err>
-    <ul className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-      {entries.map(({ name, category, href, ok, about, icon: Icon }, i) => (
-        <li key={i}>
-          <a href={href} className="flex h-full flex-col rounded-xl border border-line bg-panel p-4 hover:border-soft">
-            <span className="mb-4 flex items-center justify-between"><span className="grid size-10 place-items-center rounded-lg bg-sunk"><Icon className="size-5" /></span><Status ok={ok} /></span>
-            <span className="text-xs font-medium text-soft">{category}</span>
-            <span className="mt-0.5 text-lg font-semibold break-words">{name}</span>
-            <span className="mt-1 text-sm break-words text-soft">{about}</span>
-          </a>
-        </li>
+    (filter === "All" || (filter === "Connected" ? x.ok : (filter === "Plugins") === (x.category === "MCP"))) &&
+    [x.name, x.category, x.group, x.about].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
+  return (
+    <Section title="Marketplace" note="Services your apps run on, and plugins that give models more tools.">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <label className="relative w-full sm:w-72"><Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-soft" /><input type="search" className="field pl-9" placeholder="Search" aria-label="Search the Marketplace" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
+        <div role="group" aria-label="Which ones" className="seg">{SHOWN.map((s) => <button key={s} aria-pressed={filter === s} onClick={() => setFilter(s)}>{s}</button>)}</div>
+      </div>
+      <Err>{error}</Err>
+      {[...Map.groupBy(entries, (x) => x.group)].map(([group, list]) => (
+        <section key={group} className="mt-7">
+          <h3 className="mb-1 font-semibold">{group}</h3>
+          <ul className="grid gap-x-8 sm:grid-cols-2 2xl:grid-cols-3">
+            {list.map(({ name, href, ok, about }) => (
+              <li key={href + name} className="border-t border-line">
+                <a href={href} className="group flex h-full items-start gap-3 py-2.5">
+                  <span className="min-w-0 flex-1"><span className="block font-medium break-words underline-offset-4 group-hover:underline">{name}</span><span className="block text-sm break-words text-soft">{about}</span></span>
+                  {ok && group !== "Built into your apps" && <span className="flex items-center gap-1.5 text-sm font-medium text-ok"><Dot state="ok" />Connected</span>}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
       ))}
-    </ul>
-    {!entries.length && <p className="text-soft">{data ? "No matching integrations." : "Loading…"}</p>}
-  </>;
+      {!entries.length && <p className="mt-5 text-soft">{data ? "Nothing here matches that." : "Loading…"}</p>}
+      <p className="mt-7"><a className="btn" href={`${HOME}/mcp`}><Plug className="size-4" /> Add another MCP server</a></p>
+    </Section>
+  );
 }
 
 /** A named MCP is useful even when it hasn't been added yet. Never install it from a prompt. */
@@ -300,15 +240,14 @@ function suggestedTools(entries: Entry[], prompt: string, web: boolean, backend:
     const name = match[2] || match[3] || match[1];
     if (!/^(a|an|any|the|with|use|using|my|your|from|add|to|and|enable|custom|via|their|this|all|for|connect|through|support|our|optional|include|helper)$/i.test(name)) named.add(name);
   }
-  const lower = prompt.toLowerCase();
   const suggestions = entries.filter((x) => x.category === "MCP" && (
-    lower.includes(x.name.toLowerCase()) ||
+    new RegExp(`\\b${x.name}\\b`, "i").test(prompt) ||
     (x.name === "Playwright" && (web || /scrap|browser/i.test(prompt))) ||
     (x.name === "Context7" && (backend || /api|library|framework|sdk|three\.js/i.test(prompt)))
   ));
   if (loaded) for (const name of named) {
     if (!suggestions.some((x) => x.name.toLowerCase() === name.toLowerCase())) {
-      suggestions.push({ name, href: "#/marketplace/mcp", ok: false, category: "MCP", icon: Plug, about: "Add this server using its trusted URL or command." });
+      suggestions.push({ name, href: `${HOME}/mcp`, ok: false, category: "MCP", group: "", about: "Add this server using its trusted URL or command." });
     }
   }
   return suggestions;
@@ -356,7 +295,7 @@ export function SetupReview({ prompt, setup, close, proceed, busy, error }: { pr
           ])}
           {!ai && <p className="mt-2 text-sm text-bad">Connect an AI model to start building.</p>}
           {setup.visitorAi && <p className="mt-2 text-sm text-soft">Visitors connect their own OpenRouter account inside the app.</p>}
-          {tools.length ? rows("Suggested MCP tools, if you want them", tools) : <a className="link mt-4 inline-block" href="#/marketplace/mcp">Browse optional MCP tools</a>}
+          {tools.length ? rows("Plugins that fit, if you want them", tools) : <a className="link mt-4 inline-block" href={HOME}>Browse optional plugins</a>}
           {data && !setup.passwordOnly && backend && !data.endpoint?.google.on && <p className="mt-3 text-sm text-soft">Email and password work while Google sign-in is off.</p>}
           {ai && (!c.github.ok || services.some((x) => !x.ok && x.category !== "Authentication" && x.category !== "Email")) && <p className="mt-3 text-sm">You can build locally. Connect missing hosting, database or GitHub services before publishing.</p>}
         </>}

@@ -24,7 +24,7 @@ export function Import({ parent, onDone }: { parent: string; onDone: () => void 
 
   return (
     <Page title="Import a repo">
-      <div className="max-w-3xl">
+      <div className={WEB ? "max-w-3xl" : "sides"}>
       {!WEB && <Section title="From a folder on this computer" note="The folder stays where it is. Pick one project, or a folder that holds several.">
         <form className="flex flex-wrap gap-2" onSubmit={(e) => (e.preventDefault(), void scan(folder))}>
           <input className="field flex-1 basis-60 max-sm:basis-full font-mono text-sm" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="~/Documents/Coding_Projects" aria-label="Folder path" />

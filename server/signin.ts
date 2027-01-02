@@ -193,9 +193,9 @@ export async function vercelToken(): Promise<string | null> {
     renewing ??= run(file, [...first, "whoami"], { timeout: 60_000 }).catch(() => {}).finally(() => (renewing = undefined));
     await renewing;
     a = readVercel();
-    if (!a?.expiresAt || a.expiresAt * 1000 < Date.now()) throw new Error("Your Vercel sign-in has ended. Sign in again in the Marketplace.");
+    if (!a?.expiresAt || a.expiresAt * 1000 < Date.now()) throw new Error("Your Vercel sign-in has ended. Sign in again in Settings.");
   }
-  if (!a?.token) throw new Error("Your Vercel sign-in has ended. Sign in again in the Marketplace.");
+  if (!a?.token) throw new Error("Your Vercel sign-in has ended. Sign in again in Settings.");
   // A copy in the vault is what lets the leak scanner and log filter recognise it.
   if (vault.get("provider", "Vercel token") !== a.token) vault.set("provider", "Vercel token", a.token);
   return a.token;

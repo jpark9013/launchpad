@@ -156,7 +156,7 @@ export interface OwnFault {
 /** A change to Launchpad made from inside it, waiting to be released. */
 export interface OwnChange { state: "open" | "merged" | "closed"; url: string; title: string; head: string; /** What testing or releasing it is doing now. */ step: string | null; /** This commit is tested and built with main as it is now, so releasing it only changes GitHub. */ tested: boolean; problem: string | null; version: string | null; done: boolean }
 
-/** A request about Launchpad that ended part-way. A release waits until it's finished or left out. */
+/** A request that ended part-way. Shipping waits until it's finished or left out. */
 export interface Unfinished { id: string; prompt: string; state: "failed" | "cancelled"; error: string | null; at: number }
 
 /** Another pull request to Launchpad that's open beside that one, and what became of those when they were joined. */
@@ -170,7 +170,14 @@ export interface Instruction { id: string; title: string; text: string; on: bool
 export interface Review { every: number; does: "suggest" | "change"; paused?: boolean }
 
 /** A program or address that gives every model more tools. Its secrets are in the vault by name. */
-export interface McpServer { name: string; on: boolean; url?: string; command?: string; args?: string[]; plain: Record<string, string>; secrets: string[]; tools: McpTool[] }
+export interface McpServer {
+  name: string; on: boolean; url?: string; command?: string; args?: string[]; plain: Record<string, string>; secrets: string[]; tools: McpTool[];
+  /** Models get only the tools that say they change nothing, until the person allows the others. */
+  careful?: boolean;
+  /** Signed in to in the browser. What's secret about it is in the vault. */
+  login?: McpLogin;
+}
+export interface McpLogin { /** The address that hands out tokens, with what it said about itself. */ issuer: string; about?: object; client: Record<string, unknown>; resource?: string; expires: number | null; /** It has to be done again. */ over?: boolean }
 export interface McpTool { name: string; description: string; schema: Record<string, unknown>; /** It says it changes nothing. */ reads: boolean }
 
 /** One allowance that refills, such as ChatGPT's five hours. */

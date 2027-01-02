@@ -22,7 +22,7 @@ export function LocalChecks() {
       {!data ? !offline && <p className="text-soft">Loading…</p> : data.login ? <>
         <p className="mb-3 max-w-prose">{data.local ? "Launchpad turns off Actions before pushing to repos you own." : "Apply this to the apps you own here and to future pushes from Launchpad. Organization repos stay as they are."}</p>
         <button className="btn" disabled={busy} onClick={apply}>{busy ? "Turning off Actions…" : data.local ? "Apply to all my repos here again" : "Turn off GitHub Actions"}</button>
-      </> : <p>Sign in to GitHub above to turn off Actions.</p>}
+      </> : <p><a className="link" href="#/settings/accounts">Sign in to GitHub</a> to turn off Actions.</p>}
       <div className="mt-3 empty:hidden">{data?.pending.length ? <Err>Actions may still run in {data.pending.join(", ")}. Check your GitHub permissions and apply again.</Err>
         : result && <p role="status">{result}</p>}</div>
       <Err>{error || offline || data?.watch}</Err>

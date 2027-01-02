@@ -24,6 +24,7 @@ import { lend } from "../skills.ts";
 import { refresh } from "../tracker.ts";
 import { askedAccess, planApp, settle, sizeEdit, toTask } from "../triage.ts";
 import type { Repo, Run } from "../types.ts";
+import { blocked, unfinished } from "../unfinished.ts";
 import { Shipper } from "./ship.ts";
 import { active, type RunRequest, CLOSING, busy, PLAN, RECOVER, BACK, blank, isWeb, tracked, howToRun, fingerprint, isOnline, servicesOf, subject, estimateTokens } from "./common.ts";
 
@@ -193,6 +194,7 @@ export class Job extends Shipper {
     if (repo.self) return await this.propose(repo, passed);
     if (!repo.autoShip) return;
     if (repo.paused?.length) return this.notice("This app is paused, so the change stays on this computer. Press Resume on its page, then Ship.", "warn");
+    if (unfinished(repo).length) return this.notice("Another request in this app isn't finished, so this change stays on this computer. Continue that one or leave it out, then press Ship.", "warn");
     if (!passed) return this.notice("The check is failing, so nothing was committed or shipped.", "warn");
     if (wasDirty && repo.origin === "imported") return this.notice("This repo had uncommitted changes before the run, so I didn't commit. Review the changes, then press Ship.", "warn");
     await this.ship(repo.id, subject(this.run.prompt));
@@ -305,7 +307,9 @@ export function start(req: RunRequest): Run {
     if (busy(repo.id)) throw new Error(`${repo.name} already has a run in progress. Wait for it, or stop it.`);
     if (repo.self && req.mode === "ship") throw new Error("Changes to Launchpad itself go out through a pull request on GitHub.");
     if (!repo.self && !existsSync(repo.path)) throw new Error("The folder has moved or been deleted.");
-    if (req.mode === "ship" && repo.paused?.length) throw new Error(`${repo.name} is paused. Press Resume on its page first.`);
+    // Going back replaces the folder, and an outage is only put right from a folder without changes.
+    const problem = req.mode === "ship" && (repo.paused?.length || !(req.back || req.outage)) ? blocked(repo) : null;
+    if (problem) throw new Error(problem);
     if (!repo.self && req.mode !== "ask" && !isRepo(repo.path)) throw new Error("This folder isn't a git repo yet. Set up git first, so changes can be undone.");
   }
   const files = findFiles(req.files);

@@ -4,9 +4,10 @@ import { onPlan, PLANS } from "../server/plans.ts";
 import type { TeamMember } from "../server/types.ts";
 import { api, minutes, money, useAction, usePoll, useRunEvents, type LiveRepo, type Run, type RunEvent } from "./api.ts";
 import { go } from "./App.tsx";
+import { stuck } from "./AppList.tsx";
 import { Dot, Err, Markdown, Stop } from "./bits.tsx";
 import { Flow } from "./Flow.tsx";
-import { partOf, stageName } from "./steps.ts";
+import { partOf, stageName, triesToShip } from "./steps.ts";
 import { Composer, RouteTable } from "./Composer.tsx";
 import { Files } from "./PromptBox.tsx";
 import { Steer } from "./Steer.tsx";
@@ -207,7 +208,8 @@ export function Then({ run, repo, onChange }: { run: Run; repo?: LiveRepo; onCha
   );
   if (run.state === "running") return <>{weaker || (waiting && <p className="mt-5 rounded-md border border-line bg-panel px-4 py-3">{waiting.why}. {waiting.until ? "It carries on by itself then." : "It starts by itself after that."}</p>)}<Err>{error}</Err></>;
   const held = run.state === "failed" && Boolean(run.trial?.broken.length);
-  const unfinished = (run.state === "cancelled" || run.state === "failed") && run.mode !== "ship" && !run.auto && !run.next && !repo?.busy && (
+  // Once it got as far as shipping, the work is done and Ship or Debug is what's left.
+  const unfinished = (run.state === "cancelled" || run.state === "failed") && run.mode !== "ship" && !run.auto && !run.next && !run.dropped && !triesToShip(run) && !repo?.busy && (
     <Next text={held ? "It works, apart from what's listed below. Continue has another go at that." : run.changed.length > 0 && !run.undone ? "Continue finishes this request, starting from the files as they are now." : "Continue picks this request up again."} button={<><Play className="size-4" /> Continue</>} busy={busy} onClick={() => void act(async () => {
       const next = (await api<{ run: Run }>("POST", `/api/runs/${run.id}/continue`)).run;
       onChange();
@@ -215,22 +217,27 @@ export function Then({ run, repo, onChange }: { run: Run; repo?: LiveRepo; onCha
     })} />
   );
   if (!repo) return <>{weaker}{unfinished}<Err>{error}</Err></>;
-  const send = (body: object) => void act(async () => {
+  const send = (body: object, first?: () => Promise<unknown>) => void act(async () => {
+    await first?.();
     await api("POST", "/api/runs", { repoId: repo.id, thread: run.thread, prompt: "", ...body });
     onChange();
     go(`/repo/${repo.id}`);
   });
+  const leave = () => api("POST", `/api/runs/${run.id}/leave`);
   const dirty = repo.status?.dirty ?? 0;
   return (
     <>
       {run.url && <div className="mt-5"><Share repoId={repo.id} url={run.url} /></div>}
       {weaker}
       {unfinished}
-      {held && !run.next && !repo.busy && !run.undone && <Next text="Or put it online the way it is." button={<><Rocket className="size-4" /> Ship anyway</>} quiet busy={busy} onClick={() => send({ mode: "ship" })} />}
-      {!repo.busy && run.state === "failed" && run.mode === "ship" && (
+      {held && !run.next && !repo.busy && !run.undone && !repo.paused?.length && repo.unfinished < 2 && <Next text="Or put it online the way it is." button={<><Rocket className="size-4" /> Ship anyway</>} quiet busy={busy} onClick={() => send({ mode: "ship" }, leave)} />}
+      {unfinished && !held && !repo.self && run.mode !== "ask" && !run.undone && (
+        <Next text={run.changed.length > 0 ? "Or leave it out, so the app can be shipped. What it changed so far stays in the folder and ships too, unless you undo it." : "Or leave it out, so the app can be shipped without it."} button="Leave it out" quiet busy={busy} onClick={() => void act(async () => (await leave(), onChange()))} />
+      )}
+      {!repo.busy && !stuck(repo) && run.state === "failed" && run.mode === "ship" && (
         <Next text="Debug tries the deploy again, reads the log if it still fails, and fixes the cause." button={<><Bug className="size-4" /> Debug</>} busy={busy} onClick={() => send({ mode: "ship", prompt: DEBUG, debug: true })} />
       )}
-      {!repo.busy && !repo.autoShip && run.mode === "edit" && run.state === "succeeded" && run.changed.length > 0 && !run.undone && dirty > 0 && (
+      {!repo.busy && !stuck(repo) && !repo.autoShip && run.mode === "edit" && run.state === "succeeded" && run.changed.length > 0 && !run.undone && dirty > 0 && (
         <Next text={`These changes are only in the folder so far. Ship commits all ${dirty} changed ${dirty === 1 ? "file" : "files"} in it${repo.analysis?.automatic || repo.host ? " and puts them online" : " and pushes them"}.`} button={<><Rocket className="size-4" /> Ship</>} busy={busy} onClick={() => send({ mode: "ship" })} />
       )}
       {run.plan && run.state === "succeeded" && !/^nothing worth changing/i.test(run.summary ?? "") && (

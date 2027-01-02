@@ -9,7 +9,7 @@ import { api, ApiError, sleep } from "./http.ts";
 
 async function call<T>(route: string, init?: Parameters<typeof api>[3], given?: string) {
   const token = given ?? (await vercelToken());
-  if (!token) throw new Error("Connect Vercel in the Marketplace to put apps online.");
+  if (!token) throw new Error("Connect Vercel in Settings to put apps online.");
   const url = new URL(endpoints.vercel + route);
   const team = settings.get<string | null>("vercelTeam", null);
   if (team) url.searchParams.set("teamId", team);

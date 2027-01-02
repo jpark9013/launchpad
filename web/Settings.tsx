@@ -2,31 +2,29 @@ import { ChevronRight } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { Service } from "../server/types.ts";
 import { Appearance } from "./Appearance.tsx";
-import { api, useAction, WEB, type Choice, type Connections } from "./api.ts";
+import { api, useAction, WEB, type Choice, type Connections, type LiveRepo } from "./api.ts";
 import { Devices } from "./Devices.tsx";
-import { hasModel, ServiceRow, SERVICES } from "./Marketplace.tsx";
+import { Limits } from "./Limits.tsx";
+import { hasModel, Marketplace, ServiceRow, SERVICES } from "./Marketplace.tsx";
 import { Err, Page, Section } from "./bits.tsx";
 import { Library } from "./Library.tsx";
 import { Updates } from "./Update.tsx";
 import { LocalChecks } from "./LocalChecks.tsx";
 import { Instructions } from "./Instructions.tsx";
 import { Self } from "./Self.tsx";
-import { ReviewChoice, type Prefs as Habits } from "./Reviews.tsx";
+import { ReviewChoice, Reviewers, type Prefs as Habits } from "./Reviews.tsx";
 
-const PAGES = {
-  accounts: "AI & GitHub",
-  appearance: "Appearance",
-  instructions: "Instructions",
-  library: "Common library",
-  runs: "Run setup",
-  automation: "Automation",
-  checks: "Local checks",
-  ...(WEB ? { devices: "Sign-in and devices" } : { updates: "Updates" }),
-  about: "Launchpad itself",
+/** In the order they're needed: what to connect first, then how the work is done, then this window and program. */
+const GROUPS: Record<string, Record<string, string>> = {
+  Accounts: { accounts: "AI & GitHub", marketplace: "Marketplace", limits: "Usage and limits" },
+  "How apps are built": { runs: "Run setup", instructions: "Instructions", automation: "Automation", checks: "Local checks", library: "Common library" },
+  Launchpad: { appearance: "Appearance", ...(WEB ? { devices: "Sign-in and devices" } : { updates: "Updates" }), about: "Launchpad itself" },
 };
+/** Lists and cards take all the room there is. What's read or filled in keeps to a width that suits it. */
+const WIDE = new Set(["accounts", "marketplace", "limits", "instructions", "automation", "library"]);
 
-export function SettingsPage({ connections: c, reload, section }: { connections: Connections; reload: () => void; section?: string }) {
-  const page = section && Object.hasOwn(PAGES, section) ? section : "accounts";
+export function SettingsPage({ connections: c, reload, section, item = [], repos }: { connections: Connections; reload: () => void; section?: string; /** What's open within that page. */ item?: string[]; repos: LiveRepo[] }) {
+  const page = section && Object.values(GROUPS).some((g) => Object.hasOwn(g, section)) ? section : "accounts";
   const list = (ids: Service[]) => (
     <div className="divide-y divide-line rounded-lg border border-line bg-panel">
       {ids.map((id) => <ServiceRow key={id} id={id} c={c} reload={reload} />)}
@@ -38,28 +36,38 @@ export function SettingsPage({ connections: c, reload, section }: { connections:
     <Page title="Settings">
       <div className="xl:grid xl:grid-cols-[11rem_minmax(0,1fr)] xl:gap-9">
         <select aria-label="Settings page" className="field mb-6 xl:hidden" value={page} onChange={(e) => { location.hash = "#/settings/" + e.target.value; }}>
-          {Object.entries(PAGES).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          {Object.entries(GROUPS).map(([group, pages]) => <optgroup key={group} label={group}>{Object.entries(pages).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</optgroup>)}
         </select>
-        <nav aria-label="Settings pages" className="hidden flex-col gap-1 xl:flex">
-          {Object.entries(PAGES).map(([id, label]) => (
-            <a key={id} href={`#/settings/${id}`} aria-current={page === id ? "page" : undefined} className="flex min-h-10 items-center rounded-md px-3 whitespace-nowrap text-soft hover:text-ink aria-[current=page]:bg-panel aria-[current=page]:font-semibold aria-[current=page]:text-ink">{label}</a>
+        <nav aria-label="Settings pages" className="hidden space-y-5 self-start xl:sticky xl:top-8 xl:block">
+          {Object.entries(GROUPS).map(([group, pages]) => (
+            <div key={group}>
+              <p className="mb-1 px-3 text-sm text-soft">{group}</p>
+              {Object.entries(pages).map(([id, label]) => (
+                <a key={id} href={`#/settings/${id}`} aria-current={page === id ? "page" : undefined} className="flex min-h-9 items-center rounded-md px-3 whitespace-nowrap hover:bg-sunk aria-[current=page]:bg-panel aria-[current=page]:font-semibold">{label}</a>
+              ))}
+            </div>
           ))}
         </nav>
-        <div className="min-w-0 max-w-3xl" key={page}>
+        <div className={`min-w-0 ${WIDE.has(page) ? "" : "max-w-3xl"}`} key={page}>
           {page === "accounts" && <>
             <SandboxWarning c={c} reload={reload} />
-            <Section title="AI models" note={hasModel(c) ? "Launchpad can switch between connected models when one reaches its limit." : "Connect your own AI to begin. Choose a plan or add an API key."}>
-              {list(WEB ? ["chatgpt"] : ["chatgpt", "claudeplan", "googleplan"])}
-              <Fold title="Pay per use instead" note={using.length ? `In use: ${using.join(", ")}` : "API accounts and keys"} open={WEB}>{list(metered)}</Fold>
-            </Section>
-            <Section title="Source control">
-              {list(["github"])}
-              <p className="mt-4 text-soft">Find hosting, databases, sign-in, email and MCP tools in the <a className="link text-ink" href="#/marketplace">Marketplace</a>.</p>
-            </Section>
+            <div className="sides">
+              <Section title="AI models" note={hasModel(c) ? "Launchpad can switch between connected models when one reaches its limit." : "Connect your own AI to begin. Choose a plan or add an API key."}>
+                {list(WEB ? ["chatgpt"] : ["chatgpt", "claudeplan", "googleplan"])}
+                <Fold title="Pay per use instead" note={using.length ? `In use: ${using.join(", ")}` : "API accounts and keys"} open={WEB}>{list(metered)}</Fold>
+              </Section>
+              <Section title="Source control" note="Where the code of your apps is kept.">
+                {list(["github"])}
+                <p className="mt-4 text-soft">Hosting, databases, sign-in, email and plugins are in the <a className="link text-ink" href="#/settings/marketplace">Marketplace</a>.</p>
+              </Section>
+            </div>
           </>}
+          {page === "marketplace" && <Marketplace c={c} reload={reload} item={item[0]} plugin={item[1]} />}
+          {page === "limits" && <Limits />}
           {page === "appearance" && <Appearance />}
           {page === "devices" && WEB && <Devices />}
-          {(page === "instructions" || page === "automation") && <Always instructions={page === "instructions"} />}
+          {page === "instructions" && <Always instructions />}
+          {page === "automation" && <div className="sides"><Always /><Section title="Reviewers" note="Models that look over your apps by themselves, on the schedule you set."><Reviewers repos={repos} /></Section></div>}
           {page === "library" && <Library />}
           {page === "checks" && <LocalChecks key={c.github.account} />}
           {page === "runs" && <Prefs />}
@@ -84,7 +92,7 @@ function Fold({ title, note, open, children }: { title: string; note: string; op
 }
 
 /** What holds for every app: standing instructions, auto-debug and the reviewer. */
-function Always({ instructions }: { instructions: boolean }) {
+function Always({ instructions }: { instructions?: boolean }) {
   const [p, setP] = useState<Habits | null>(null);
   const { busy, error, act } = useAction();
   useEffect(() => void act(async () => setP(await api<Habits>("GET", "/api/prefs"))), []);

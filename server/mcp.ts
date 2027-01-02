@@ -2,18 +2,20 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { z } from "zod";
-import { DATA_DIR } from "./config.ts";
+import { DATA_DIR, WEB } from "./config.ts";
 import { settings } from "./db.ts";
 import type { Picture } from "./files.ts";
+import { forgetLogin, signedFetch, startLogin, stopLogin } from "./mcplogin.ts";
 import { patterns } from "./patterns.ts";
 import { toolPath } from "./platform.ts";
+import { PLUGINS } from "./plugins.ts";
 import type { McpServer, McpTool } from "./types.ts";
 import { vault } from "./vault.ts";
 
 /**
- * Extra tools for every model, from MCP servers the person adds. Claude, OpenAI and Gemini reach
- * them through the client here; Codex has its own, so it's given the same list as settings.
- * What a server offers is remembered, so nothing starts until a model uses it.
+ * Extra tools for every model, from MCP servers the person adds: on the page they're plugins. All
+ * of them are reached through the client here. What a server offers is remembered, so nothing
+ * starts until a model uses it.
  */
 export const mcpServers = () => settings.get<McpServer[]>("mcp", []);
 const save = (list: McpServer[]) => settings.set("mcp", list);
@@ -87,6 +89,7 @@ export async function pinAll() {
 /** Settings such as an address or a folder. Anything else is kept as a secret. */
 const isPlain = (v: string) => /^(https?:\/\/[^@?]+|[/~.]\S*|[\w.-]{0,11})$/.test(v);
 
+/** Adds what was pasted. One that wants a sign-in opens its page, and is added once the person has agreed there. */
 export async function addMcp(text: string, key?: string) {
   const found = readMcp(text, key);
   if (!found.length) throw new Error("There's no server in that.");
@@ -99,46 +102,83 @@ export async function addMcp(text: string, key?: string) {
     const values = url ? e.headers : e.env;
     const blank = Object.entries(values).find(([, v]) => !v || /^<.*>$|^\$\{?\w+|\byour[-_ ]|xxx/i.test(v));
     if (blank) throw new Error(`${blank[0]} is still a placeholder. Put your own key there first.`);
-    const others = mcpServers().filter((s) => s.name !== name);
     const secrets = Object.keys(values).filter((k) => !isPlain(values[k]));
-    // Codex passes these on by name, so two programs can't each have their own.
-    const clash = url ? undefined : others.find((s) => !s.url && s.secrets.some((n) => secrets.includes(n) && vault.get("mcp", `${s.name} ${n}`) !== values[n]));
-    if (clash) throw new Error(`${clash.name} already uses a different value for ${secrets.find((n) => clash.secrets.includes(n))}. Remove that one first.`);
     const server: McpServer = { name, on: true, ...(url ? { url } : { command: e.command, args: await pin(e.command, e.args) }), plain: Object.fromEntries(Object.entries(values).filter(([k]) => !secrets.includes(k))), secrets, tools: [] };
-    const { client, tools } = await dial(server, values).catch((err: Error) => {
-      throw new Error(`${name} didn't answer: ${(err as { code?: number }).code === 401 || /\b401\b|unauthorized/i.test(err.message) ? "it wants you to sign in. Launchpad can use it if it also takes a key." : err.message.slice(0, 300)}`);
-    });
-    await client.close().catch(() => {});
-    if (!tools.length) throw new Error(`${name} answered but offers no tools.`);
-    removeMcp(name);
-    for (const n of secrets) vault.set("mcp", `${name} ${n}`, values[n]);
-    save([...others, { ...server, tools }]);
+    try {
+      await admit(server, values);
+    } catch (e) {
+      if (!url || Object.keys(values).length || !(e instanceof Refused) || WEB) throw e;
+      await signIn(server);
+    }
   }
 }
+
+/** One from the list in plugins.ts. */
+export async function connectPlugin(id: string, key = "") {
+  const p = PLUGINS.find((x) => x.id === id);
+  if (!p) throw new Error("There's no plugin by that name.");
+  if (p.how === "key" && !key) throw new Error(`Paste the ${p.key!.what.split(",")[0].toLowerCase()} first.`);
+  const [command, ...args] = p.command?.split(" ") ?? [];
+  const secret: Record<string, string> = p.how !== "key" ? {} : p.url ? { Authorization: `Bearer ${key}` } : { [p.key!.env!]: key };
+  const server: McpServer = {
+    name: p.id, on: true, ...(p.url ? { url: p.url } : { command, args }), plain: p.env ?? {}, secrets: Object.keys(secret), tools: [],
+    // What the person allowed before still holds when they sign in again.
+    careful: mcpServers().find((s) => s.name === p.id)?.careful ?? (p.how !== "open" && !p.harmless),
+  };
+  await (p.how === "login" ? signIn(server) : admit(server, { ...server.plain, ...secret }));
+}
+const signIn = (server: McpServer) => startLogin(server.name, server.url!, (login) => admit({ ...server, login }, {})).then((page) => (page ? undefined : admit(server, {})));
+
+class Refused extends Error {}
+/** Tries it, and only then remembers it, in place of an earlier one by that name. */
+async function admit(server: McpServer, values: Record<string, string>) {
+  const { name } = server;
+  const { client, tools } = await dial(server, values).catch((err: Error) => {
+    if ((err as { code?: number }).code === 401 || /\b401\b|unauthorized/i.test(err.message)) throw new Refused(`${name} ${server.secrets.length ? "didn't accept that key." : "wants a sign-in or a key."}`);
+    throw new Error(`${name} didn't answer: ${err.message.slice(0, 300)}`);
+  });
+  await client.close().catch(() => {});
+  if (!tools.length) throw new Error(`${name} answered but offers no tools.`);
+  void hangUp(name);
+  const all = mcpServers();
+  const at = all.findIndex((s) => s.name === name);
+  for (const n of all[at]?.secrets ?? []) vault.delete("mcp", `${name} ${n}`);
+  if (!server.login) forgetLogin(name);
+  for (const n of server.secrets) vault.set("mcp", `${name} ${n}`, values[n]);
+  save(at < 0 ? [...all, { ...server, tools }] : all.with(at, { ...server, tools }));
+}
+const change = (name: string, patch: Partial<McpServer>) => save(mcpServers().map((s) => (s.name === name ? { ...s, ...patch } : s)));
 export function removeMcp(name: string) {
+  stopLogin(name);
   const s = mcpServers().find((x) => x.name === name);
   if (!s) return;
   void hangUp(name);
   for (const n of s.secrets) vault.delete("mcp", `${name} ${n}`);
+  forgetLogin(name);
   save(mcpServers().filter((x) => x.name !== name));
 }
-export const switchMcp = (name: string, on: boolean) => (on || void hangUp(name), save(mcpServers().map((s) => (s.name === name ? { ...s, on } : s))));
+/** Turns one off and on, or lets models use the tools that change things. */
+export function setMcp(name: string, patch: Pick<Partial<McpServer>, "on" | "careful">) {
+  if (patch.on === false) void hangUp(name);
+  change(name, patch);
+}
 
 /* ---------- Using them ---------- */
 
 async function dial(s: McpServer, secrets: Record<string, string>) {
   const values = { ...s.plain, ...secrets };
+  let { login } = s;
   const cwd = path.join(DATA_DIR, "mcp");
   mkdirSync(cwd, { recursive: true, mode: 0o700 });
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
   const transport = s.url
-    ? new (await import("@modelcontextprotocol/sdk/client/streamableHttp.js")).StreamableHTTPClientTransport(new URL(s.url), { requestInit: { headers: values } })
+    ? new (await import("@modelcontextprotocol/sdk/client/streamableHttp.js")).StreamableHTTPClientTransport(new URL(s.url), { requestInit: { headers: values }, ...(login ? { fetch: signedFetch(s.name, () => login!, (l) => change(s.name, { login: (login = l) })) } : {}) })
     : new (await import("@modelcontextprotocol/sdk/client/stdio.js")).StdioClientTransport({ command: s.command!, args: s.args, cwd, stderr: "ignore", env: { ...basics(), ...values } });
   const client = new Client({ name: "launchpad", version: "1.0.0" });
   try {
     await client.connect(transport, { timeout: 60_000 }); // the first npx has to download it
     const { tools } = await client.listTools();
-    return { client, tools: tools.slice(0, 60).map((t): McpTool => ({ name: t.name, description: (t.description ?? "").slice(0, 1500), schema: t.inputSchema, reads: t.annotations?.readOnlyHint === true })) };
+    return { client, tools: tools.slice(0, 100).map((t): McpTool => ({ name: t.name, description: (t.description ?? "").slice(0, 1500), schema: t.inputSchema, reads: t.annotations?.readOnlyHint === true })) };
   } catch (e) {
     await client.close().catch(() => {});
     throw e;
@@ -160,10 +200,40 @@ async function hangUp(name: string) {
 export const closeMcp = () => Promise.all([...lines.keys()].map(hangUp));
 
 const full = (s: McpServer, tool: string) => `${s.name}__${tool}`.replace(/[^\w-]/g, "_").slice(0, 64);
-const offered = (readOnly: boolean) => mcpServers().filter((s) => s.on).flatMap((s) => s.tools.filter((t) => !readOnly || t.reads).map((t) => ({ s, t, name: full(s, t.name) })));
+/** While a model may only look, it gets only the tools that say they change nothing. The same goes for a plugin that may only look. */
+const offered = (readOnly: boolean) => mcpServers().filter((s) => s.on).flatMap((s) => s.tools.filter((t) => t.reads || !(readOnly || s.careful)).map((t) => ({ s, t, name: full(s, t.name) })));
+const described = ({ s, t, name }: ReturnType<typeof offered>[number]) => ({ name, description: `${t.description} (from ${s.name})`.trim(), parameters: t.schema });
 
-/** While a model may only look, it gets only the tools that say they change nothing. */
-export const mcpTools = (readOnly: boolean) => offered(readOnly).map(({ s, t, name }) => ({ name, description: `${t.description} (from ${s.name})`.trim(), parameters: t.schema }));
+/**
+ * Every description sent along is read again at every step of a request, used or not, and some
+ * plugins have dozens. So past this many characters a model gets two tools instead: one that finds
+ * the right tool and shows how it's used, and one that uses it.
+ */
+const FEW = 6000;
+export const FIND = "find_plugin_tools";
+export const USE = "use_plugin_tool";
+export function mcpTools(readOnly: boolean) {
+  const all = offered(readOnly);
+  const tools = all.map(described);
+  if (JSON.stringify(tools).length <= FEW) return tools;
+  const names = [...Map.groupBy(all, (o) => o.s.name)].map(([s, of]) => `${s}: ${of.map((o) => o.t.name).join(", ").slice(0, 400)}`).join("\n");
+  return [
+    { name: FIND, description: `Look up tools from the plugins the person connected, by plugin or by what they do. Shows what each takes. Only worth it when the request calls for one.\n${names}`, parameters: { type: "object", properties: { words: { type: "string", description: "A plugin's name, a tool's name, or what you want to do" } }, required: ["words"] } },
+    { name: USE, description: `Use a tool that ${FIND} showed.`, parameters: { type: "object", properties: { name: { type: "string" }, input: { type: "object", description: `What the tool takes, as ${FIND} showed it`, additionalProperties: true } }, required: ["name"] } },
+  ];
+}
+/** The few tools that fit best, in full, and the names of others that fit. */
+export function findMcp(words: string, readOnly: boolean) {
+  const split = (text: string) => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const wanted = split(words);
+  const found = offered(readOnly).map((o) => {
+    const [parts, about] = [split(o.name), o.t.description.toLowerCase()];
+    return { o, score: (words.includes(o.t.name) ? 20 : 0) + wanted.reduce((n, w) => n + (parts.includes(w) ? 3 : w.length < 3 ? 0 : parts.some((p) => p.includes(w)) ? 2 : about.includes(w) ? 1 : 0), 0) };
+  }).filter((x) => x.score).sort((a, b) => b.score - a.score).map((x) => x.o);
+  if (!found.length) return "No plugin has a tool like that.";
+  const rest = found.slice(6).map((o) => o.name);
+  return found.slice(0, 6).map((o) => JSON.stringify(described(o))).join("\n") + (rest.length ? `\nAlso: ${rest.join(", ").slice(0, 2000)}` : "");
+}
 
 /** What every provider can show a model. */
 const PICTURES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -187,26 +257,4 @@ export async function callMcp(name: string, input: unknown, readOnly: boolean, s
     clearTimeout(line.idle);
     line.idle = setTimeout(() => void hangUp(s.name), 10 * 60_000).unref();
   }
-}
-
-/** The same servers for Codex. Secrets go through its environment, never the command line. */
-export function codexMcp(readOnly: boolean): { config: Record<string, unknown>; env: Record<string, string> } {
-  const config: Record<string, unknown> = {};
-  const env: Record<string, string> = {};
-  for (const s of mcpServers().filter((x) => x.on)) {
-    const tools = s.tools.filter((t) => !readOnly || t.reads).map((t) => t.name);
-    if (!tools.length) continue;
-    const secrets = secretsOf(s);
-    // Without a person to ask, Codex refuses every call that isn't approved ahead of time.
-    const shared = { enabled_tools: tools, default_tools_approval_mode: "approve", startup_timeout_sec: 60, tool_timeout_sec: 120 };
-    if (s.url) {
-      const names = Object.fromEntries(s.secrets.map((n, i) => [n, `LAUNCHPAD_MCP_${s.name.toUpperCase().replaceAll("-", "_")}_${i}`]));
-      for (const n of s.secrets) env[names[n]] = secrets[n];
-      config[s.name] = { url: s.url, http_headers: s.plain, env_http_headers: names, ...shared };
-    } else {
-      Object.assign(env, secrets);
-      config[s.name] = { command: s.command, args: s.args, env: { ...basics(), ...s.plain }, env_vars: s.secrets, ...shared };
-    }
-  }
-  return { config, env };
 }

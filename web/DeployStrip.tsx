@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { HostedService } from "../server/types.ts";
 import { ago, api, minutes, useAction, usePoll, type LiveRepo, type Run } from "./api.ts";
 import { go } from "./App.tsx";
+import { stuck } from "./AppList.tsx";
 import { Dot, Err, Stop } from "./bits.tsx";
 import { Flow } from "./Flow.tsx";
 import { DEBUG } from "./RunView.tsx";
@@ -58,12 +59,12 @@ function Strip({ run, repo, chosen, again }: { run: Run; repo: LiveRepo; chosen:
                 {!fine && <p className={`min-w-0 font-medium break-words ${run.state === "failed" ? "text-bad" : ""}`}>{lineOf(run) || said}</p>}
                 <span className="text-soft">{running ? took : `${fine ? "" : `${ago(run.finishedAt ?? run.startedAt)}, `}took ${took}`}</span>
                 {!chosen && <a className="btn-link" href={`#/run/${run.id}`}>Show the work</a>}
-                {run.state === "failed" && triesToShip(run) && !repo.busy && !(chosen && run.mode === "ship") && <button className="btn" disabled={busy} title="Tries the deploy again, reads the log if it still fails, and fixes the cause" onClick={() => void debug()}><Bug className="size-4" /> Debug</button>}
+                {run.state === "failed" && triesToShip(run) && !repo.busy && !stuck(repo) && !(chosen && run.mode === "ship") && <button className="btn" disabled={busy} title="Tries the deploy again, reads the log if it still fails, and fixes the cause" onClick={() => void debug()}><Bug className="size-4" /> Debug</button>}
               </div>
               {!running && run.error && <p className={`line-clamp-3 max-w-prose break-words whitespace-pre-wrap ${run.state === "failed" ? "text-bad" : "text-soft"}`}>{run.error}</p>}
               {!running && run.mode === "ship" && run.summary && <p className="line-clamp-4 max-w-prose break-words whitespace-pre-wrap">{run.summary}</p>}
               {connect.length > 0 && <p className="max-w-prose">Connect {connect.map((id, i) => (
-                <span key={id}>{i > 0 && " and "}<a className="link font-medium" href={id === "github" ? "#/settings/accounts" : "#/marketplace/" + id}>{SERVICES[id]}</a></span>
+                <span key={id}>{i > 0 && " and "}<a className="link font-medium" href={id === "github" ? "#/settings/accounts" : "#/settings/marketplace/" + id}>{SERVICES[id]}</a></span>
               ))}, then press Ship.</p>}
               {secrets && <p className="max-w-prose">Some secrets it needs aren't set. Add them under Secrets, then press Ship.</p>}
               {run.needs.includes("manual-host") && repo.analysis && repo.analysis.target !== "none" && <p className="max-w-prose text-soft">{repo.analysis.title} is the right host for this one, and that part is by hand. The steps are under Deploy.</p>}

@@ -112,7 +112,7 @@ export function Services({ repo, again }: { repo: LiveRepo; again: () => Promise
   const [removing, setRemoving] = useState<HostedService | null>(null);
   if (!s.linked.length) return <p className="text-soft">This repo isn't on any service yet. Press Ship to put it on GitHub and online.</p>;
   return (
-    <div className="max-w-2xl">
+    <div>
       <p className="max-w-prose text-soft">Pausing takes it offline and keeps everything, and nothing ships until you resume. Removing deletes it from the service for good.</p>
       <ul className="mt-4 divide-y divide-line rounded-lg border border-line bg-panel">
         {s.linked.map((x) => {

@@ -55,6 +55,8 @@ test("a broken app goes back twice, stays offline and counts as a loss, until th
   expect((await fetch(`${app.base}/api/runs/${run.id}/shots/phone`, { headers: { cookie: `launchpad=${app.token}` } })).headers.get("content-type")).toBe("image/jpeg");
 
   // Putting it online as it is stays the person's choice, and teaches nothing.
+  expect((await app.call("POST", "/api/runs", { mode: "ship", repoId: run.repoId, prompt: "" })).json.error).toMatch(/isn't finished/);
+  await app.call("POST", `/api/runs/${run.id}/leave`);
   const shipped = (await runTo({ mode: "ship", repoId: run.repoId, prompt: "" })).run;
   expect(shipped).toMatchObject({ state: "succeeded", error: null });
   expect(app.services.seen.deploys).toHaveLength(1);

@@ -1,6 +1,6 @@
 import { Bug, Code2, Columns2, ExternalLink, FolderOpen, Plus, RefreshCw, Rocket, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { Attached } from "../server/types.ts";
+import type { Attached, Unfinished } from "../server/types.ts";
 import { ago, api, host, minutes, money, useAction, usePoll, type Connections, type LiveRepo, type Repo, type Run, WEB } from "./api.ts";
 import { go } from "./App.tsx";
 import { Dot, Err, gitLine, repoState, GitHubMark, Markdown } from "./bits.tsx";
@@ -12,7 +12,7 @@ import { chatKey, read, watch } from "./drafts.ts";
 import { hasModel } from "./Marketplace.tsx";
 import { Instructions } from "./Instructions.tsx";
 import { AppIcon, IconChoice } from "./AppIcon.tsx";
-import { waiting } from "./AppList.tsx";
+import { stuck, waiting } from "./AppList.tsx";
 import { AppAi } from "./AppAi.tsx";
 import { AppPreview } from "./Preview.tsx";
 import { Files } from "./PromptBox.tsx";
@@ -24,7 +24,7 @@ import { Steer } from "./Steer.tsx";
 import { addedTo, onlyShips } from "./steps.ts";
 
 interface Conversation { thread: string; title: string; total: number }
-export interface Data { chats: Conversation[]; repo: LiveRepo; runs: Run[]; secrets: string[] }
+export interface Data { chats: Conversation[]; repo: LiveRepo; runs: Run[]; secrets: string[]; left: Unfinished[] }
 const TABS = ["Chat", "Preview", "Deploy", "Instructions", "Reviewer", "Secrets", "AI", "Services", "Options"] as const;
 type Tab = (typeof TABS)[number];
 const available = (repo: LiveRepo, tab: Tab) => (tab !== "AI" || repo.status?.usesAi) && (tab !== "Services" || hasServices(repo));
@@ -37,7 +37,7 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
   useEffect(() => void (runId && setTab("Chat")), [runId]);
   const { busy, error, act } = useAction();
   if (!data) return <p className="p-5 text-soft">{loadError || "Loading…"}</p>;
-  const { repo, runs, secrets } = data;
+  const { repo, runs, secrets, left } = data;
   const s = repo.status;
   const state = repoState(repo);
   const again = async () => (await reload(), onChange());
@@ -51,7 +51,7 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
   const back = () => act(async () => (await api("POST", `/api/repos/${id}/back`, {}), await again(), go(`/repo/${id}`)));
   const latest = s?.deployments.find((d) => d.state === "ready" && d.environment !== "preview");
   const faults = (repo.liveUrl && repo.tried?.faults) || [];
-  const down = (state.tone === "bad" || faults.length > 0) && s?.exists && !repo.busy;
+  const down = (state.tone === "bad" || faults.length > 0) && s?.exists && !repo.busy && !stuck(repo);
   const tab = available(repo, selected) ? selected : "Preview";
   const side = tab === "Chat" ? "Preview" : tab;
   const tabs = TABS.filter((t) => available(repo, t));
@@ -78,8 +78,11 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
             {(repo.lives?.length ?? 0) > 1 && !repo.paused?.length && <button disabled={busy || repo.busy} title={`Puts the version from ${ago(repo.lives![1].at)} back online, with its code. You can switch forward again under Deploy.`} onClick={() => void back()}><Undo2 className="size-4" /> Go back a version</button>}
           </PowerButtons>
           {down && <button className="btn" disabled={busy} title="Deploys the folder as it is now, reads the log if it fails, and fixes the cause" onClick={() => void ship(true)}><Bug className="size-4" /> <span className="max-sm:sr-only">Debug</span></button>}
-          <button className="btn-go sm:px-5 max-sm:ml-auto" disabled={busy || repo.busy || !s?.isGit} title="Commit, push to GitHub and put it online" onClick={() => void ship()}><Rocket className="size-4" /> Ship{waiting(repo) > 0 && <span className="rounded bg-go-ink px-1.5 text-sm text-go" aria-label={`${waiting(repo)} waiting`}>{waiting(repo)}</span>}</button>
+          {!stuck(repo) && <button className="btn-go sm:px-5 max-sm:ml-auto" disabled={busy || repo.busy || !s?.isGit} title="Commit, push to GitHub and put it online" onClick={() => void ship()}><Rocket className="size-4" /> Ship{waiting(repo) > 0 && <span className="rounded bg-go-ink px-1.5 text-sm text-go" aria-label={`${waiting(repo)} waiting`}>{waiting(repo)}</span>}</button>}
         </div>
+        {left.length > 0 && !repo.busy && !repo.paused?.length && (
+          <p className="w-full">{left.length === 1 ? "One request isn't" : `${left.length} requests aren't`} finished, so this can't be shipped yet. Continue or leave out {left.map((r, i) => <span key={r.id}>{i > 0 && " and "}<a className="link font-medium break-words" href={`#/run/${r.id}`}>{r.prompt.length > 70 ? `${r.prompt.slice(0, 70).trimEnd()}…` : r.prompt}</a></span>)}.</p>
+        )}
         {(error || s?.problem) && <div className="w-full space-y-1"><Err>{error}</Err>{s?.problem && <p className="text-bad">{s.problem}</p>}</div>}
         {faults.length > 0 && (
           <details className="w-full" open={faults.length === 1}>
@@ -102,7 +105,7 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
             {side === "Preview" && <><AppPreview repo={repo} version={latest?.id ?? ""} />{repo.liveUrl && repo.tried && <p className="mt-3 shrink-0 text-soft">{repo.tried.blind ? "Launchpad tries out live apps in Google Chrome or Microsoft Edge, and found neither here." : `Launchpad last tried this app out ${ago(repo.tried.at)}${faults.length ? "" : " and everything it pressed worked"}.`}</p>}</>}
             {side === "Deploy" && <Deploy repo={repo} again={again} />}
             {side === "Instructions" && (
-              <div className="max-w-2xl">
+              <div>
                 <p className="mb-4 max-w-prose text-soft">Every model that works on {repo.name} follows these, along with <a className="link" href="#/settings/instructions">the ones for every app</a>. Where they conflict, these win.</p>
                 <Instructions value={repo.instructions ?? []} save={async (instructions) => (await api("PATCH", `/api/repos/${id}`, { instructions }), await reload())} />
               </div>

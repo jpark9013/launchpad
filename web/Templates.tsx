@@ -25,7 +25,7 @@ export function Templates({ onUse }: { onUse: (s: Start) => boolean }) {
           {GROUPS.map((g) => <button key={g} aria-pressed={g === group} onClick={() => setGroup(g)}>{g}</button>)}
         </div>
       )}
-      <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+      <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
         {found.map((t) => (
           <li key={t.id}><button className="flex h-full w-full flex-col rounded-lg border border-line bg-panel px-4 py-3 text-left hover:border-soft" onClick={() => setOpen(t)}>
             <span className="block font-medium">{t.name}</span><span className="block text-sm text-soft">{t.about}</span>

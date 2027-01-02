@@ -35,7 +35,7 @@ The server now imports provider SDKs, passkeys and MCP transports when used. Hid
 
 ## Connect
 
-Open **Settings → AI & GitHub** for model accounts and source control. The **Marketplace** groups hosting, databases, sign-in, email and MCP servers. Search by name or use the Apps, MCP and Connected filters. Opening an integration shows its setup and disconnect controls.
+Open **Settings → AI & GitHub** for model accounts and source control. **Settings → Marketplace** lists hosting, databases, sign-in, email and plugins. Search by name or use the For apps, Plugins and Connected filters. Opening one shows its setup and disconnect controls.
 
 The Mac desktop app downloads a pinned Codex CLI when you first choose ChatGPT. If you used a version that included Codex and ChatGPT is shown as disconnected, choose it again to install the tool.
 
@@ -52,14 +52,14 @@ The Mac desktop app downloads a pinned Codex CLI when you first choose ChatGPT. 
 
 **Claude and Google plans** work through those companies' own programs, Claude Code and Antigravity. Launchpad downloads a fixed version of each when you first sign in, and you sign in to that program on its maker's page. Launchpad never sees the sign-in. Each program runs in an empty folder with its own tools for files and commands switched off or refused, and works on your app only through Launchpad's, which are sandboxed and can't open `.env` files. If you already use Claude Code here, that sign-in is found and shared. Which Gemini models you get depends on your Google plan.
 
-**Google sign-in, Discord sign-in and email** come to all your apps with accounts through one small endpoint on your Vercel ([templates/endpoint](templates/endpoint)). None of the three can be set up by program for each app, so you do each once, in the Marketplace, and only the ones you want:
+**Google sign-in, Discord sign-in and email** come to all your apps with accounts through one small endpoint on your Vercel ([templates/endpoint](templates/endpoint)). None of the three can be set up by program for each app, so you do each once, in Settings → Marketplace, and only the ones you want:
 
 - **Google** and **Discord** need a client you make for the endpoint's address. They put "Continue with Google" and "Continue with Discord" on the sign-in pages.
 - **Email** needs a Gmail address and an app password for it. It adds "Forgot your password?", and lets shared apps email an invitation. Gmail allows about 500 a day for all your apps together. An app can only send a password reset, an invitation or a reminder, in fixed words, with a link to itself.
 
 An app gets them the next time you ship it. One made before they came with new apps needs a request on its page first. You can change what they use without shipping anything.
 
-**Live rooms** let friends play or work together at the same moment. Direct connections between two phones often fail, so all your apps share one small server on your Fly.io ([templates/rooms](templates/rooms)), which you set up with one press in the Marketplace. It passes messages on, keeps who's there and a few values for whoever joins later, and stops when nobody is in a room: about $2.20 a month if someone always is. One player's device runs a game's rules, so rooms are fair among friends, not among strangers.
+**Live rooms** let friends play or work together at the same moment. Direct connections between two phones often fail, so all your apps share one small server on your Fly.io ([templates/rooms](templates/rooms)), which you set up with one press in Settings → Marketplace. It passes messages on, keeps who's there and a few values for whoever joins later, and stops when nobody is in a room: about $2.20 a month if someone always is. One player's device runs a game's rules, so rooms are fair among friends, not among strangers.
 
 **Nothing to set up** for these: photos and files (a private Vercel Blob store for each app that needs one), phone notifications and reminders, dates in people's own calendar, maps, weather, and messages to a Discord channel. Shared everyday apps have the first few built in. The others are pieces in the common library that models use when you ask for them.
 
@@ -96,7 +96,7 @@ Computer opponents are ordinary code in the game, never an AI model, so nobody h
 
 ## What happens on "Build and launch"
 
-Review the suggested services and MCP tools. Green means set up, red means setup is missing, and unknown means the status could not be loaded. The review uses your prompt, explicit choices and stored connection state. The planner may discover additional requirements. Open any row to configure it and return to your draft. A model is required to start. Publishing can wait, and tools are optional.
+Review the suggested services and plugins. Green means set up, red means setup is missing, and unknown means the status could not be loaded. The review uses your prompt, explicit choices and stored connection state. The planner may discover additional requirements. Open any row to configure it and return to your draft. A model is required to start. Publishing can wait, and tools are optional.
 
 1. **Plan.** A small model names the app and decides whether it needs a backend and who may sign up.
 2. **Set up.** Copies `templates/base` (Next.js), plus `templates/fullstack` (accounts, Postgres, rate limits) when there's a backend. 3D games and everyday apps get a starter from `templates/starters` on top (`sampleFor` and `kitFor` in `server/creation.ts` decide). A program that runs by itself, such as a chess bot or a scraper, gets `templates/service` instead.
@@ -141,7 +141,7 @@ It also happens by itself while **Debug automatically** is on. If a deploy takes
 
 **Launchpad debugs itself too.** It notes its own crashes and errors without a model and lists them in Settings under Launchpad itself. An installed copy asks a model about one that crashed it or came back: once per fault, at most one a day, for at most $1. The model works in a separate copy of the source, `~/.launchpad-self`, and a fix that passes becomes a pull request. Review it and use the local publisher described below. The release tests also open each of Launchpad's screens in a browser at three widths and fail on errors, sideways scrolling and gaps above what should stick to the top.
 
-**Reviewer**, per app or for all of them in Settings, has a model other than the one that built the app look it over for bugs, security, ease of use and simplicity. After the first look it only reads what changed since, at most every few hours, day or week, and skips small changes. It uses your ChatGPT plan if you're signed in; otherwise a look stops at 50¢, and so does making the changes. It either suggests or makes them, and holds off when your AI limits are low. Pause it on the app's page, or all of them under **Running and limits**.
+**Reviewer**, per app or for all of them in Settings, has a model other than the one that built the app look it over for bugs, security, ease of use and simplicity. After the first look it only reads what changed since, at most every few hours, day or week, and skips small changes. It uses your ChatGPT plan if you're signed in; otherwise a look stops at 50¢, and so does making the changes. It either suggests or makes them, and holds off when your AI limits are low. Pause it on the app's page, or all of them under **Settings → Automation**.
 
 **Settings → Instructions** shows a compact list of rules. Search by title, contents or scope. Expand a row to edit it or use its checkbox to turn it on or off.
 
@@ -149,7 +149,9 @@ It also happens by itself while **Debug automatically** is on. If a deploy takes
 
 **Skills** are short guides in [skills](skills) that a model opens only when the work calls for one, such as 3D games, accounts or debugging, so they cost almost nothing otherwise. A repo's own `.claude/skills` or `.agents/skills` come first, then yours in `~/.claude/skills`. Models on a Claude or ChatGPT plan can also search the web.
 
-**Marketplace → Manage MCP servers** adds tools for every model. Paste an address, a command or the `mcpServers` block from a server's instructions. Servers that need a browser sign-in aren't supported, only keys. They run outside the sandbox, so add only ones you trust. One that `npx` downloads is fixed to the exact version it had when you added it, so new code doesn't arrive by itself; to update it, remove it and add it again.
+**Plugins** give every model more tools: Stripe, Plaid, Figma, Notion, Jira, Slack and others are listed in **Settings → Marketplace** (`server/plugins.ts`). You sign in on the service's own page or paste a key. Where a plugin works on your account, models first get only the tools it marks as changing nothing, and its page has a switch for the rest. Signing in this way works only in the Launchpad on your own computer. Plugins with many tools don't make every request dearer: past about 6,000 characters of descriptions, models search for the tool they need instead of being sent all of them.
+
+**Add another MCP server**, below that list, takes an address, a command or the `mcpServers` block from a server's instructions. An address that wants a sign-in opens its page. Servers and plugins run outside the sandbox, so add only ones you trust. One that `npx` downloads is fixed to the exact version it had when you added it, so new code doesn't arrive by itself; to update it, remove it and add it again.
 
 ## Writing a prompt
 
@@ -162,11 +164,11 @@ The same box is on the home page, a repo's page and under every finished run.
 - **Auto**, beside Build, Plan and Ask, can be changed to another way of choosing or to one model. Press the line under the box to also choose the number of agents and how hard the model thinks.
 - **Enter** sends, Shift+Enter starts a new line, and the up arrow brings back earlier prompts.
 
-**While it runs**, add to the request or edit it, on the run's page, the repo's page or **Running and limits**. The model reads it after its current step; until then you can change it or take it back. In a team, the lead hears it once the parts are back. Something added after the model has finished starts the next request by itself.
+**While it runs**, add to the request or edit it, on the run's page, the repo's page or **Running**. The model reads it after its current step; until then you can change it or take it back. In a team, the lead hears it once the parts are back. Something added after the model has finished starts the next request by itself.
 
 ## Running and limits
 
-Any number of apps can be worked on at once, with one request at a time in each. One page shows everything that's running, with the limit of the account each is using, and below that how much is left everywhere:
+Any number of apps can be worked on at once, with one request at a time in each. **Running** shows everything that's being worked on, with the limit of the account each is using. **Settings → Usage and limits** shows how much is left everywhere:
 
 | Account | What it shows |
 |---|---|
@@ -181,7 +183,7 @@ Any number of apps can be worked on at once, with one request at a time in each.
 
 ## Pausing and removing
 
-Both are under **More** at the top of the page of any app that's online. The **Services** tab does the same for one service at a time. **Pause** is immediate and keeps everything: Vercel shows visitors a paused page, Fly.io's machine stops, Neon refuses connections, and GitHub archives the repo. Nothing ships until you resume. **Remove** has you pick the services and type the app's name, then deletes it from them for good. Your folder is never touched. Deleting a GitHub repo needs a permission the normal sign-in doesn't have, so Launchpad may point you to its settings page instead.
+Both are under **More** at the top of the page of any app that's online. The **Services** tab does the same for one service at a time. **Pause** is immediate and keeps everything: Vercel shows visitors a paused page, Fly.io's machine stops, Neon refuses connections, and GitHub archives the repo. Nothing ships until you resume. An app also can't be shipped while a request in it was stopped or failed: **Continue** it, or **Leave it out**. **Remove** has you pick the services and type the app's name, then deletes it from them for good. Your folder is never touched. Deleting a GitHub repo needs a permission the normal sign-in doesn't have, so Launchpad may point you to its settings page instead.
 
 ## The common library
 
@@ -221,6 +223,8 @@ score = (API dollars + minutes x value of a minute) / p  +  value of a follow-up
 `p` is the chance of finishing in one run, from the model's ability against the task's difficulty. Balanced, Best result, Lowest cost and Fastest change only what a minute and a follow-up prompt are worth, and Auto picks among those four from the request: words like "quickly" or "carefully", whether it touches payments or sign-in, and how big it is. Results on your repos (checked and tried out without anything broken, undo, thumbs, "it's still broken") update `p`. To choose for yourself, pick a model in the same menu and how hard it should think; each app remembers it. Auto never uses the highest thinking level unless you choose Best result, except when a model already failed at the task.
 
 **Going on from before.** A new request in the same chat carries on the last conversation while the provider still has it cached (under an hour on a Claude plan, 5 to 15 minutes elsewhere), so the model doesn't read the app again. Auto counts that as a saving, so it changes model only when that is worth starting over. A finished request shows how much of what it read came from the cache.
+
+**Why a request can cost more than in an editor.** The instructions and tool descriptions sent with each step are not the cause: they're about 5,000 tokens. The extra goes to work an editor leaves to you. Launchpad sends failed checks back to the model, has a second model try the app and look at pictures of it, runs reviewers and automatic debugging, and may use a team. To spend less, choose **Lowest cost** beside the box, set the largest team and a limit per run in **Settings → Run setup**, and turn off reviewers or automatic debugging in **Automation**.
 
 **Limits.** An account that's being used up faster than it refills counts as dearer, steeply so in its last fifth, and one that has run out or turned a request away for its limits is left out until it refills. What's left on a plan about to refill counts as cheap. Choosing a model by hand ignores all this.
 
