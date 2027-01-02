@@ -1,8 +1,24 @@
 import { ExternalLink, Monitor, RotateCw, Smartphone } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { Markdown } from "./bits.tsx";
 import { api, host, type LiveRepo, type Preview, WEB } from "./api.ts";
 
 const Note = ({ children }: { children: ReactNode }) => <div className="grid min-h-60 flex-1 place-items-center rounded-lg border border-dashed border-line p-6 text-center text-soft"><p className="max-w-sm">{children}</p></div>;
+
+/** For what runs somewhere else: its README, which says how to install and use it. */
+export function HowTo({ repo }: { repo: LiveRepo }) {
+  const [text, setText] = useState<string | null>(null);
+  const [failed, setFailed] = useState("");
+  // It's read again once a request is done, since that's what changes it.
+  useEffect(() => {
+    let current = true;
+    api<{ text: string }>("GET", `/api/repos/${repo.id}/readme`).then((r) => current && (setText(r.text), setFailed("")), (e: Error) => current && setFailed(e.message));
+    return () => void (current = false);
+  }, [repo.id, repo.busy, repo.status?.lastCommit?.hash]);
+  if (text === null) return <Note>{failed || "Loading…"}</Note>;
+  if (!text || text.includes("LAUNCHPAD_PLACEHOLDER")) return <Note>{repo.busy ? "How to install and use it shows up here as soon as it's built." : "Its README doesn't say how to install it yet. Ask for that in the chat."}</Note>;
+  return <div className="prose-run max-w-prose [&_h1]:mt-0 [&_h1]:text-xl [&_h2]:mt-6 [&_h2]:text-base"><Markdown>{text}</Markdown></div>;
+}
 
 /** The live app, as wide as the pane or at phone size. */
 export function AppPreview({ repo, version }: { repo: LiveRepo; version: string }) {

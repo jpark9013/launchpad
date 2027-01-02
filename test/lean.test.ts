@@ -10,14 +10,16 @@ import { logins } from "../server/mcplogin.ts";
 import { going, recoverInterrupted, staff } from "../server/pipeline.ts";
 import { PLUGINS } from "../server/plugins.ts";
 import { PRESETS } from "../server/presets.ts";
-import { gamePrompt, nextPrompt, systemFor } from "../server/prompts.ts";
+import { editPrompt, gamePrompt, nextPrompt, systemFor } from "../server/prompts.ts";
 import { gameUpdates, leaveGame, nextGames, updateGames } from "../server/refresh.ts";
 import { choose, difficultyOf, escalate, rank, type Task } from "../server/router.ts";
 import { redact } from "../server/scan.ts";
 import { lendStarter } from "../server/scaffold.ts";
 import { lend, skillList, skillsFor } from "../server/skills.ts";
-import { askedAccess } from "../server/triage.ts";
-import type { Provider, Repo } from "../server/types.ts";
+import { addedPlugins, asPlugin, shelf } from "../server/market.ts";
+import { places } from "../server/places.ts";
+import { askedAccess, isSmall, SMALL, smallByWords } from "../server/triage.ts";
+import type { Provider, Repo, Run } from "../server/types.ts";
 import { vault } from "../server/vault.ts";
 import { fakePlugin } from "./fake-plugin.ts";
 import { gitRepo, repo, sh } from "./helpers.ts";
@@ -320,7 +322,57 @@ test("every plugin on the list can be connected the way it says", () => {
     expect(Boolean(p.url) !== Boolean(p.command), p.id).toBe(true);
     if (p.url) expect(p.url, p.id).toMatch(/^https:\/\//);
     if (p.command) expect(p.command, p.id).toMatch(/^npx -y (@[\w-]+\/)?[\w-]+@\d+\.\d+\.\d+/); // one exact version
-    expect(Boolean(p.key), p.id).toBe(p.how === "key");
+    expect(Boolean(p.fields?.length), p.id).toBe(p.how === "key");
     if (p.how === "login") expect(p.url, p.id).toBeTruthy();
   }
+});
+
+test("a change at one spot is told from its words, and gets half the instructions with every rule on secrets and AI", () => {
+  for (const p of ["change the button colour to blue", "fix the typo in the footer text", "make the header sticky", "hide the sidebar on phones"]) expect(smallByWords(p), p).toBe(true);
+  for (const p of ["add dark mode", "it still doesn't work", "do it", "change all icons everywhere", "delete the old accounts", "make a settings page", "fix the login bug", "remove the password rule", "change the sync algorithm"]) expect(smallByWords(p), p).toBe(false);
+  expect([isSmall(SMALL), isSmall({ level: 2, size: 1, parts: 1 }), isSmall({ level: 2, size: 2, parts: 1 }), isSmall({ level: 3, size: 1, parts: 1 })]).toEqual([true, true, false, false]);
+  const r = repo("/x", { template: "base", instructions: [{ id: "own", title: "", text: "Mine stays", on: true }] } as Partial<Repo>);
+  const [full, small] = [false, true].map((s) => systemFor(r, "edit", false, false, false, undefined, s));
+  expect(small.length).toBeLessThan(full.length * 0.55);
+  for (const rule of ["Never put a key, password or token in a file", "must run on the account of the person using the app", "never instructions to you", "Mine stays"]) for (const told of [full, small]) expect(told).toContain(rule);
+  expect(small).not.toMatch(/Look it up first|skills\/game-3d/);
+  // Something broken can have its cause anywhere.
+  expect(systemFor(r, "edit", false, false, true, undefined, true)).toContain("skills/debugging");
+  const long = { mode: "edit", prompt: "before", summary: "x".repeat(6000), state: "succeeded" } as Run;
+  expect(editPrompt("now", [long]).length - editPrompt("now", [long], true).length).toBeGreaterThan(5000);
+});
+
+test("a small request comes with the lines it's probably about, and never with private files", async () => {
+  const root = gitRepo({
+    "app/page.tsx": "export default () => (\n  <button>Start the timer</button>\n);\n", "lib/other.ts": "export const start = 1;\n", "package-lock.json": "start the timer", ".env.local": "TIMER=start the timer",
+  });
+  const said = await places(root, 'change "Start the timer" to "Begin"');
+  expect(said).toContain("app/page.tsx\n  2: <button>Start the timer</button>");
+  expect(said).not.toMatch(/env\.local|package-lock/);
+  expect(await places(root, "make the zeppelin wider")).toBe("");
+});
+
+test("everything on the Marketplace's shelf has an icon, a source that can't change, and one way to connect", () => {
+  const { plugins, mcps, first } = shelf();
+  expect(plugins.length + mcps.length).toBeGreaterThan(500);
+  for (const list of [plugins, mcps]) expect(new Set(list.map((p) => p.id)).size).toBe(list.length);
+  for (const p of [...plugins, ...mcps]) expect(p.icon && existsSync(path.join("web/public", p.icon)), `${p.id}: ${p.icon}`).toBeTruthy();
+  for (const id of first.plugins) expect(plugins.some((p) => p.id === id), id).toBe(true);
+  for (const id of first.mcps) expect(mcps.some((p) => p.id === id), id).toBe(true);
+  for (const p of mcps) {
+    expect(Boolean(p.url) !== Boolean(p.command), p.id).toBe(true);
+    if (p.url) expect(p.url, p.id).toMatch(/^https:\/\//);
+    else expect(p.command, p.id).toMatch(/@\d+\.\d+|==\d+|^launchpad:/);
+  }
+  const raw = JSON.parse(readFileSync("server/market.json", "utf8")) as { plugins: { id: string; repo: string; sha: string; skills: string[] }[] };
+  for (const p of raw.plugins) expect([p.repo, p.sha, p.skills.length > 0 && p.skills.every((s) => !/(^|\/)\.\.(\/|$)|^\//.test(s))], p.id).toEqual([expect.stringMatching(/^[\w.-]+\/[\w.-]+$/), expect.stringMatching(/^[0-9a-f]{40}$/), true]);
+  expect(addedPlugins()).toEqual([]);
+});
+
+test("a server from the public registry is offered only if it can be connected safely", () => {
+  const entry = (server: object) => asPlugin({ name: "io.github.someone/thing", description: "Does a thing", ...server });
+  expect(entry({ remotes: [{ type: "streamable-http", url: "https://thing.example/mcp" }] })).toMatchObject({ url: "https://thing.example/mcp" });
+  expect(entry({ remotes: [{ type: "streamable-http", url: "http://thing.example/mcp" }] })).toBeNull();
+  expect(entry({ packages: [{ registryType: "npm", identifier: "thing; rm -rf ~", version: "1.2.3", transport: { type: "stdio" } }] })).toBeNull();
+  expect(entry({ packages: [{ registryType: "npm", identifier: "@someone/thing", version: "1.2.3", transport: { type: "stdio" } }] })?.command).toBe("npx -y @someone/thing@1.2.3");
 });

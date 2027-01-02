@@ -218,3 +218,52 @@ test("asking is read-only, and stop works", { timeout: patient(60_000) }, async 
   }
   expect((await call("GET", `/api/runs/${run.id}`)).json.run.state).toBe("cancelled");
 });
+
+test("a browser extension is built, checked and kept on GitHub, and nothing is hosted", { timeout: patient(120_000) }, async () => {
+  app.plan = { name: "Page Dimmer", slug: "page-dimmer", description: "Dims a page.", kind: "extension", backend: true, access: "open", secrets: [{ name: "STORE_TOKEN", why: "no" }], brief: [], level: 2, size: 2, parts: 1 };
+  const manifest = (js: string) => JSON.stringify({ manifest_version: 3, name: "Page Dimmer", description: "Dims a page.", version: "1.0", icons: { 16: "icon.png" }, background: { service_worker: js } });
+  const write = (file: string, content: string) => ({ name: "write_file", input: { path: file, content } });
+  let n = 0;
+  app.script = () =>
+    [
+      { calls: [write("manifest.json", manifest("gone.js")), write("background.js", "export {};\n"), write("icon.png", "x"), write("README.md", "# Page Dimmer\n\n## Install\n\n1. Load this folder.\n\n## Use\n\nPress it.\n")] },
+      { text: "Done, I think." }, // the manifest names a file that isn't there
+      { calls: [write("manifest.json", manifest("background.js")), write("scripts/check.mjs", "process.exit(0);\n")] },
+      { text: "It dims." },
+    ][n++] ?? { text: "Extra." };
+  const before = app.services.seen.uploads.size;
+  const { run, events } = await runTo({ mode: "create", prompt: "a browser extension that dims pages" });
+  expect([run.error, run.state, run.services, run.needs, run.url]).toEqual([null, "succeeded", ["github"], ["manual-host"], null]);
+  expect(events.flatMap((e) => (e.type === "stage" ? [e.data.stage] : []))).toEqual(["plan", "scaffold", "build", "check", "build", "check", "commit"]);
+  const { repo } = (await call("GET", `/api/repos/${run.repoId}`)).json;
+  expect(repo).toMatchObject({ form: "extension", template: null, access: null, neededSecrets: [], github: "tester/page-dimmer", liveUrl: null });
+  expect(app.services.seen.uploads.size).toBe(before);
+  const pushed = (f: string) => execFileSync("git", ["show", `main:${f}`], { cwd: path.join(remotes, "tester/page-dimmer.git"), encoding: "utf8" });
+  expect(pushed("scripts/check.mjs")).toContain("CHECK PASSED");
+  expect(pushed("AGENTS.md")).toMatch(/Manifest V3/);
+  expect((await call("GET", `/api/repos/${run.repoId}/readme`)).json.text).toContain("Load this folder.");
+});
+
+test("a small change isn't sized by a model, and goes straight to the likely lines with a short brief", async () => {
+  const dir = gitRepo({ "index.html": "<h1>Welcome to the harbour</h1>\n", "AGENTS.md": "Keep it plain.\n" });
+  const { id } = (await call("POST", "/api/repos", { paths: [dir] })).json.repos[0];
+  const ask = async (prompt: string) => {
+    const from = app.services.seen.requests.length;
+    const seen: string[] = [];
+    app.script = ({ body }) => (seen.push(JSON.stringify(body)), { text: "Done." });
+    app.plan = { level: 3, size: 3, parts: 1 };
+    const { run } = await runTo({ mode: "edit", repoId: id, prompt });
+    expect(run.error).toBeNull();
+    return { first: seen[0], sized: app.services.seen.requests.slice(from).filter((r) => JSON.stringify(r).includes("Rate this change request")).length };
+  };
+  const small = await ask('change the heading text "Welcome to the harbour" to "Hello"');
+  expect(small.sized).toBe(0);
+  expect(small.first).toContain("This is a small change");
+  expect(small.first).toMatch(/<places>[\s\S]*index\.html[\s\S]*1: <h1>Welcome to the harbour/);
+  expect(small.first).not.toContain("skills/game-3d");
+  // The next one is larger, so it doesn't go on from a conversation that was told to keep it small.
+  const large = await ask("add a page with the tides for the week");
+  expect(large.sized).toBe(1);
+  expect(large.first).toContain("skills/game-3d");
+  expect(large.first).not.toContain("This is a small change");
+});

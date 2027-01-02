@@ -7,8 +7,9 @@ import { settings } from "./db.ts";
 import type { Picture } from "./files.ts";
 import { forgetLogin, signedFetch, startLogin, stopLogin } from "./mcplogin.ts";
 import { patterns } from "./patterns.ts";
+import { fromRegistry, listing } from "./market.ts";
 import { toolPath } from "./platform.ts";
-import { PLUGINS } from "./plugins.ts";
+import { type ToolName, tool } from "./tools.ts";
 import type { McpServer, McpTool } from "./types.ts";
 import { vault } from "./vault.ts";
 
@@ -113,19 +114,28 @@ export async function addMcp(text: string, key?: string) {
   }
 }
 
-/** One from the list in plugins.ts. */
-export async function connectPlugin(id: string, key = "") {
-  const p = PLUGINS.find((x) => x.id === id);
-  if (!p) throw new Error("There's no plugin by that name.");
-  if (p.how === "key" && !key) throw new Error(`Paste the ${p.key!.what.split(",")[0].toLowerCase()} first.`);
-  const [command, ...args] = p.command?.split(" ") ?? [];
-  const secret: Record<string, string> = p.how !== "key" ? {} : p.url ? { Authorization: `Bearer ${key}` } : { [p.key!.env!]: key };
+/** One from the Marketplace: off its shelf by name, or by the name it has in the official registry. */
+export async function connectPlugin(id: string, given: Record<string, string> = {}, from?: string) {
+  const p = from ? await fromRegistry(from) : listing(id);
+  if (!p) throw new Error("There's no MCP server by that name.");
+  const fields = (p.fields ?? []).map((f) => ({ ...f, value: given[f.key]?.trim() ?? "" }));
+  const missing = fields.find((f) => !f.value && !f.optional);
+  if (missing) throw new Error(`Fill in "${missing.name.split(",")[0]}" first.`);
+  const filled = fields.filter((f) => f.value);
+  const [command, ...args] = p.command?.split(" ").map((a) => filled.reduce((t, f) => (f.where === "arg" ? t.replace(`{${f.key}}`, () => f.value) : t), a)) ?? [];
+  const sent = Object.fromEntries(filled.filter((f) => f.where !== "arg").map((f) => [f.key, f.put ? f.put.replace("{}", () => f.value) : f.value]));
+  const secrets = filled.filter((f) => f.where !== "arg" && f.secret).map((f) => f.key);
   const server: McpServer = {
-    name: p.id, on: true, ...(p.url ? { url: p.url } : { command, args }), plain: p.env ?? {}, secrets: Object.keys(secret), tools: [],
+    name: p.id, on: true, ...(from ? { title: p.name, icon: p.icon } : {}), ...(p.url ? { url: p.url } : { command, args }),
+    plain: { ...p.env, ...Object.fromEntries(Object.entries(sent).filter(([k]) => !secrets.includes(k))) }, secrets, tools: [],
     // What the person allowed before still holds when they sign in again.
-    careful: mcpServers().find((s) => s.name === p.id)?.careful ?? (p.how !== "open" && !p.harmless),
+    careful: mcpServers().find((s) => s.name === p.id)?.careful ?? (p.how === "auto" ? Boolean(p.command || filled.length) : p.how !== "open" && !p.harmless),
   };
-  await (p.how === "login" ? signIn(server) : admit(server, { ...server.plain, ...secret }));
+  if (p.how === "login") return signIn(server);
+  await admit(server, { ...server.plain, ...sent }).catch((e) => {
+    if (p.how !== "auto" || !p.url || filled.length || !(e instanceof Refused) || WEB) throw e;
+    return signIn({ ...server, careful: true });
+  });
 }
 const signIn = (server: McpServer) => startLogin(server.name, server.url!, (login) => admit({ ...server, login }, {})).then((page) => (page ? undefined : admit(server, {})));
 
@@ -171,18 +181,24 @@ async function dial(s: McpServer, secrets: Record<string, string>) {
   const cwd = path.join(DATA_DIR, "mcp");
   mkdirSync(cwd, { recursive: true, mode: 0o700 });
   const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
+  const [program, ...first] = s.url ? [""] : await starts(s.command!);
   const transport = s.url
     ? new (await import("@modelcontextprotocol/sdk/client/streamableHttp.js")).StreamableHTTPClientTransport(new URL(s.url), { requestInit: { headers: values }, ...(login ? { fetch: signedFetch(s.name, () => login!, (l) => change(s.name, { login: (login = l) })) } : {}) })
-    : new (await import("@modelcontextprotocol/sdk/client/stdio.js")).StdioClientTransport({ command: s.command!, args: s.args, cwd, stderr: "ignore", env: { ...basics(), ...values } });
+    : new (await import("@modelcontextprotocol/sdk/client/stdio.js")).StdioClientTransport({ command: program, args: [...first, ...(s.args ?? [])], cwd, stderr: "ignore", env: { ...basics(), ...values } });
   const client = new Client({ name: "launchpad", version: "1.0.0" });
   try {
-    await client.connect(transport, { timeout: 60_000 }); // the first npx has to download it
+    await client.connect(transport, { timeout: s.command && !s.tools.length ? 240_000 : 60_000 }); // the first time it has to be downloaded
     const { tools } = await client.listTools();
     return { client, tools: tools.slice(0, 100).map((t): McpTool => ({ name: t.name, description: (t.description ?? "").slice(0, 1500), schema: t.inputSchema, reads: t.annotations?.readOnlyHint === true })) };
   } catch (e) {
     await client.close().catch(() => {});
     throw e;
   }
+}
+/** Programs Launchpad brings by itself when this computer doesn't have them: uvx, and ones named launchpad:something. */
+async function starts(command: string): Promise<string[]> {
+  if (command === "uvx") return [...(await tool("uv")), "tool", "run"];
+  return command.startsWith("launchpad:") ? tool(command.slice(10) as ToolName) : [command];
 }
 /** The few variables a program needs to start. None of Launchpad's own settings are among them. */
 export const basics = () => {

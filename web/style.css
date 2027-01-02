@@ -105,6 +105,8 @@
   .sides > section { @apply 2xl:border-0! 2xl:pt-0!; }
   /* As many as fit side by side, each wide enough to read. */
   .cards { @apply grid items-start gap-4; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); }
+  /* The Marketplace's entries. */
+  .shelf { @apply grid gap-x-10; grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr)); }
   .prose-run p, .prose-run ul, .prose-run ol, .prose-run pre { @apply my-2; }
   .prose-run ul { @apply list-disc pl-5; }
   .prose-run ol { @apply list-decimal pl-5; }

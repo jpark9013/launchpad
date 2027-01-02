@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync, type Dirent } from "node:fs";
 import path from "node:path";
 import { recipe } from "./deploy/recipe.ts";
 import { trackedAndNew, isRepo } from "./git.ts";
-import type { Analysis } from "./types.ts";
+import type { Analysis, Form } from "./types.ts";
 
 const read = (root: string, f: string) => {
   try {
@@ -47,8 +47,16 @@ function walk(root: string, dir = "", depth = 0, out: string[] = []): string[] {
   return out;
 }
 
+/** How something that isn't hosted reaches the people who use it. */
+const HANDED: Record<Form, Pick<Analysis, "title" | "why" | "steps">> = {
+  extension: { title: "In your browser, then its store", why: "A browser extension runs in the browser of whoever installs it, so there's no site to host. You can load it from its folder right away, and others get it from the browser's store.", steps: ["Load it from its folder, as the README says.", "To share it, zip what the browser loads and upload that in the Chrome Web Store or Firefox Add-ons developer dashboard."] },
+  script: { title: "On your computer", why: "It runs where the program it works with is installed, so there's nothing to host.", steps: ["Run it as the README says.", "To share it, give people access to the repo on GitHub."] },
+  addon: { title: "Inside the program it extends", why: "It's installed in another program, so there's nothing to host.", steps: ["Install it as the README says.", "To share it, hand in the built files at that program's own marketplace, if it has one."] },
+  engine: { title: "In the game engine, then a store", why: "The engine on your computer runs it and builds it for each system, so there's nothing to host.", steps: ["Open its folder in the engine, as the README says.", "Export a build there, and upload that to itch.io, Steam or an app store to share it."] },
+};
+
 /** Reads the repo and says where it should run. Rules only, so it is instant and free. */
-export async function analyze(root: string): Promise<Analysis> {
+export async function analyze(root: string, form?: Form): Promise<Analysis> {
   const files = isRepo(root) ? await trackedAndNew(root) : walk(root);
   const has = (f: string) => files.includes(f) || existsSync(path.join(root, f));
   const ext = (e: string) => files.filter((f) => f.endsWith(e) && !/(^|\/)(node_modules|vendor|third_party)\//.test(f)).length;
@@ -103,6 +111,8 @@ export async function analyze(root: string): Promise<Analysis> {
   }
 
   const set = (a: Partial<Analysis>) => ({ ...base, ...a });
+  // Made as one of these, so what it uses doesn't turn it into something to host.
+  if (form) return set({ ...HANDED[form], rootDirectory: null, checkCommand: null });
 
   if (pyDeps.has("streamlit")) {
     return set({ target: "streamlit", title: "Streamlit Community Cloud", why: "Streamlit apps need a live Python process with an open connection, which Vercel's functions don't give you. Streamlit's own hosting is free and reads straight from GitHub.", steps: ["Push the repo to GitHub.", "At share.streamlit.io choose New app and pick this repo.", "Paste any secrets into its Secrets box."] });

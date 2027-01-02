@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { forget, goOn, holds, keep, keptFor, type Kept, type Session } from "../agent/index.ts";
 import { runs, settings } from "../db.ts";
@@ -22,20 +23,24 @@ import { staff, chatOf, asWarm, isWeb, needsPackages, GitError } from "./common.
 export abstract class Builder extends Trier {
   /** The conversation from the last request in this chat, if this one can go on with it, and what to say to it. */
   protected last: { kept: Kept; message: string } | null = null;
-  protected rules = (repo: Repo) => systemFor(repo, this.req.mode, this.req.plan, false, this.debugging, "");
+  protected rules = (repo: Repo, small = this.small) => systemFor(repo, this.req.mode, this.req.plan, false, this.debugging, "", small);
   protected async lastTalk(repo: Repo, history: Run[], besides: (string | false | undefined)[]) {
-    const kept = this.req.auto || !isRepo(repo.path) ? null : keptFor(chatOf(repo, this.run.thread), this.req.mode === "ask", this.rules(repo));
+    const from = (small: boolean) => keptFor(chatOf(repo, this.run.thread), this.req.mode === "ask", this.rules(repo, small));
+    // A small change can go on from any conversation, but a larger one not from one that was told to keep it small.
+    const kept = this.req.auto || !isRepo(repo.path) ? null : (from(this.small) ?? (this.small ? from(false) : null));
     if (!kept) return null;
     const { files } = await changedSince(repo.path, kept.after, `${this.id}-since`);
     // With this much changed, what it remembers would mislead it more than it saves.
     if (files.length > 60) return null;
     return { kept, message: [nextPrompt(this.request, history.filter((r) => r.startedAt > kept.at), files), ...besides].filter(Boolean).join("\n\n") };
   }
+  /** What a conversation that goes on was told when it began. */
+  protected heard = new WeakMap<Session, string>();
   /** Keeps the conversation for the next request in this chat. */
   protected async hold(repo: Repo, session: Session, route: Candidate) {
     if (this.req.auto || !isRepo(repo.path)) return;
     const after = this.run.after ?? (await snapshot(repo.path, `${this.id}-after`));
-    keep(chatOf(repo, this.run.thread), { session, route, readOnly: this.req.mode === "ask", told: this.rules(repo), after });
+    keep(chatOf(repo, this.run.thread), { session, route, readOnly: this.req.mode === "ask", told: this.heard.get(session) ?? this.rules(repo), after });
   }
 
   /** Where the run this carries on began, if the folder is still as it left it. What it changed then counts, ships and is undone with the rest. */
@@ -143,13 +148,14 @@ export abstract class Builder extends Trier {
           this.notice("The repo's own check still fails. It may have been failing before this change.", "warn");
           return false;
         }
-        throw new Error("The app still doesn't pass its check, so I didn't publish it. Send a follow-up prompt to keep going, or pick a stronger model.");
+        throw new Error("It still doesn't pass its check, so I didn't publish it. Send a follow-up prompt to keep going, or pick a stronger model.");
       }
       ({ task } = up);
       candidate = up.route.chosen;
       runs.update(this.id, { route: up.route });
       this.emit("route", up.route);
       this.notice(`Moving to ${candidate.label}, a stronger model.`);
+      this.small = false; // it wasn't
       session = this.session(repo, candidate);
       message = takeoverPrompt(this.sofar(prompt), check.output);
       repairs = 0;
@@ -197,7 +203,9 @@ export abstract class Builder extends Trier {
     forget(chatOf(repo, this.run.thread));
     if (last && route.agents! < 2 && candidate.provider === last.kept.route.provider && candidate.model === last.kept.route.model && candidate.effort === last.kept.route.effort) {
       this.notice("It goes on from the last request in this chat, so it needn't read the app again.");
-      return { task, candidate, session: goOn(last.kept, this.opening(repo)), message: last.message, team: 0 };
+      const session = goOn(last.kept, this.opening(repo));
+      this.heard.set(session, last.kept.told);
+      return { task, candidate, session, message: last.message, team: 0 };
     }
     const session = this.session(repo, candidate);
     if (route.agents! < 2) return { task, candidate, session, message: prompt, team: 0 };
@@ -217,7 +225,7 @@ export abstract class Builder extends Trier {
 
   protected async check(repo: Repo): Promise<{ ok: boolean; skipped?: boolean; output: string }> {
     // In someone's own repo only what this run touched: the rest is dealt with when it ships.
-    const files = repo.template ? await trackedAndNew(repo.path) : this.run.changed;
+    const files = repo.template || repo.form ? await trackedAndNew(repo.path) : this.run.changed;
     const uses = repo.self ? [] : ownerAi(repo.path, files, isWeb(repo));
     if (uses.length) {
       this.emit("tool", { name: "check", detail: "AI runs on the visitor's account", ok: false, output: uses.map((u) => `${u.file}:${u.line} ${u.what}`).join("\n") });
@@ -229,9 +237,11 @@ export abstract class Builder extends Trier {
       this.emit("tool", { name: "check", detail: "No leaked secrets", ok: false, output: detail });
       return { ok: false, output: `Possible leaked secret(s) found. Remove them from files and read secrets from environment variables on the server instead:\n${detail}` };
     }
-    if (repo.template) {
+    if (repo.template || repo.form) {
       const problem = restoreGate(repo.path, repo, files);
       if (problem) return { ok: false, output: problem };
+    }
+    if (repo.template || (repo.form && existsSync(path.join(repo.path, "package.json")))) {
       const install = await runSandboxed({ repoId: repo.id, repoPath: repo.path, command: "npm install --prefer-offline", signal: this.signal, timeoutMs: 300_000 });
       if (install.code !== 0) return { ok: false, output: install.output };
     }

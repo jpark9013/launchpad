@@ -5,7 +5,7 @@ import { push } from "../actions.ts";
 import { sweepHomes } from "../cleanup.ts";
 import { analyze } from "../analyze.ts";
 import { fetchKit } from "../assets.ts";
-import { appShape, gameRequest, kitFor, needsPlaytest, sampleFor, setupBrief } from "../creation.ts";
+import { appShape, gameRequest, isForm, KINDS, kitFor, needsPlaytest, sampleFor, setupBrief } from "../creation.ts";
 import { parentDir, repos, runs, settings } from "../db.ts";
 import * as fly from "../deploy/fly.ts";
 import { flowsFor, pointsFor } from "../checklists.ts";
@@ -22,11 +22,12 @@ import { redact } from "../scan.ts";
 import { ABOUT, afterRelease, change, followTest, lastRelease, mendable, ready, stopTesting, TESTS } from "../source.ts";
 import { lend } from "../skills.ts";
 import { refresh } from "../tracker.ts";
-import { askedAccess, planApp, settle, sizeEdit, toTask } from "../triage.ts";
+import { places } from "../places.ts";
+import { askedAccess, isSmall, planApp, settle, SMALL, sizeEdit, smallByWords, toTask } from "../triage.ts";
 import type { Repo, Run } from "../types.ts";
 import { blocked, unfinished } from "../unfinished.ts";
 import { Shipper } from "./ship.ts";
-import { active, type RunRequest, CLOSING, busy, PLAN, RECOVER, BACK, blank, isWeb, tracked, howToRun, fingerprint, isOnline, servicesOf, subject, estimateTokens } from "./common.ts";
+import { active, type RunRequest, CLOSING, busy, PLAN, RECOVER, BACK, blank, isWeb, tracked, howToRun, fingerprint, isOnline, servicesOf, subject, titleOf, estimateTokens } from "./common.ts";
 
 /** What happens, in order, for each kind of request. */
 export class Job extends Shipper {
@@ -104,7 +105,7 @@ export class Job extends Shipper {
     plan.slug = slug;
     const access = plan.backend ? (this.req.access ?? plan.access) : null;
 
-    this.stage("scaffold", `${plan.name}, ${plan.kind === "service" ? "an always-on program" : plan.backend ? "with accounts and a database" : "front end only"}`);
+    this.stage("scaffold", `${plan.name}, ${isForm(plan.kind) ? KINDS[plan.kind].toLowerCase() : plan.kind === "service" ? "an always-on program" : plan.backend ? "with accounts and a database" : "front end only"}`);
     const dir = path.join(parentDir(), slug);
     const playtest = plan.kind === "web" && needsPlaytest(this.request);
     const sample = plan.kind === "web" ? await this.sample() : null;
@@ -113,20 +114,20 @@ export class Job extends Shipper {
     writeTemplate(dir, plan, { ...this.req, playtest: playtest || Boolean(sample), sample, kit });
     const repo = repos.insert({
       id: randomUUID().slice(0, 8), name: plan.name, path: dir, origin: "created", description: plan.description, createdAt: Date.now(), github: null, autoShip: true,
-      template: plan.kind === "service" ? "service" : plan.backend ? "fullstack" : "base", access, playtest: playtest || Boolean(sample), passwordOnly: this.req.passwordOnly, from: this.req.from, vercelProjectId: null, neonProjectId: null, flyApp: null, host: null, liveUrl: null, checkCommand: "npm run check",
+      ...(isForm(plan.kind) ? { template: null, form: plan.kind } : { template: plan.kind === "service" ? "service" as const : plan.backend ? "fullstack" as const : "base" as const }), access, playtest: playtest || Boolean(sample), passwordOnly: this.req.passwordOnly, from: this.req.from, vercelProjectId: null, neonProjectId: null, flyApp: null, host: null, liveUrl: null, checkCommand: isForm(plan.kind) ? "node scripts/check.mjs" : "npm run check",
       neededSecrets: plan.secrets, analysis: null, status: null, acceptedFindings: [],
     });
     if (isWeb(repo) && (sample || isGame(repo))) repos.update(repo.id, { games: GAMES });
     active.get(this.id)!.repoId = repo.id;
     runs.update(this.id, { repoId: repo.id, services: servicesOf(repo) });
     await initRepo(dir);
-    await installTemplate(repo.id, dir, this.signal, this.log);
+    if (repo.template) await installTemplate(repo.id, dir, this.signal, this.log);
     await commitAll(repo, "Start from the Launchpad template");
     placeFiles(dir, this.files());
 
-    if (plan.kind === "service") runs.update(this.id, { stages: this.run.stages.filter((s) => s !== "try") });
+    if (plan.kind !== "web") runs.update(this.id, { stages: this.run.stages.filter((s) => s !== "try") });
     await this.build(repo, plan, 6000, providers, createPrompt(request, plan, pointsFor(repo), flowsFor(repo), sample, kit));
-    repos.update(repo.id, { analysis: await analyze(dir) });
+    repos.update(repo.id, { analysis: await analyze(dir, repo.form) });
     await this.ship(repo.id, `Build ${plan.name}`);
   }
 
@@ -158,11 +159,15 @@ export class Job extends Shipper {
     this.learnFromComplaint(history[0]);
     const files = isRepo(repo.path) ? await trackedAndNew(repo.path) : [];
     const repoTokens = await estimateTokens(repo.path, files);
+    // What's attached, planned or broken needs more than finding a spot.
+    const plain = this.req.mode === "edit" && !this.req.auto && !this.req.games && !this.req.follows && !this.debugging && !this.req.resumes && !this.files().length && (this.req.agents ?? 1) < 2;
     // A review is small by design and bringing a game up to date is large, so nobody is paid to size them.
-    const { size, cost } = this.req.auto === "review" ? { size: { level: 3, size: 2, parts: 1 }, cost: 0 } : this.req.games ? { size: { level: 5, size: 5, parts: 3 }, cost: 0 } : await sizeEdit(this.req.prompt, files, repoTokens, providers, this.signal);
+    const { size, cost } = this.req.auto === "review" ? { size: { level: 3, size: 2, parts: 1 }, cost: 0 } : this.req.games ? { size: { level: 5, size: 5, parts: 3 }, cost: 0 } : plain && smallByWords(this.req.prompt) ? { size: SMALL, cost: 0 } : await sizeEdit(this.req.prompt, files, repoTokens, providers, this.signal);
     this.spend({ cost, input: 0, output: 0 });
-    const besides = [repo.self && lastRelease(), this.req.games ? gamePrompt(repo) : undefined, this.req.about];
-    const prompt = [editPrompt(this.request, history), repo.self && ABOUT, ...besides].filter(Boolean).join("\n\n");
+    this.small = plain && isSmall(size);
+    if (this.small) this.notice("It's a small change, so it goes straight to the place instead of reading the whole app.");
+    const besides = [repo.self && !this.small && lastRelease(), this.req.games ? gamePrompt(repo) : undefined, this.req.about, this.small && await places(repo.path, this.request)];
+    const prompt = [editPrompt(this.request, history, this.small), repo.self && (this.small ? ABOUT.split("\n\n").slice(0, 2).join("\n\n") : ABOUT), ...besides].filter(Boolean).join("\n\n");
     this.last = await this.lastTalk(repo, history, besides);
     placeFiles(repo.path, this.files());
     if (this.req.mode === "ask" && !this.look) lend(repo);
@@ -214,9 +219,7 @@ export class Job extends Shipper {
     if (!passed) throw new Error("The change doesn't pass Launchpad's check, so it wasn't sent anywhere.");
     this.keepWorkflows();
     this.stage("commit", "Opening a pull request");
-    const asked = this.run.prompt.replace(/^Something in Launchpad itself went wrong: /, "").replace(/\s+/g, " ").slice(0, 90);
-    // The first word decides the next version number.
-    const title = `${this.req.auto || /\b(fix|bug|broken|wrong|crash\w*|blank|error|fail\w*|(does|is|do|did|ca)n'?t)\b/i.test(asked) ? "fix" : "feat"}: ${asked}`;
+    const title = titleOf(this.run.prompt, Boolean(this.req.auto));
     await commitAll(repo, title);
     if (!this.req.auto) await afterRelease(repo, this.signal, () => this.stage("commit", "Waiting for the release to finish"));
     await push(repo);

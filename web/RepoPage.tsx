@@ -14,7 +14,7 @@ import { Instructions } from "./Instructions.tsx";
 import { AppIcon, IconChoice } from "./AppIcon.tsx";
 import { stuck, waiting } from "./AppList.tsx";
 import { AppAi } from "./AppAi.tsx";
-import { AppPreview } from "./Preview.tsx";
+import { AppPreview, HowTo } from "./Preview.tsx";
 import { Files } from "./PromptBox.tsx";
 import { DEBUG, RunView, Tabs, Then, Tried, useFollow } from "./RunView.tsx";
 import { Reviewer } from "./Reviews.tsx";
@@ -25,9 +25,9 @@ import { addedTo, onlyShips } from "./steps.ts";
 
 interface Conversation { thread: string; title: string; total: number }
 export interface Data { chats: Conversation[]; repo: LiveRepo; runs: Run[]; secrets: string[]; left: Unfinished[] }
-const TABS = ["Chat", "Preview", "Deploy", "Instructions", "Reviewer", "Secrets", "AI", "Services", "Options"] as const;
+const TABS = ["Chat", "Preview", "Use it", "Deploy", "Instructions", "Reviewer", "Secrets", "AI", "Services", "Options"] as const;
 type Tab = (typeof TABS)[number];
-const available = (repo: LiveRepo, tab: Tab) => (tab !== "AI" || repo.status?.usesAi) && (tab !== "Services" || hasServices(repo));
+const available = (repo: LiveRepo, tab: Tab) => (tab !== "AI" || repo.status?.usesAi) && (tab !== (repo.form ? "Preview" : "Use it")) && (tab !== "Services" || hasServices(repo));
 
 /** One app: the conversation about it on the left, the app itself and its settings on the right. */
 export function RepoPage({ id, runId, connections, onChange }: { id: string; runId?: string; connections: Connections; onChange: () => void }) {
@@ -52,8 +52,9 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
   const latest = s?.deployments.find((d) => d.state === "ready" && d.environment !== "preview");
   const faults = (repo.liveUrl && repo.tried?.faults) || [];
   const down = (state.tone === "bad" || faults.length > 0) && s?.exists && !repo.busy && !stuck(repo);
-  const tab = available(repo, selected) ? selected : "Preview";
-  const side = tab === "Chat" ? "Preview" : tab;
+  const first = repo.form ? "Use it" : "Preview";
+  const tab = available(repo, selected) ? selected : first;
+  const side = tab === "Chat" ? first : tab;
   const tabs = TABS.filter((t) => available(repo, t));
   return (
     <div className="flex flex-col md:min-h-dvh lg:h-dvh">
@@ -78,7 +79,7 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
             {(repo.lives?.length ?? 0) > 1 && !repo.paused?.length && <button disabled={busy || repo.busy} title={`Puts the version from ${ago(repo.lives![1].at)} back online, with its code. You can switch forward again under Deploy.`} onClick={() => void back()}><Undo2 className="size-4" /> Go back a version</button>}
           </PowerButtons>
           {down && <button className="btn" disabled={busy} title="Deploys the folder as it is now, reads the log if it fails, and fixes the cause" onClick={() => void ship(true)}><Bug className="size-4" /> <span className="max-sm:sr-only">Debug</span></button>}
-          {!stuck(repo) && <button className="btn-go sm:px-5 max-sm:ml-auto" disabled={busy || repo.busy || !s?.isGit} title="Commit, push to GitHub and put it online" onClick={() => void ship()}><Rocket className="size-4" /> Ship{waiting(repo) > 0 && <span className="rounded bg-go-ink px-1.5 text-sm text-go" aria-label={`${waiting(repo)} waiting`}>{waiting(repo)}</span>}</button>}
+          {!stuck(repo) && <button className="btn-go sm:px-5 max-sm:ml-auto" disabled={busy || repo.busy || !s?.isGit} title={repo.form ? "Check it, commit and push to GitHub" : "Commit, push to GitHub and put it online"} onClick={() => void ship()}><Rocket className="size-4" /> Ship{waiting(repo) > 0 && <span className="rounded bg-go-ink px-1.5 text-sm text-go" aria-label={`${waiting(repo)} waiting`}>{waiting(repo)}</span>}</button>}
         </div>
         {left.length > 0 && !repo.busy && !repo.paused?.length && (
           <p className="w-full">{left.length === 1 ? "One request isn't" : `${left.length} requests aren't`} finished, so this can't be shipped yet. Continue or leave out {left.map((r, i) => <span key={r.id}>{i > 0 && " and "}<a className="link font-medium break-words" href={`#/run/${r.id}`}>{r.prompt.length > 70 ? `${r.prompt.slice(0, 70).trimEnd()}…` : r.prompt}</a></span>)}.</p>
@@ -103,6 +104,7 @@ export function RepoPage({ id, runId, connections, onChange }: { id: string; run
           <Tabs className="px-5 max-lg:hidden" tabs={tabs.filter((t) => t !== "Chat")} tab={side} set={setTab} />
           <div role="tabpanel" aria-label={side} className={`min-h-0 flex-1 overflow-y-auto p-5 ${side === "Preview" ? "flex flex-col" : "lg:[scrollbar-gutter:stable]"}`}>
             {side === "Preview" && <><AppPreview repo={repo} version={latest?.id ?? ""} />{repo.liveUrl && repo.tried && <p className="mt-3 shrink-0 text-soft">{repo.tried.blind ? "Launchpad tries out live apps in Google Chrome or Microsoft Edge, and found neither here." : `Launchpad last tried this app out ${ago(repo.tried.at)}${faults.length ? "" : " and everything it pressed worked"}.`}</p>}</>}
+            {side === "Use it" && <HowTo repo={repo} />}
             {side === "Deploy" && <Deploy repo={repo} again={again} />}
             {side === "Instructions" && (
               <div>
@@ -332,7 +334,7 @@ function Options({ repo, again, onChange }: { repo: LiveRepo; again: () => Promi
       <div><p className="font-medium">On this computer</p><p className="mt-1 font-mono text-sm break-all text-soft">{repo.path}</p></div>
       <label className="flex items-start gap-3">
         <input type="checkbox" className="mt-1 size-4 accent-ink" checked={repo.autoShip} disabled={busy} onChange={(e) => void save({ autoShip: e.target.checked })} />
-        <span><span className="font-medium">Ship changes automatically</span><span className="mt-0.5 block text-soft">When a change passes its check, commit it, push it and deploy it. Off, changes wait in the folder for you to review.</span></span>
+        <span><span className="font-medium">Ship changes automatically</span><span className="mt-0.5 block text-soft">When a change passes its check, commit it{repo.form ? " and push it to GitHub" : ", push it and deploy it"}. Off, changes wait in the folder for you to review.</span></span>
       </label>
       {repo.template === "fullstack" && (
         <label className="block font-medium">Who can create an account
@@ -343,7 +345,7 @@ function Options({ repo, again, onChange }: { repo: LiveRepo; again: () => Promi
           <span className="mt-1 block font-normal text-soft">Takes effect the next time you press Ship.</span>
         </label>
       )}
-      {!repo.template && (
+      {!repo.template && !repo.form && (
         <label className="block font-medium">Where it runs
           <select className="field mt-1 font-normal" value={repo.host ?? ""} disabled={busy} onChange={(e) => void save({ host: (e.target.value || null) as Repo["host"] })}>
             <option value="">Decide for me{repo.analysis ? ` (${repo.analysis.title})` : ""}</option>
@@ -355,8 +357,8 @@ function Options({ repo, again, onChange }: { repo: LiveRepo; again: () => Promi
       )}
       <form className="space-y-4" onSubmit={(e) => (e.preventDefault(), void save({ name, liveUrl: url || null, checkCommand: check || null }).then(onChange))}>
         <label className="block font-medium">Name<input className="field mt-1 font-normal" value={name} onChange={(e) => setName(e.target.value)} /></label>
-        <label className="block font-medium">Live address<input className="field mt-1 font-normal" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com" /></label>
-        {!repo.template && <label className="block font-medium">Check command<input className="field mt-1 font-mono text-sm font-normal" value={check} onChange={(e) => setCheck(e.target.value)} placeholder="npm test" /><span className="mt-1 block font-normal text-soft">Runs after edits and before Ship, with writes limited to this folder. A failure blocks shipping.</span></label>}
+        {!repo.form && <label className="block font-medium">Live address<input className="field mt-1 font-normal" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com" /></label>}
+        {!repo.template && !repo.form && <label className="block font-medium">Check command<input className="field mt-1 font-mono text-sm font-normal" value={check} onChange={(e) => setCheck(e.target.value)} placeholder="npm test" /><span className="mt-1 block font-normal text-soft">Runs after edits and before Ship, with writes limited to this folder. A failure blocks shipping.</span></label>}
         <button className="btn" disabled={busy || same}>Save</button>
       </form>
       <IconChoice repo={repo} busy={busy} save={(icon) => void save({ icon }).then(onChange)} />

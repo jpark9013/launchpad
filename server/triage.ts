@@ -1,4 +1,4 @@
-import { appShape, guessKind } from "./creation.ts";
+import { appShape, guessKind, isForm, KINDS } from "./creation.ts";
 import type Anthropic from "@anthropic-ai/sdk";
 import { z } from "zod";
 import { isAiKey } from "./guardrail.ts";
@@ -76,6 +76,16 @@ export function sizeByRules(prompt: string, repoTokens: number, creating = false
   return { ...s, parts: s.size < 2.5 ? 1 : parts };
 }
 
+const TOUCH = /\b(change|set|use|swap|replace|move|hide|show|shorten|increase|decrease|reduce|bigger|smaller|larger|wider|narrower|darker|lighter|bold|center|centre|align\w*|left|right|make the|remove|sort|reword)\b/i;
+const GROWS = /\b(add|build|create|creating|implement|support|integrat\w+|redesign|new|design|fix|bug|why|how|make (an?|it possible|sure)|so that|allow|let|feature|system|mode)\b/i;
+/** A change at one spot, plain from the words alone. Then nobody is paid to size it, and the model is told to go straight there. */
+export const smallByWords = (prompt: string) =>
+  prompt.trim().split(/\s+/).length <= 40 && !count(HARD, prompt) && !count(WIDE, prompt) && !STAKES.test(prompt) && countParts(prompt, false) === 1 &&
+  !/\b(still|again|didn'?t|doesn'?t|isn'?t|not working|broken)\b/i.test(prompt) && (count(EASY, prompt) > 0 || TOUCH.test(prompt)) && !(GROWS.test(prompt) && !/\b(typo|reword|rename|wording|spelling)\b/i.test(prompt));
+export const SMALL: Size = { level: 1.5, size: 1, parts: 1 };
+/** What a model sized it as counts too. */
+export const isSmall = (s: Size) => s.level <= 2 && s.size <= 1;
+
 /** Pieces that look separable: list items, or features joined by commas and "and". */
 function countParts(prompt: string, creating: boolean) {
   if (/\b(then|after that|once that|step by step|refactor|bug|race condition)\b/i.test(prompt)) return 1;
@@ -146,7 +156,7 @@ const Plan = z.object({
   name: z.string().describe("Short product name, 1 to 3 words"),
   slug: z.string().describe("Lowercase words joined by hyphens, for the repo and URL"),
   description: z.string().describe("One plain sentence"),
-  kind: z.enum(["web", "service"]).describe("service for a program that keeps running by itself with nobody looking at it: a game or chat bot, scraper, price watcher, monitor, scheduled job or queue worker. web when people mainly use it through its screens, even if it also stores data"),
+  kind: z.enum(Object.keys(KINDS) as [Kind, ...Kind[]]).describe("service for a program that keeps running by itself with nobody looking at it: a game or chat bot, scraper, price watcher, monitor, scheduled job or queue worker. web when people mainly use it through its screens, even if it also stores data. The rest run in something the person already has: extension in a browser, script in MATLAB, a terminal or an operating system, addon inside another program it extends, engine for a game made in Unreal, Unity, Godot or another named engine"),
   backend: z.boolean().describe("True when data must be saved on a server, shared between devices or people, or tied to an account"),
   access: z.enum(["open", "invite"]).describe("open only when the request clearly wants anyone to be able to sign up; otherwise invite"),
   secrets: z.array(z.object({ name: z.string().describe("ENV_VAR_NAME"), why: z.string() })).describe("Third-party keys the request truly cannot work without. Usually empty. Never list the database, sign-in or AI keys."),
@@ -163,6 +173,7 @@ export async function planApp(prompt: string, providers: Provider[], signal?: Ab
     `Plan an app from this request.${kind ? ` The person has settled that kind is "${kind}".` : ""}
 kind web: a Next.js app on Vercel, used mostly from a phone. If backend is true it gets Postgres plus ready-made accounts, with email and password and with Google.
 kind service: one always-on Node program on Fly.io with a small disk for SQLite and a public page showing whether it works. backend is false. List the account keys it can't work without, such as a bot token, under secrets.
+kind extension: a browser extension for Chrome, Edge and Firefox. kind script: a script or command-line program in the language the request calls for, such as MATLAB, Python, PowerShell or AppleScript. kind addon: a plugin, add-in or mod for another program, such as VS Code, Obsidian, Figma, Blender, Excel or Cider. kind engine: a game in a named game engine. A game without one is kind web. These four are never hosted: backend is false and secrets is empty, and the brief names the program, version and language it's for.
 Prefer no backend when the app works from public data or can keep its state in the browser on one device. "View it from my phone" alone does not need a backend.
 Prefer free data sources that need no key.
 AI features run on each visitor's own AI account, which the web template already handles, so they need no key and no backend. A service can't have people sign in, so anything whose AI people use is kind web.
@@ -176,8 +187,8 @@ ${context}`,
     media,
   );
   if (r) {
-    const secrets = r.value.secrets.filter((s) => /^[A-Z][A-Z0-9_]{2,60}$/.test(s.name) && !isAiKey(s.name));
     const settled = kind ?? r.value.kind;
+    const secrets = (isForm(settled) ? [] : r.value.secrets).filter((s) => /^[A-Z][A-Z0-9_]{2,60}$/.test(s.name) && !isAiKey(s.name));
     return { plan: { ...r.value, kind: settled, backend: r.value.backend && settled === "web", slug: slugify(r.value.slug || r.value.name), secrets }, cost: r.cost };
   }
   const words = prompt.replace(/[^a-z0-9 ]/gi, " ").split(/\s+/).filter((w) => w.length > 2 && !/^(the|and|for|that|with|want|make|build|create|app|application|website|please|can|you|lets?|let|which|where)$/i.test(w));

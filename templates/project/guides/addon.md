@@ -1,0 +1,8 @@
+## This extends another program
+
+- Start from that program's official plugin template or generator, and follow its current docs for the folder layout, the manifest and the API. Look both up before writing anything, and put the versions it's for in the README.
+- Use only the documented API. Where there isn't one for what was asked, say so in the README and do the nearest thing that is supported. Don't change the program's own files.
+- It runs inside somebody's working program: load fast, do nothing until it's needed, undo through the program's own undo, and clean up commands, listeners and timers when it's switched off. An error shows a message and never takes the program down.
+- The repo holds the source, and the build writes what gets installed to `dist/`. Add `npm run install-local` or a similar single command that builds it and copies it to the program's plugin folder on macOS, Windows and Linux, and prints where it went.
+- Cider: start from `ciderapp/plugin-template` (Vue 3, TypeScript, Vite). Its name and identifier are in `src/plugin.config.ts`, `npm run build` writes `dist/<identifier>` with plugin.yml and plugin.js, and that folder goes into Cider's plugins folder, which the program's own settings open.
+- VS Code: `yo code` or the same layout by hand, `engines.vscode` no newer than needed, `activationEvents` as narrow as possible, and `vsce package` for a file to install. Obsidian: `obsidian-sample-plugin`, with `this.register…` for everything that must end. Figma: manifest.json with `networkAccess` set. Blender: an extension with `blender_manifest.toml`, and `register()` and `unregister()`. Office: an add-in made with Office.js.

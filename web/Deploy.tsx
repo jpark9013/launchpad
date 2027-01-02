@@ -101,9 +101,9 @@ function History({ repo, again }: { repo: LiveRepo; again: () => Promise<void> }
   const online = rows.find((r) => r.live && r.live === lives[0])?.run;
   const others = lives.filter((l) => !rows.some((r) => r.live === l));
   return (
-    <Section title="Deployment history" note={lives.length > 1 ? "Putting a version back online takes about a minute, without building. The code goes back with it; saved data doesn't." : undefined}>
+    <Section title={repo.form ? "Saved to GitHub" : "Deployment history"} note={lives.length > 1 ? "Putting a version back online takes about a minute, without building. The code goes back with it; saved data doesn't." : undefined}>
       {!list && !failed && <p className="text-soft">Loading…</p>}
-      {list && !rows.length && !others.length && <p className="max-w-prose text-soft">Nothing has been deployed yet. Press Ship at the top of this page, and every deploy is listed here from then on.</p>}
+      {list && !rows.length && !others.length && <p className="max-w-prose text-soft">{repo.form ? "Nothing has been saved to GitHub yet. Press Ship at the top of this page, and every time is listed here from then on." : "Nothing has been deployed yet. Press Ship at the top of this page, and every deploy is listed here from then on."}</p>}
       {rows.length > 0 && (
         <ul aria-label="Deploys" className="divide-y divide-line rounded-lg border border-line bg-panel">
           {rows.map(({ run, live }) => <Row key={run.id} run={run} repo={repo} live={live}>{run === online ? <span className="font-medium">Online now</span> : live && live !== lives[0] && back(live)}</Row>)}
@@ -199,9 +199,9 @@ export function Deploy({ repo, again }: { repo: LiveRepo; again: () => Promise<v
       <History repo={repo} again={again} />
       {repo.liveUrl && <div className="mb-7"><Share repoId={repo.id} url={repo.liveUrl} /></div>}
       {repo.flyApp && <FlyControls repo={repo} />}
-      <Reported repo={repo} />
+      {!repo.form && <Reported repo={repo} />}
       {safe && <Safeguards repo={repo} safe={safe} accept={(f) => void act(async () => (await api("POST", `/api/repos/${repo.id}/findings/accept`, { fingerprint: f }), await check()))} />}
-      <Section title={a ? `Where it should run: ${a.title}` : "Where it should run"}>
+      <Section title={[repo.form ? "Where it runs" : "Where it should run", a?.title].filter(Boolean).join(": ")}>
         {a ? (
           <>
             <p className="max-w-prose">{a.why}</p>

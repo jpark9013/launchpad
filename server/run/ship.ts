@@ -37,7 +37,7 @@ export abstract class Shipper extends Mender {
       if (!check.ok) throw new Error(`The local check failed. Fix the errors and press Ship again.\n${redact(check.output).slice(-800)}`);
     }
     this.stage("commit");
-    if (repo.template) {
+    if (repo.template || repo.form) {
       const problem = restoreGate(repo.path, repo, await trackedAndNew(repo.path));
       if (problem) throw new Error(problem);
     }
@@ -61,13 +61,13 @@ export abstract class Shipper extends Mender {
 
     let plan = repo.analysis;
     // "container" is what older versions said before Fly.io was built in.
-    if (!plan || (plan.target === "container" && !repo.template)) repo = repos.update(repo.id, { analysis: (plan = await analyze(repo.path)) });
+    if (!plan || (plan.target === "container" && !repo.template)) repo = repos.update(repo.id, { analysis: (plan = await analyze(repo.path, repo.form)) });
     runs.update(this.id, { services: servicesOf(repo) });
     if (hostOf(repo, plan) === "fly" || repo.template || plan.automatic || repo.host) await this.visitorsPay(repo);
     if (hostOf(repo, plan) === "fly") return this.shipToFly(repo, github);
     if (!repo.template && !plan.automatic && repo.host !== "vercel") {
       this.need("manual-host");
-      if (github) this.notice(plan.target === "none" ? "Pushed to GitHub. There's nothing in this repo to put online." : `Pushed to GitHub. ${plan.title} is the right host for this one, and that part is by hand: see the Deploy tab.`);
+      if (github) this.notice(repo.form ? "Saved to GitHub. It runs on your own computer: Use it, on its page, says how to install and start it." : plan.target === "none" ? "Pushed to GitHub. There's nothing in this repo to put online." : `Pushed to GitHub. ${plan.title} is the right host for this one, and that part is by hand: see the Deploy tab.`);
       return;
     }
     if (!vault.has("provider", "Vercel token")) {

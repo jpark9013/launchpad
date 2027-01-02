@@ -5,7 +5,7 @@ import { expect, test, vi } from "vitest";
 import { nextVersion, notes, wellFormed } from "../scripts/release.mjs";
 import { repos, runs } from "../server/db.ts";
 import { addNote, carriesOn, going, recoverInterrupted, resume, start, stopAll } from "../server/pipeline.ts";
-import { active } from "../server/run/common.ts";
+import { active, titleOf } from "../server/run/common.ts";
 import { Job } from "../server/run/job.ts";
 import { shipAll } from "../server/shipall.ts";
 import { ABOUT, combine, isTested, mendable, others, progressOf, releasing, stopTesting, testing, testPushed } from "../server/source.ts";
@@ -20,6 +20,15 @@ const door = vi.hoisted(() => ({ open: () => {}, shut: Promise.resolve() }));
 /** Stands in for GitHub's tool. The test that needs it writes the file, and until then every question fails. */
 const GH = vi.hoisted(() => (process.env.LAUNCHPAD_GH = `${process.env.LAUNCHPAD_DATA}/gh.mjs`));
 vi.mock("../server/sandbox.ts", async (real) => ({ ...(await real<object>()), sandboxProblem: () => door.shut.then(() => "Not in this test.") }));
+
+test("a request that names a new major version is committed as one, and nothing else is", () => {
+  const next = (prompt: string, auto = false) => nextVersion("v1.9.0", [titleOf(prompt, auto)]);
+  expect(next("support browser extensions, roll this out and call it 2.0.0")).toBe("2.0.0");
+  expect(next("New look.\n\nRelease this as v2.0")).toBe("2.0.0");
+  for (const p of ["Add a dark mode toggle", "Use three.js 2.0.0 in games", "Show version 2.0.1 in the footer", "Show version 1.2.0.0 somewhere"]) expect(next(p), p).toBe("1.10.0");
+  expect(next("The menu doesn't open")).toBe("1.9.1");
+  expect(next("call it 2.0.0", true)).toBe("1.9.1");
+});
 
 test("versions follow the commit messages", () => {
   expect(nextVersion(null, ["feat: first"])).toBe("1.0.0");
