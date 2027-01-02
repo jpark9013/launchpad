@@ -27,6 +27,7 @@ export function repoState(r: LiveRepo): { tone: Tone; label: string } {
   if (latest?.state === "error") return { tone: "bad", label: "Deploy failed" };
   if (r.liveUrl) return { tone: "ok", label: "Live" };
   if (latest?.source === "fly" && latest.state === "ready") return { tone: "ok", label: "Running" };
+  if (r.form) return r.github ? { tone: "ok", label: "On GitHub" } : { tone: "idle", label: "On this computer" };
   return { tone: "idle", label: "Not deployed" };
 }
 

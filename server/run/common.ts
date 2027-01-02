@@ -196,6 +196,13 @@ export const subject = (prompt: string) => {
   const line = prompt.trim().split("\n")[0].replace(/\s+/g, " ");
   return line.length > 72 ? `${line.slice(0, 69).replace(/\s\S*$/, "")}…` : line;
 };
+/** How a change to Launchpad itself is committed. The first word decides the next version number, and asking for a new major version by its number gets that. */
+export function titleOf(prompt: string, auto = false) {
+  const text = prompt.replace(/^Something in Launchpad itself went wrong: /, "").replace(/\s+/g, " ");
+  const asked = text.slice(0, 90);
+  const major = !auto && /\b(?:call (?:it|this)|release (?:it|this)(?: as)?|(?:launchpad|version))\s+(?:version )?v?[1-9]\d*\.0(?:\.0)?(?![\d.]*\d)/i.test(text);
+  return `${major ? "feat!" : auto || /\b(fix|bug|broken|wrong|crash\w*|blank|error|fail\w*|(does|is|do|did|ca)n'?t)\b/i.test(asked) ? "fix" : "feat"}: ${asked}`;
+}
 export const slugOf = (repo: Repo) => path.basename(repo.path).toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-{2,}/g, "-").replace(/^-|-$/g, "") || "app";
 
 export async function estimateTokens(root: string, files: string[]) {

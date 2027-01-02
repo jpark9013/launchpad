@@ -31,7 +31,7 @@ test("a request begins from the starter that suits it, and from none where one w
 });
 
 test("every template with a starter says what good means, and both who builds it and who tries it hear that", () => {
-  const with3d = TEMPLATES.filter((t) => sampleFor(asked(t.id))), daily = TEMPLATES.filter((t) => start(t.id));
+  const with3d = TEMPLATES.filter((t) => t.kind === "web" && sampleFor(asked(t.id))), daily = TEMPLATES.filter((t) => start(t.id));
   expect(with3d).toHaveLength(7);
   expect(daily).toHaveLength(17);
   for (const t of [...with3d, ...daily]) {

@@ -73,13 +73,16 @@ export abstract class Base {
   protected steps = 0;
   protected midway = false;
   protected told = false;
-  protected enough = () => this.look && this.midway && !this.told && (this.run.cost > LOOK / 2 || this.steps >= 40);
+  /** A change at one spot. The model is told only what that needs. */
+  protected small = false;
+  protected enough = () => this.midway && !this.told && (this.look ? this.run.cost > LOOK / 2 || this.steps >= 40 : this.small && this.steps >= 15);
 
   protected waiting = () => this.enough() || Boolean(this.run.notes?.some((n) => !n.read));
   /** Hands over what the person added since the model last looked. */
   protected inbox = (): Arrival | null => {
     if (this.enough()) {
       this.told = true;
+      if (this.small) return { text: "This was meant as a small change, and it has taken 15 steps. If you've found the place, make the change, run the check and finish. If it's larger than it sounded, carry on and do it properly, without reading more than it needs.", files: [] };
       return { text: "That's enough reading. Reply now with what you have found so far, in the form asked for, without opening anything else.", files: [] };
     }
     const { notes = [] } = this.run;
@@ -140,7 +143,7 @@ export abstract class Base {
     if (this.overCap()) throw new AgentError(this.capMessage());
     return {
       repo,
-      system: systemFor(repo, this.req.mode, this.req.plan, this.look, this.debugging),
+      system: systemFor(repo, this.req.mode, this.req.plan, this.look, this.debugging, undefined, this.small),
       readOnly: this.req.mode === "ask",
       signal: this.signal,
       onSpend: this.spend,

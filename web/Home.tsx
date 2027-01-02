@@ -25,7 +25,7 @@ export function Home({ fresh, state, connections: c, onChange, onConnect }: { fr
     </p>
   );
   return (
-    <Page title="Create a new app" note="Describe it in a sentence or two. Launchpad makes the folder, writes and tests the code, keeps it in a private GitHub repo and puts it online.">
+    <Page title="Create a new app" note="Describe it in a sentence or two. Launchpad makes the folder, writes and tests the code, keeps it in a private GitHub repo and puts it online. What runs on your own computer, such as a browser extension, a script or a game in an engine, comes with the steps to install it.">
       <SandboxWarning c={c} reload={onConnect} />
       <div className={fresh ? "" : "2xl:grid 2xl:grid-cols-2 2xl:items-start 2xl:gap-x-12"}>
         <div className="min-w-0">

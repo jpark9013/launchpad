@@ -1,13 +1,13 @@
 import { copy, paste } from "./native.ts";
-import { ArrowLeft, ClipboardPaste, Copy, Plug, Search, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft, Bell, ClipboardPaste, Copy, Image, MapPin, Users, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Setup, Service, SignIn, Endpoint, Rooms } from "../server/types.ts";
-import { appShape } from "../server/creation.ts";
+import { appShape, isForm } from "../server/creation.ts";
 import { api, useAction, WEB, type Connections } from "./api.ts";
 import { Dot, Err, Section } from "./bits.tsx";
-import { PLUGINS } from "../server/plugins.ts";
 import { EndpointPart } from "./Endpoint.tsx";
-import { PluginPart, pluginOf, Servers, type Server } from "./Plugins.tsx";
+import { type AppService, Entry, HOME, Icon, type Shelf, Store, useShelf } from "./Market.tsx";
+import { Servers, type Server } from "./Plugins.tsx";
 import { BUILT_IN, BuiltInPart, isBuiltIn, RoomsPart } from "./Rooms.tsx";
 
 interface Info { name: string; about: string; key?: string; button?: string; forget?: string }
@@ -155,19 +155,14 @@ function useAddons() {
   return { data, error };
 }
 
-const HOME = "#/settings/marketplace";
-type Entry = { name: string; href: string; ok?: boolean; category: string; about: string; /** The heading it's listed under. */ group: string };
-function catalog(c: Connections, data: ReturnType<typeof useAddons>["data"]): Entry[] {
-  const apps = APPS.map(({ id, ...app }) => ({
-    ...app, name: isPart(id) ? PARTS[id] : id === "rooms" ? "Live rooms" : isBuiltIn(id) ? BUILT_IN[id].name : SERVICES[id].name, href: `${HOME}/${id}`, group: app.category === "Built in" ? "Built into your apps" : "For your apps",
+const MARKS: Record<string, ReactNode> = { rooms: <Users className="size-5" />, files: <Image className="size-5" />, push: <Bell className="size-5" />, places: <MapPin className="size-5" /> };
+type Listed = AppService & { category: string };
+function appServices(c: Connections, data: ReturnType<typeof useAddons>["data"], shelf?: Shelf): Listed[] {
+  return APPS.map(({ id, category, about }) => ({
+    id, category, about, name: isPart(id) ? PARTS[id] : id === "rooms" ? "Live rooms" : isBuiltIn(id) ? BUILT_IN[id].name : SERVICES[id].name, href: `${HOME}/${id}`,
+    icon: shelf?.services[id === "discord-posts" ? "discord" : id], mark: MARKS[id],
     ok: isPart(id) ? data && Boolean(data.endpoint?.[id].on) : id === "rooms" ? data && Boolean(data.rooms.on) : isBuiltIn(id) ? !BUILT_IN[id].needs || c.vercel.ok : c[id].ok,
   }));
-  const works = (s?: Server) => Boolean(s?.on && s.tools.length && s.login !== "again");
-  const plugins = PLUGINS.map((p) => ({ name: p.name, about: p.about, category: "MCP", group: `Plugins for ${p.group.toLowerCase()}`, href: `${HOME}/mcp/${p.id}`, ok: data && works(data.servers.find((s) => s.name === p.id)) }));
-  const own = (data?.servers ?? []).filter((s) => !pluginOf(s)).map((s) => ({
-    name: s.name, about: s.tools.slice(0, 3).map((t) => t.name).join(", "), category: "MCP", group: "Added by you", href: `${HOME}/mcp`, ok: works(s),
-  }));
-  return [...apps, ...own, ...plugins];
 }
 
 function Status({ ok }: { ok?: boolean }) {
@@ -176,16 +171,16 @@ function Status({ ok }: { ok?: boolean }) {
   </span>;
 }
 
-/** What apps and models can use besides what Launchpad brings. `item` is the one that's open, and `plugin` one of the tools for models. */
+/** What apps and models can use besides what Launchpad brings. `item` is the one that's open, or its kind with `plugin` as its name. */
 export function Marketplace({ c, reload, item, plugin }: { c: Connections; reload: () => void; item?: string; plugin?: string }) {
   const id = APPS.find((a) => a.id === item)?.id;
-  const p = item === "mcp" ? PLUGINS.find((x) => x.id === plugin) : undefined;
-  if (!id && item !== "mcp") return <Directory c={c} />;
+  if (item && plugin && ["mcp", "plugin", "find"].includes(item)) return <Entry kind={item} id={plugin} />;
+  if (!id && item !== "mcp") return <Front c={c} />;
   return (
     <div className="max-w-3xl">
       <a className="btn-link mb-5" href={HOME}><ArrowLeft className="size-4" /> Marketplace</a>
       <div>
-        {p ? <PluginPart key={p.id} p={p} /> : item === "mcp" ? <Servers /> : id && isPart(id) ? <EndpointPart key={id} c={c} part={id} /> : id === "rooms" ? <RoomsPart c={c} /> : id && isBuiltIn(id) ? <BuiltInPart id={id} c={c} /> : id && (
+        {item === "mcp" ? <Servers /> : id && isPart(id) ? <EndpointPart key={id} c={c} part={id} /> : id === "rooms" ? <RoomsPart c={c} /> : id && isBuiltIn(id) ? <BuiltInPart id={id} c={c} /> : id && (
           <Section key={id} title={SERVICES[id].name}>
             <div className="rounded-lg border border-line bg-panel"><ServiceRow id={id} c={c} reload={reload} /></div>
             {!c[id].ok && signsIn(id) && <details className="mt-3"><summary className="link">Use a key instead</summary><ServiceRow id={id} c={c} reload={reload} byKey /></details>}
@@ -196,61 +191,29 @@ export function Marketplace({ c, reload, item, plugin }: { c: Connections; reloa
     </div>
   );
 }
-
-const SHOWN = ["All", "For apps", "Plugins", "Connected"] as const;
-function Directory({ c }: { c: Connections }) {
-  const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<(typeof SHOWN)[number]>("All");
+function Front({ c }: { c: Connections }) {
   const { data, error } = useAddons();
-  const entries = catalog(c, data).filter((x) =>
-    (filter === "All" || (filter === "Connected" ? x.ok : (filter === "Plugins") === (x.category === "MCP"))) &&
-    [x.name, x.category, x.group, x.about].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
-  return (
-    <Section title="Marketplace" note="Services your apps run on, and plugins that give models more tools.">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <label className="relative w-full sm:w-72"><Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-soft" /><input type="search" className="field pl-9" placeholder="Search" aria-label="Search the Marketplace" value={search} onChange={(e) => setSearch(e.target.value)} /></label>
-        <div role="group" aria-label="Which ones" className="seg">{SHOWN.map((s) => <button key={s} aria-pressed={filter === s} onClick={() => setFilter(s)}>{s}</button>)}</div>
-      </div>
-      <Err>{error}</Err>
-      {[...Map.groupBy(entries, (x) => x.group)].map(([group, list]) => (
-        <section key={group} className="mt-7">
-          <h3 className="mb-1 font-semibold">{group}</h3>
-          <ul className="grid gap-x-8 sm:grid-cols-2 2xl:grid-cols-3">
-            {list.map(({ name, href, ok, about }) => (
-              <li key={href + name} className="border-t border-line">
-                <a href={href} className="group flex h-full items-start gap-3 py-2.5">
-                  <span className="min-w-0 flex-1"><span className="block font-medium break-words underline-offset-4 group-hover:underline">{name}</span><span className="block text-sm break-words text-soft">{about}</span></span>
-                  {ok && group !== "Built into your apps" && <span className="flex items-center gap-1.5 text-sm font-medium text-ok"><Dot state="ok" />Connected</span>}
-                </a>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
-      {!entries.length && <p className="mt-5 text-soft">{data ? "Nothing here matches that." : "Loading…"}</p>}
-      <p className="mt-7"><a className="btn" href={`${HOME}/mcp`}><Plug className="size-4" /> Add another MCP server</a></p>
-    </Section>
-  );
+  const { shelf } = useShelf();
+  return <Store apps={appServices(c, data, shelf)} offline={error} />;
 }
 
-/** A named MCP is useful even when it hasn't been added yet. Never install it from a prompt. */
-function suggestedTools(entries: Entry[], prompt: string, web: boolean, backend: boolean, loaded: boolean) {
-  const named = new Set<string>();
-  for (const match of prompt.matchAll(/\b([\w-]+) MCP\b|\bMCP(?: server)? (?:for |named )([\w-]+)|\bMCP:\s*([\w-]+)/gi)) {
-    const name = match[2] || match[3] || match[1];
-    if (!/^(a|an|any|the|with|use|using|my|your|from|add|to|and|enable|custom|via|their|this|all|for|connect|through|support|our|optional|include|helper)$/i.test(name)) named.add(name);
-  }
-  const suggestions = entries.filter((x) => x.category === "MCP" && (
-    new RegExp(`\\b${x.name}\\b`, "i").test(prompt) ||
-    (x.name === "Playwright" && (web || /scrap|browser/i.test(prompt))) ||
-    (x.name === "Context7" && (backend || /api|library|framework|sdk|three\.js/i.test(prompt)))
-  ));
-  if (loaded) for (const name of named) {
-    if (!suggestions.some((x) => x.name.toLowerCase() === name.toLowerCase())) {
-      suggestions.push({ name, href: `${HOME}/mcp`, ok: false, category: "MCP", group: "", about: "Add this server using its trusted URL or command." });
-    }
-  }
-  return suggestions;
+type Suggested = Pick<AppService, "name" | "about" | "href" | "ok" | "icon">;
+/** What on the shelf a request names, or plainly needs. Nothing is ever installed from a prompt. */
+export function suggestedTools(shelf: Shelf, servers: Server[], prompt: string, web: boolean, backend: boolean): Suggested[] {
+  const named = new Set([...prompt.matchAll(/\b([\w-]+) MCP\b|\bMCP(?: server)? (?:for |named )([\w-]+)|\bMCP:\s*([\w-]+)/gi)].map((m) => (m[2] || m[3] || m[1]).toLowerCase()));
+  const first = new Set([...shelf.first.mcps, ...shelf.first.plugins]);
+  const says = (name: string) => new RegExp(`(^|[^\\w])${name.replace(/ (Editor|Studio|Live|files|Core|Skills|Engine Skills)$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^\\w]|$)`, "i").test(prompt);
+  const works = (s?: Server) => Boolean(s?.on && s.tools.length && s.login !== "again");
+  const mcps = shelf.mcps.filter((p) => named.has(p.name.toLowerCase()) || named.has(p.id) ||
+    // Only where a name can't be an ordinary word, as Make and Close are.
+    ((first.has(p.id) || p.cat === "Desktop apps and engines") && says(p.name)) ||
+    (p.id === "playwright" && (web || /scrap|browser/i.test(prompt))) || (p.id === "context7" && (backend || /api|library|framework|sdk|three\.js/i.test(prompt))))
+    .map((p) => ({ name: p.name, about: p.about, icon: p.icon ?? undefined, href: `${HOME}/mcp/${p.id}`, ok: works(servers.find((s) => s.name === p.id)) }));
+  // Whoever asks for "the Slack MCP" has chosen it over the plugin of that name.
+  const chosen = (name: string) => named.has(name.toLowerCase()) && mcps.some((m) => m.name === name);
+  const plugins = shelf.plugins.filter((p) => first.has(p.id) && says(p.name) && !chosen(p.name)).map((p) => ({ name: `${p.name} plugin`, about: p.about, icon: p.icon ?? undefined, href: `${HOME}/plugin/${p.id}` }));
+  const own = servers.filter((s) => named.has(s.name) && !shelf.mcps.some((p) => p.id === s.name)).map((s) => ({ name: s.title ?? s.name, about: s.tools.slice(0, 3).map((t) => t.name).join(", "), href: `${HOME}/mcp`, ok: works(s) }));
+  return [...own, ...mcps, ...plugins].slice(0, 6);
 }
 
 export function SetupReview({ prompt, setup, close, proceed, busy, error }: { prompt: string; setup: Setup; close: () => void; proceed: () => void; busy: boolean; error: string }) {
@@ -266,15 +229,16 @@ export function SetupReview({ prompt, setup, close, proceed, busy, error }: { pr
   }, []);
   const { kind, backend } = appShape(prompt, setup);
   const web = kind === "web";
-  const entries = c ? catalog(c, data) : [];
-  const services = entries.filter((x) => x.category === "Hosting" ? x.href.endsWith(web ? "/vercel" : "/fly") : backend && (x.category === "Data" || x.category === "Email" || (x.name === PARTS.google && !setup.passwordOnly)));
-  const tools = suggestedTools(entries, prompt, web, backend, Boolean(data));
+  const { shelf } = useShelf();
+  const services = (c ? appServices(c, data, shelf) : []).filter((x) => x.category === "Hosting" ? !isForm(kind) && x.href.endsWith(web ? "/vercel" : "/fly") : backend && (x.category === "Data" || x.category === "Email" || (x.name === PARTS.google && !setup.passwordOnly)));
+  const tools = shelf ? suggestedTools(shelf, data?.servers ?? [], prompt, web, backend) : [];
   const ai = c && hasModel(c);
-  const rows = (title: string, items: Pick<Entry, "name" | "about" | "href" | "ok">[]) => (
+  const rows = (title: string, items: Suggested[]) => (
     <section className="mt-3">
       <h3 className="mb-2 text-sm font-semibold">{title}</h3>
       <ul className="divide-y divide-line rounded-lg border border-line">
         {items.map((x, i) => <li key={i}><a className="flex items-center gap-3 px-3 py-2 hover:bg-sunk" href={x.href}>
+          <Icon src={x.icon} name={x.name} />
           <span className="min-w-0 flex-1"><span className="block font-medium break-words">{x.name}</span><span className="block text-sm break-words text-soft">{x.about}</span></span>
           <Status ok={x.ok} />
         </a></li>)}

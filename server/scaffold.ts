@@ -3,7 +3,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, re
 import path from "node:path";
 import { APP_DIR, DATA_DIR } from "./config.ts";
 import { copyAssets, namedIn } from "./assets.ts";
-import { type Kit, type Sample, THEMES } from "./creation.ts";
+import { isForm, type Kit, type Sample, THEMES } from "./creation.ts";
 import { DROP, dropIn } from "./files.ts";
 import { AI_BUTTON, AI_FILES, aiParts } from "./guardrail.ts";
 import { nearestRegion } from "./deploy/recipe.ts";
@@ -20,12 +20,14 @@ const plain = (s: string, max: number) => s.replace(/["`\\{}<>\n\r]+/g, " ").rep
 export function writeTemplate(dir: string, plan: Pick<Plan, "name" | "slug" | "description" | "backend" | "kind">, setup: Setup & { playtest?: boolean; sample?: Sample | null; kit?: Kit | null } = {}) {
   mkdirSync(path.dirname(dir), { recursive: true });
   mkdirSync(dir, { recursive: false });
-  const from = path.join(TEMPLATES, plan.kind === "service" ? "service" : "base");
+  const form = isForm(plan.kind) ? plan.kind : null;
+  const from = path.join(TEMPLATES, form ? "project" : plan.kind === "service" ? "service" : "base");
   cpSync(from, dir, { recursive: true, filter: (p) => {
     const f = path.relative(from, p).split(path.sep).join("/");
-    return !/(^|\/)(node_modules|\.next|\.data|app\/api\/ai)$/.test(f) && !AI_FILES.includes(f) && f !== AI_BUTTON;
+    return !/(^|\/)(node_modules|\.next|\.data|app\/api\/ai)$|^guides$/.test(f) && !AI_FILES.includes(f) && f !== AI_BUTTON;
   } });
   renameSync(path.join(dir, "gitignore"), path.join(dir, ".gitignore"));
+  if (form) writeFileSync(path.join(dir, "AGENTS.md"), readFileSync(path.join(dir, "AGENTS.md"), "utf8") + "\n" + readFileSync(path.join(from, "guides", `${form}.md`), "utf8"));
   if (plan.backend) {
     layOver(dir, path.join(TEMPLATES, "fullstack"));
   }
@@ -135,10 +137,12 @@ function managed(dir: string, file: string) {
 }
 
 /** Install only what the app imports. The protected server files always come from Launchpad. */
-export function restoreGate(dir: string, repo: Pick<Repo, "template" | "name" | "playtest">, files: string[]) {
-  const from = path.join(TEMPLATES, repo.template === "service" ? "service" : "base");
-  cpSync(path.join(from, "scripts/check.mjs"), managed(dir, "scripts/check.mjs"));
-  if (repo.template === "service") return;
+export function restoreGate(dir: string, repo: Pick<Repo, "template" | "form" | "name" | "playtest">, files: string[]) {
+  const from = path.join(TEMPLATES, repo.form ? "project" : repo.template === "service" ? "service" : "base");
+  const gate = managed(dir, "scripts/check.mjs");
+  mkdirSync(path.dirname(gate), { recursive: true });
+  cpSync(path.join(from, "scripts/check.mjs"), gate);
+  if (repo.form || repo.template === "service") return;
   if (repo.playtest && (!files.includes("test/difficulty.mjs") || !files.includes("common/difficulty/index.ts"))) return PLAYTEST;
   const { ai, button, loginOnly } = aiParts(dir, files);
   if (loginOnly) return "Remove the AI sign-in and its imports. This app doesn't use ai() or aiText(). If lib/ai.ts holds code of its own, such as a computer opponent, move it to another file.";

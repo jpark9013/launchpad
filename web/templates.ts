@@ -98,6 +98,43 @@ const TELL: Question = { ask: "How it tells you", options: {
   page: ["Only its status page", "It shows what it found on its status page."],
 } };
 
+const BROWSER: Record<string, Question> = {
+  sites: { ask: "Where it works", options: {
+    click: ["On the page I'm on, when I click it", "It acts on the page I'm on when I click its icon, and reads nothing otherwise."],
+    some: ["By itself, on sites I name", "It works by itself, only on [these sites]."],
+    all: ["By itself, on every site", "It works by itself on every site."],
+  } },
+  keep: { ask: "Settings", options: {
+    local: ["On this computer", "Its settings stay in this browser."],
+    sync: ["In my browser account", "Its settings follow my browser account through the browser's own sync."],
+  } },
+};
+const SYSTEM: Question = { ask: "Runs on", options: {
+  any: ["Any computer", "It runs on macOS, Windows and Linux."],
+  mac: ["Mac", "It runs on a Mac."],
+  windows: ["Windows", "It runs on Windows."],
+} };
+const STARTED: Question = { ask: "Started", options: {
+  hand: ["By me", "I start it myself."],
+  schedule: ["On a schedule", "It runs on a schedule I choose. Set that up with the system's own scheduler, and give me a command to add it and one to remove it."],
+} };
+const ENGINE: Record<string, Question> = {
+  engine: { ask: "Engine", options: {
+    godot: ["Godot", "It's made in Godot with GDScript."],
+    unity: ["Unity", "It's made in Unity with C#."],
+    unreal: ["Unreal Engine", "It's made in Unreal Engine 5, with C++ where speed matters and the level built by a Python script the editor runs."],
+  } },
+  view: { ask: "Dimensions", options: {
+    "3d": ["3D", "It's 3D."],
+    "2d": ["2D", "It's 2D."],
+  } },
+  target: { ask: "Plays on", options: {
+    desktop: ["Computers", "It's for computers, with keyboard, mouse and controller."],
+    phone: ["Phones", "It's for phones, played by touch."],
+    both: ["Both", "It's for computers and phones, with controls that suit each."],
+  } },
+};
+
 type Row = [id: string, name: string, about: string, says: string, picks?: Record<string, string>];
 const make = (group: string, rows: Row[], questions: Record<string, Question>, more: Partial<Template> = {}): Template[] =>
   rows.map(([id, name, about, says, picks = {}]) => ({ id, name, group, about, says, kind: "web", questions, picks, ...more }));
@@ -139,6 +176,52 @@ export const TEMPLATES: Template[] = [
     ["pet", "Virtual pet", "Look after something small", "Make a virtual pet that grows depending on how you treat it, with small games and things to collect. It never dies from being ignored.", { camera: "fixed", world: "rounds", pace: "calm" }],
     ["simulation", "Life simulation", "Ecosystems, colonies and rules", "Make a simulation of living things with needs, families and evolution. Let me change the rules while it runs and see charts of what happens.", { camera: "top", world: "random", pace: "calm" }],
   ], GAME),
+
+  ...make("Games in an engine", [
+    ["engine-game", "Your own game", "In Godot, Unity or Unreal", "Make a game in a game engine. [Say what you do in it and how you win.]"],
+    ["engine-platformer", "Platformer", "Run, jump and get to the end", "Make a platformer with forgiving jumps, enemies, moving platforms, checkpoints, secrets and at least six levels that each add an idea.", { view: "2d" }],
+    ["engine-shooter", "First-person shooter", "Weapons, cover and clever enemies", "Make a first-person shooter with three weapons that feel different, enemies that use cover and flank, and a level with several ways through."],
+    ["engine-racer", "Racing game", "Tracks, rivals and drifting", "Make a racing game with cars that have weight and grip, drifting, three tracks, rivals that race fairly, and a ghost of my best lap."],
+    ["engine-explore", "Exploration game", "A world with things to find", "Make an exploration game in a landscape with weather, day and night, places worth finding, a journal that fills up, and a short story."],
+    ["engine-horror", "Horror game", "Dark, tense and hunted", "Make a horror game in a building with one creature that hears and searches, a torch, things to hide in, puzzles and two endings."],
+    ["engine-prototype", "Physics playground", "To try out a mechanic", "Make a small level in a game engine to try out [a mechanic], with its numbers in one place so I can tune them while it runs."],
+  ], ENGINE, { kind: "engine" }),
+
+  ...make("Browser extensions", [
+    ["extension", "Your own extension", "Say what it does to a page or a tab", "Make a browser extension that [does what, on which pages]."],
+    ["page-tools", "Page clean-up", "Hide what gets in the way", "Make a browser extension that hides parts of a page I point at, remembers that for the site, and can show them again.", { sites: "some" }],
+    ["clipper", "Save for later", "Pages and quotes, kept and searchable", "Make a browser extension that saves the page or the text I've selected with a note and tags, and has a page to search, export and delete what's saved."],
+    ["tabs", "Tab keeper", "Close them without losing them", "Make a browser extension that saves all open tabs as a named set, finds duplicates, and opens a set again."],
+    ["focus", "Focus timer", "Blocks what distracts you", "Make a browser extension that blocks sites I list during focus times, with a calm page in their place and a way to pause that takes a moment's thought.", { sites: "all" }],
+    ["highlighter", "Highlighter", "Mark up any page", "Make a browser extension to highlight text on pages in a few colours with notes. Highlights are back when I return, even if the page has changed a little.", { sites: "all" }],
+    ["price-notes", "Shopping helper", "Unit prices and past prices", "Make a browser extension that shows the price per unit on shop pages, and the prices I saw on earlier visits.", { sites: "some" }],
+    ["form-filler", "Form filler", "The same answers, once", "Make a browser extension that fills in forms from profiles I write myself. It never submits, and it leaves out passwords and card numbers."],
+    ["devtools", "Page inspector", "Fonts, colours, spacing, contrast", "Make a browser extension that shows the font, colours, spacing and contrast of whatever I point at, and copies them as CSS."],
+  ], BROWSER, { kind: "extension" }),
+
+  ...make("Scripts and automation", [
+    ["script", "Your own script", "Say what goes in and what comes out", "Make a script that [takes what] and [makes what of it]."],
+    ["matlab", "MATLAB script", "From raw data to figures", "Make a MATLAB script that reads [my data files], cleans and analyses them, and saves the results as a table and as figures ready for a paper."],
+    ["matlab-batch", "MATLAB batch run", "Many files or settings, unattended", "Make a MATLAB program that runs [my analysis or Simulink model] over every file in a folder or every combination of settings I list. It carries on after a failure, picks up where it stopped, and writes a summary."],
+    ["excel", "Excel reports", "Many workbooks into one", "Make a script that reads the Excel workbooks in a folder, checks and combines them, and writes one formatted report. The originals stay as they are."],
+    ["files", "File organiser", "Sorted and renamed by rules", "Make a script that sorts and renames files in a folder by rules I can read and change. It shows what it would do first, and can undo the last run."],
+    ["media", "Photo and video batches", "Resize, convert, rename", "Make a script that converts, resizes and renames many photos or videos with ffmpeg or ImageMagick, several at a time, into a new folder."],
+    ["mac-automation", "Mac automation", "Apps that work together", "Make an automation for my Mac that [does what in which apps], with AppleScript or Shortcuts.", { system: "mac" }],
+    ["windows-automation", "Windows automation", "PowerShell for dull jobs", "Make a PowerShell script that [does what]. It has a -WhatIf mode and keeps a log.", { system: "windows" }],
+    ["command", "Command-line tool", "With help, options and tests", "Make a command-line tool that [does what], with clear help, sensible defaults, and output other programs can read."],
+  ], { system: SYSTEM, started: STARTED }, { kind: "script" }),
+
+  ...make("Add-ons for other apps", [
+    ["addon", "Your own add-on", "Name the app and what's missing in it", "Make an extension for [which app] that [does what]."],
+    ["cider", "Cider plugin", "More in your Apple Music player", "Make a plugin for Cider, the Apple Music player, that [adds what]. It follows Cider's look and comes with a settings page."],
+    ["vscode", "VS Code extension", "Commands, views and hints", "Make a VS Code extension that [does what], with commands in the palette and settings that explain themselves."],
+    ["obsidian", "Obsidian plugin", "For your notes", "Make an Obsidian plugin that [does what] with my notes. It never changes a note without showing what it will do."],
+    ["figma", "Figma plugin", "For repeated design work", "Make a Figma plugin that [does what] to what I've selected, as one step I can undo."],
+    ["blender", "Blender add-on", "A tool in the sidebar", "Make a Blender add-on with a panel in the sidebar that [does what] to the selected objects, with undo."],
+    ["office", "Excel or Word add-in", "In the ribbon", "Make an Office add-in for [Excel or Word] that [does what], in a side panel."],
+    ["editor-tool", "Unity or Unreal tool", "For building levels faster", "Make an editor tool for [Unity or Unreal Engine] that [does what], with undo and a window that remembers its settings."],
+    ["minecraft", "Minecraft mod", "Blocks, items and rules", "Make a Minecraft mod for Fabric that [adds what], with its own textures, recipes and settings."],
+  ], {}, { kind: "addon" }),
 
   ...make("Everyday life", [
     ["groceries", "Shared list", "Groceries or anything else, together", "Make a shared grocery list where people add items and tick them off, grouped by aisle, that remembers what we buy most.", { who: "shared" }],
@@ -257,6 +340,14 @@ export const TEMPLATES: Template[] = [
   ], { often: OFTEN, tell: TELL }, { kind: "service" }),
 ];
 
+/** What each kind that isn't hosted has to get right, whatever it's for. */
+const ALWAYS: Partial<Record<Kind, string>> = {
+  extension: "It works in Chrome, Edge and Firefox, asks for as few permissions as it can, and sends nothing anywhere. Its popup and settings work by keyboard and in light and dark.",
+  script: "It checks what it's given before it starts, never changes the only copy of a file, says plainly what it did, and comes with a small sample to try it on.",
+  addon: "Use the app's own plugin system and its current version, give me one command that builds and installs it, and make it easy to remove.",
+  engine: "It opens in the engine and plays when I press Play, with menus, pause, settings and sound. Nothing floats, overlaps or falls through the ground. Use free (CC0) models and sounds where some fit, and list them in the credits.",
+};
+
 export const GROUPS = [...new Set(TEMPLATES.map((t) => t.group))];
 export const firstPicks = (t: Template) => Object.fromEntries(Object.entries(t.questions).map(([k, q]) => [k, t.picks[k] ?? Object.keys(q.options)[0]]));
 
@@ -267,6 +358,7 @@ export function requestFor(t: Template, picks: Record<string, string>) {
     ? [GAME_ALWAYS, picks.pace !== "calm" && "Playtest the real rules with realistic input mistakes and default assists. Report first-try clears and fix shortcuts or impossible sections."]
     : t.kind === "web" ? ["Design the main workflow from the first visit through a successful result. Include an empty state, validation, loading, retry and a way to undo or correct mistakes.",
       picks.who && picks.who !== "me" && "Use the built-in account workflow. Test sign-out, return visits and isolation between two accounts. Share only what the user explicitly allows."]
+    : ALWAYS[t.kind] ? [ALWAYS[t.kind]]
     : ["Handle restarts, duplicate events, missing credentials, retries with backoff and clear health reports."];
   return [t.says, chosen.join("\n"), ...extra].filter(Boolean).join("\n\n");
 }

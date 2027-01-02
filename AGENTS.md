@@ -1,3 +1,6 @@
 - Layout in web/ must be settled by CSS, never by JavaScript catching up: test/screens.test.ts measures in the same frame as it changes width or text size.
 - Plugin descriptions are read again at every step, so past 6,000 characters models get `find_plugin_tools` and `use_plugin_tool` instead (server/mcp.ts). Keep what's sent with every step small.
 - Everything that puts an app online asks `blocked()` in server/unfinished.ts first.
+- The Marketplace's shelf (server/market.json, web/public/market) is written by `node scripts/market.mjs` from scripts/market-picks.mjs. Change the picks, never the output. Avatars come from github.com/<owner>.png, since avatars.githubusercontent.com/<name> gives many organisations a blank one.
+- What isn't hosted (`repo.form`) has no template, so it ships as an imported repo does: to GitHub and no further. Its guide and check are in templates/project. Godot exits 0 even when a script doesn't parse, so the check reads what it says.
+- Inside Launchpad's own sandbox a second one can't start, so tests that run commands or open a browser fail there without being broken.

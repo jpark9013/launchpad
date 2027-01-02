@@ -1,5 +1,6 @@
 import { ArrowUp, ChevronDown, ClipboardList, Hammer, MessageSquare } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { isForm, KINDS } from "../server/creation.ts";
 import { onPlan } from "../server/plans.ts";
 import type { Setup, Choice, Effort, Mode, Provider } from "../server/types.ts";
 import { api, minutes, money, useAction, type ModelInfo, type Priority, type Route, type Run } from "./api.ts";
@@ -51,7 +52,7 @@ export function Composer({ mode, repoId, thread, disabled, onRun, first = "chang
   const { template, from } = draft.picks; // what one wrote: replacing it unchanged loses nothing
   // It's still that kind of app as long as it opens the way the template did.
   const made = template && from && prompt.trimStart().startsWith(template.slice(0, 24)) ? from : undefined;
-  const setup: Setup = kind === "service" ? { kind, from: made } : {
+  const setup: Setup = kind === "service" || isForm(kind) ? { kind, from: made } : {
     from: made,
     kind: kind === "web" ? kind : undefined,
     session: session === "memory" || session === "persistent" || session === "device" ? session : undefined,
@@ -161,9 +162,9 @@ export function Composer({ mode, repoId, thread, disabled, onRun, first = "chang
       </PromptBox>
       {mode === "create" && (
         <div className="mt-3 grid grid-cols-2 items-end gap-3 sm:grid-cols-4">
-          <Pick label="What to build" title="An always-on program is a bot, scraper or scheduled job. It runs on Fly.io." value={kind} onPick={(v) => draft.pick({ kind: v })} options={[["", "Any kind"], ["web", "Website or app"], ["service", "Always-on program"]]} />
-          {kind !== "service" && <Pick label="Session" value={session} onPick={(v) => draft.pick({ session: v })} options={[["", "Decide from prompt"], ["memory", "Memory only"], ["device", "Save on device"], ["persistent", "Persistent, with sign-in"]]} />}
-          {kind !== "service" && session === "persistent" && <>
+          <Pick label="What to build" title="An always-on program is a bot, scraper or scheduled job, and runs on Fly.io. What's below it runs on your own computer and is kept on GitHub." value={kind} onPick={(v) => draft.pick({ kind: v })} options={[["", "Any kind"], ...Object.entries(KINDS)]} />
+          {(!kind || kind === "web") && <Pick label="Session" value={session} onPick={(v) => draft.pick({ session: v })} options={[["", "Decide from prompt"], ["memory", "Memory only"], ["device", "Save on device"], ["persistent", "Persistent, with sign-in"]]} />}
+          {(!kind || kind === "web") && session === "persistent" && <>
             <Pick label="Sign-in methods" value={login} onPick={(v) => draft.pick({ login: v })} options={[["", "Email + Google when set up"], ["password", "Email and password only"]]} />
             <Pick label="Who can create an account" value={access || "invite"} onPick={(v) => draft.pick({ access: v })} options={[["invite", "Invite only"], ["open", "Anyone can join"]]} />
             <label className="col-span-full flex min-h-(--tall) items-center gap-2"><input type="checkbox" className="size-4 accent-ink" checked={visitorAi === "yes"} onChange={(e) => draft.pick({ visitorAi: e.target.checked ? "yes" : "" })} />Include personal AI settings</label>

@@ -9,8 +9,10 @@ export type Priority = "balanced" | "quality" | "cheap" | "fast";
 /** What the composer sends: "auto" lets Launchpad read the priority from the request. */
 export type Choice = Priority | "auto";
 export type Access = "open" | "invite";
-/** A site or app people open, or a program that keeps running by itself. */
-export type Kind = "web" | "service";
+/** Made here but run somewhere else, so there's nothing to put online: in a browser, in MATLAB or a terminal, inside another program, or in a game engine. */
+export type Form = "extension" | "script" | "addon" | "engine";
+/** A site or app people open, a program that keeps running by itself, or one of the forms above. */
+export type Kind = "web" | "service" | Form;
 
 /** Shared by the local preview, fallback planner and the actual scaffold. */
 export interface Setup {
@@ -84,6 +86,8 @@ export interface Repo {
   github: string | null;
   autoShip: boolean;
   template: "base" | "fullstack" | "service" | null;
+  /** What kind of project it is when it isn't an app to host. Then it has no template. */
+  form?: Form;
   access: Access | null;
   passwordOnly?: boolean;
   playtest?: boolean;
@@ -172,6 +176,8 @@ export interface Review { every: number; does: "suggest" | "change"; paused?: bo
 /** A program or address that gives every model more tools. Its secrets are in the vault by name. */
 export interface McpServer {
   name: string; on: boolean; url?: string; command?: string; args?: string[]; plain: Record<string, string>; secrets: string[]; tools: McpTool[];
+  /** What people call it, and its picture, when it came from the registry. */
+  title?: string; icon?: string | null;
   /** Models get only the tools that say they change nothing, until the person allows the others. */
   careful?: boolean;
   /** Signed in to in the browser. What's secret about it is in the vault. */

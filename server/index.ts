@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { serve } from "@hono/node-server";
@@ -30,6 +30,7 @@ import { OFF, tend } from "./keeper.ts";
 import { actions, disableActions, stopWatch } from "./actions.ts";
 import { addMcp, connectPlugin, mcpServers, pinAll, removeMcp, setMcp } from "./mcp.ts";
 import { logins, stopLogin } from "./mcplogin.ts";
+import { addPlugin, addedPlugins, findServers, fromRegistry, iconFor, listing, removePlugin, setPlugin, shelf } from "./market.ts";
 import { LIBRARY, pieces } from "./library.ts";
 import { notices } from "./notices.ts";
 import { modelsFor } from "./models.ts";
@@ -45,7 +46,8 @@ import { alsoOpen, change, combine, combining, release, releasing, source, ready
 import { preview, refresh, refreshAll, refreshNow, web } from "./tracker.ts";
 import { cancelSignIn, signIn, signInState } from "./signin.ts";
 import { sizeByRules, slugify } from "./triage.ts";
-import type { Choice, Repo, Review } from "./types.ts";
+import { KINDS } from "./creation.ts";
+import type { Choice, Kind, Repo, Review } from "./types.ts";
 import { installOnQuit, settled, update, updateProblem, updates } from "./update.ts";
 import { blocked, leaveOut, unfinished } from "./unfinished.ts";
 import { hostUsage } from "./usage.ts";
@@ -117,7 +119,7 @@ const STRANGERS = new Set(["/gate.js", "/gate.css", "/icon.svg"]);
 const AT_HOME = /^\w+ \/api\/(quit|update|update\/check|sandbox|pick-folder|scan|library\/open|repos\/[^/]+\/open)$|^POST \/api\/repos$/;
 const BEFORE_AI = /^\/api\/(connections|signin)\//;
 /** Can delete a project everywhere, or start a program outside the sandbox. */
-const PROVE = /^POST \/api\/(actions\/disable|mcp|plugins\/[^/]+|repos\/[^/]+\/services)$|^PATCH \/api\/mcp\/|^DELETE \/api\/google$/;
+const PROVE = /^POST \/api\/(actions\/disable|mcp|plugins\/[^/]+|market\/[^/]+|repos\/[^/]+\/services)$|^PATCH \/api\/mcp\/|^DELETE \/api\/google$/;
 
 const body = async <T>(c: { req: { json: () => Promise<unknown> } }, schema: z.ZodType<T>) => schema.parse(await c.req.json());
 const theRepo = (id: string) => {
@@ -310,7 +312,7 @@ app.post("/api/actions/disable", async (c) => {
 });
 
 /** Extra tools for the models. The page never gets the keys back, only their names. */
-const mcpList = () => ({ servers: mcpServers().map((s) => ({ ...s, plain: Object.keys(s.plain), tools: s.tools.map(({ name, reads }) => ({ name, reads })), login: s.login && (s.login.over ? "again" : "ok") })), logins: logins() });
+const mcpList = () => ({ servers: mcpServers().map((s) => ({ ...s, plain: Object.keys(s.plain), tools: s.tools.map(({ name, reads }) => ({ name, reads })), title: s.title ?? listing(s.name)?.name, icon: s.icon ?? listing(s.name)?.icon, login: s.login && (s.login.over ? "again" : "ok") })), logins: logins(), plugins: addedPlugins().map(({ id, name, on, old }) => ({ id, name, on, old })) });
 app.get("/api/mcp", (c) => c.json(mcpList()));
 app.post("/api/mcp", async (c) => {
   const { text, key } = await body(c, z.object({ text: z.string().trim().min(3).max(20_000), key: z.string().trim().max(5000).optional() }));
@@ -319,12 +321,25 @@ app.post("/api/mcp", async (c) => {
 });
 app.patch("/api/mcp/:name", async (c) => (setMcp(c.req.param("name"), await body(c, z.object({ on: z.boolean(), careful: z.boolean() }).partial().strict())), c.json(mcpList())));
 app.delete("/api/mcp/:name", (c) => (removeMcp(c.req.param("name")), c.json(mcpList())));
-/** One that was looked at, by name. Signing in goes on in the browser, and the list says when it's done. */
+/** One from the Marketplace, by name. Signing in goes on in the browser, and the list says when it's done. */
 app.post("/api/plugins/:id", async (c) => {
-  await connectPlugin(c.req.param("id"), (await body(c, z.object({ key: z.string().trim().max(5000).optional() }))).key);
+  const { values, from } = await body(c, z.object({ values: z.record(z.string().max(100), z.string().max(5000).regex(/^[^\r\n]*$/, "Leave out the line breaks.")).optional(), from: z.string().max(200).optional() }));
+  await connectPlugin(c.req.param("id"), values, from);
   return c.json(mcpList());
 });
 app.delete("/api/plugins/:id", (c) => (stopLogin(c.req.param("id")), c.json(mcpList())));
+
+/** The Marketplace: its shelf, what the official registry has besides, and plugins, which are skills. */
+app.get("/api/market", (c) => c.json(shelf()));
+app.get("/api/market/search", async (c) => c.json({ found: await findServers(z.string().trim().min(2).max(80).parse(c.req.query("q"))) }));
+app.get("/api/market/server", async (c) => c.json(await fromRegistry(z.string().max(200).parse(c.req.query("name")))));
+app.get("/api/market/icon/:of", async (c) => {
+  const icon = await iconFor(c.req.param("of"));
+  return icon ? c.body(icon.data, 200, { "Content-Type": icon.type, "Cache-Control": "private, max-age=86400" }) : c.notFound();
+});
+app.post("/api/market/:id", async (c) => (await addPlugin(c.req.param("id")), c.json(mcpList())));
+app.patch("/api/market/:id", async (c) => (setPlugin(c.req.param("id"), (await body(c, z.object({ on: z.boolean() }))).on), c.json(mcpList())));
+app.delete("/api/market/:id", (c) => (removePlugin(c.req.param("id")), c.json(mcpList())));
 
 const Manual = z.object({ model: z.string(), provider: z.enum(["claude", "openai", "gemini", "chatgpt", "claudeplan", "googleplan"]), effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional() });
 const Agents = z.int().min(1).max(6);
@@ -488,7 +503,7 @@ app.delete("/api/repos/:id", (c) => {
 app.post("/api/repos/:id/refresh", async (c) => c.json({ repo: await refresh(theRepo(c.req.param("id")).id) }));
 app.post("/api/repos/:id/analyze", async (c) => {
   const repo = theRepo(c.req.param("id"));
-  const analysis = await analyze(repo.path);
+  const analysis = await analyze(repo.path, repo.form);
   return c.json({ repo: repos.update(repo.id, { analysis, checkCommand: repo.checkCommand ?? analysis.checkCommand }) });
 });
 app.post("/api/repos/:id/git-init", async (c) => {
@@ -561,6 +576,12 @@ const flyApp = (id: string) => {
 };
 app.get("/api/repos/:id/logs", async (c) => c.json({ logs: redact(await fly.logs(flyApp(c.req.param("id")))).slice(-60_000) }));
 app.get("/api/repos/:id/preview", async (c) => c.json(await preview(theRepo(c.req.param("id")).liveUrl, origin)));
+/** How to install and use something that isn't hosted. */
+app.get("/api/repos/:id/readme", (c) => {
+  const file = path.join(theRepo(c.req.param("id")).path, "README.md");
+  const s = lstatSync(file, { throwIfNoEntry: false });
+  return c.json({ text: s?.isFile() && s.size < 200_000 ? readFileSync(file, "utf8") : "" });
+});
 /** What went online and when, a page at a time. */
 app.get("/api/repos/:id/deploys", (c) => {
   const found = runs.deploys(theRepo(c.req.param("id")).id, z.coerce.number().int().positive().optional().parse(c.req.query("before")), 21);
@@ -620,10 +641,10 @@ const Files = z.array(z.string()).max(20);
 app.post("/api/runs", async (c) => {
   const req = await body(c, z.object({
     mode: z.enum(["create", "edit", "ask", "ship"]), thread: Thread.optional(), repoId: z.string().optional(), prompt: z.string().trim().max(100_000), files: Files.optional(), plan: z.boolean().optional(), follows: z.string().optional(),
-    priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional(), access: z.enum(["open", "invite"]).optional(), kind: z.enum(["web", "service"]).optional(),
+    priority: PriorityChoice.optional(), agents: Agents.optional(), manual: Manual.optional(), access: z.enum(["open", "invite"]).optional(), kind: z.enum(Object.keys(KINDS) as [Kind, ...Kind[]]).optional(),
     session: z.enum(["memory", "device", "persistent"]).optional(), passwordOnly: z.boolean().optional(), visitorAi: z.boolean().optional(), from: z.string().regex(/^[a-z-]{1,40}$/).optional(), debug: z.boolean().optional(),
   }));
-  if ((req.session || req.passwordOnly || req.visitorAi) && (req.mode !== "create" || req.kind === "service")) throw new Error("Session choices apply to new web apps only.");
+  if ((req.session || req.passwordOnly || req.visitorAi) && (req.mode !== "create" || (req.kind && req.kind !== "web"))) throw new Error("Session choices apply to new web apps only.");
   if ((req.passwordOnly || req.visitorAi || (req.session && req.access)) && req.session !== "persistent") throw new Error("Choose persistent sessions for account settings.");
   if (req.plan && req.mode !== "ask") throw new Error("A plan is made without changing anything.");
   if (!req.prompt && !req.files?.length && req.mode !== "ship") throw new Error("Write what you want first.");

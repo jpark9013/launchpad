@@ -1,6 +1,6 @@
 # Launchpad
 
-A local control room for your repos. Describe an app in a couple of sentences; it gets built, checked, pushed to a private GitHub repo and deployed to a public address, with a QR code to open it on your phone. It also tracks and edits repos you already have.
+A local control room for your repos. Describe an app in a couple of sentences; it gets built, checked, pushed to a private GitHub repo and deployed to a public address, with a QR code to open it on your phone. It also makes things that run on your own computer, such as browser extensions, MATLAB scripts, plugins for other programs and games in Unreal, Unity or Godot, and it tracks and edits repos you already have.
 
 The desktop app runs on Apple silicon Macs with macOS 13.5 or newer.
 
@@ -35,7 +35,7 @@ The server now imports provider SDKs, passkeys and MCP transports when used. Hid
 
 ## Connect
 
-Open **Settings → AI & GitHub** for model accounts and source control. **Settings → Marketplace** lists hosting, databases, sign-in, email and plugins. Search by name or use the For apps, Plugins and Connected filters. Opening one shows its setup and disconnect controls.
+Open **Settings → AI & GitHub** for model accounts and source control. **Settings → Marketplace** has hosting, databases, sign-in and email for your apps, and two shelves for the models: **Plugins** and **MCPs**. Search covers both, and **Installed** shows what you have.
 
 The Mac desktop app downloads a pinned Codex CLI when you first choose ChatGPT. If you used a version that included Codex and ChatGPT is shown as disconnected, choose it again to install the tool.
 
@@ -69,7 +69,7 @@ An app gets them the next time you ship it. One made before they came with new a
 
 ## Starting from a template
 
-**New app** has over a hundred templates: games, everyday life, money, learning, work, community, creative tools, data and maps, AI, websites, developer tools and always-on programs. Pick one and answer a few questions. For a game those are 2D or 3D, camera, players (alone, against the computer, or friends on one device or online), world (rounds, levels, an open map, endless, or new every time), look, pace and how progress is kept. Launchpad writes the request in the box, where you can change every word before building.
+**New app** has about 150 templates: games, games in an engine, browser extensions, scripts, add-ons for other apps, everyday life, money, learning, work, community, creative tools, data and maps, AI, websites, developer tools and always-on programs. Pick one and answer a few questions. For a game those are 2D or 3D, camera, players (alone, against the computer, or friends on one device or online), world (rounds, levels, an open map, endless, or new every time), look, pace and how progress is kept. Launchpad writes the request in the box, where you can change every word before building.
 
 You can also choose a session when you write your own prompt. **Memory only** starts fresh on reload. **Save on device** keeps data in the browser. **Persistent · sign in** adds an account, a private database workspace and a choice of open or invite-only registration. Select email and password alone or include the shared Google connection. These choices take priority over the template text.
 
@@ -88,6 +88,17 @@ What makes each of these good, and what to try with it, is in [server/checklists
 
 Computer opponents are ordinary code in the game, never an AI model, so nobody has to sign in to play. The templates are in [web/templates.ts](web/templates.ts).
 
+## Things that aren't websites
+
+Say what you want, or choose it under **What to build**. None of these are hosted: Launchpad builds and checks them, keeps them in a private GitHub repo, and the **Use it** tab on the project's page shows how to install and use the result.
+
+- **Browser extension** for Chrome, Edge and Firefox.
+- **Script or automation** in MATLAB, Python, PowerShell, AppleScript or whatever the job calls for.
+- **Extension for another app**, such as Cider, VS Code, Obsidian, Figma, Blender or Excel.
+- **Game in a game engine**: Godot, Unity or Unreal. Games for the browser are still made with Phaser and three.js.
+
+Each starts from `templates/project`, which holds a guide for its kind (`guides/`) and the check. That check reads the manifest of an extension, the syntax of JavaScript, Python and shell files, and runs the project's own build and tests. It opens a Godot project if Godot is installed. It can't run MATLAB, Unity, Unreal or the program an add-on is for, and says so, so try those yourself. To let a model work in one of them while it's open, install its server from the Marketplace.
+
 ## Your list of apps
 
 - **Ready to ship.** A yellow number beside an app counts its changes that aren't online yet: commits since it was last shipped, plus one for uncommitted files. The total is on the Dock icon, and Launchpad notifies you when an app becomes ready while you're elsewhere. An app that was never online has no number.
@@ -99,7 +110,7 @@ Computer opponents are ordinary code in the game, never an AI model, so nobody h
 Review the suggested services and plugins. Green means set up, red means setup is missing, and unknown means the status could not be loaded. The review uses your prompt, explicit choices and stored connection state. The planner may discover additional requirements. Open any row to configure it and return to your draft. A model is required to start. Publishing can wait, and tools are optional.
 
 1. **Plan.** A small model names the app and decides whether it needs a backend and who may sign up.
-2. **Set up.** Copies `templates/base` (Next.js), plus `templates/fullstack` (accounts, Postgres, rate limits) when there's a backend. 3D games and everyday apps get a starter from `templates/starters` on top (`sampleFor` and `kitFor` in `server/creation.ts` decide). A program that runs by itself, such as a chess bot or a scraper, gets `templates/service` instead.
+2. **Set up.** Copies `templates/base` (Next.js), plus `templates/fullstack` (accounts, Postgres, rate limits) when there's a backend. 3D games and everyday apps get a starter from `templates/starters` on top (`sampleFor` and `kitFor` in `server/creation.ts` decide). A program that runs by itself, such as a chess bot or a scraper, gets `templates/service` instead, and what isn't hosted at all gets `templates/project` and skips steps 5 and 7.
 3. **Build.** The chosen model writes the app, and can open it in a browser as it goes: every model gets a `look` tool that taps, types and plays at phone and desktop size and sees the picture (`server/look.ts`). For a game it also measures frames a second, without the 60 a hidden browser is normally held to, and the work per frame.
 4. **Check.** Production build, types, a real boot, and for apps with accounts a refused and an accepted sign-up. The workspace starter also tests two accounts for data isolation, and shared everyday apps test groups with an owner, a guest and an outsider. New games asking for challenging levels run seeded simulations against the actual rules using the shared difficulty checker. Failures go back to the model twice, then to a stronger one. Nothing ships until this passes.
 5. **Try it.** For new apps and larger changes. A browser goes through the finished app on a phone and a desktop, and finds pages that scroll sideways and buttons something else covers. Then a model that didn't build it uses it, scores it and says what's broken and what could be better. What's broken goes back to the builder, twice at most. If something still is, the app isn't put online unless you press **Ship anyway**.
@@ -149,7 +160,9 @@ It also happens by itself while **Debug automatically** is on. If a deploy takes
 
 **Skills** are short guides in [skills](skills) that a model opens only when the work calls for one, such as 3D games, accounts or debugging, so they cost almost nothing otherwise. A repo's own `.claude/skills` or `.agents/skills` come first, then yours in `~/.claude/skills`. Models on a Claude or ChatGPT plan can also search the web.
 
-**Plugins** give every model more tools: Stripe, Plaid, Figma, Notion, Jira, Slack and others are listed in **Settings → Marketplace** (`server/plugins.ts`). You sign in on the service's own page or paste a key. Where a plugin works on your account, models first get only the tools it marks as changing nothing, and its page has a switch for the rest. Signing in this way works only in the Launchpad on your own computer. Plugins with many tools don't make every request dearer: past about 6,000 characters of descriptions, models search for the tool they need instead of being sent all of them.
+**Plugins** in **Settings → Marketplace** are packs of skills for one program or job, such as Unreal Engine, MATLAB, Blender or Figma. **Install** copies one from its maker's public repo, at the commit named in `server/market.json`, and a request pays one line for it until a model opens it. Somebody else wrote it, so install only what you trust. `node scripts/market.mjs` builds the shelf again from `scripts/market-picks.mjs` and the public lists named there.
+
+**MCPs** give every model more tools: Stripe, Notion, Slack, Blender, MATLAB and a couple of hundred others, and a search also looks through the official MCP registry. You sign in on the service's own page or paste a key. Where one works on your account, models first get only the tools it marks as changing nothing, and its page has a switch for the rest. Signing in this way works only in the Launchpad on your own computer. Servers with many tools don't make every request dearer: past about 6,000 characters of descriptions, models search for the tool they need instead of being sent all of them.
 
 **Add another MCP server**, below that list, takes an address, a command or the `mcpServers` block from a server's instructions. An address that wants a sign-in opens its page. Servers and plugins run outside the sandbox, so add only ones you trust. One that `npx` downloads is fixed to the exact version it had when you added it, so new code doesn't arrive by itself; to update it, remove it and add it again.
 
@@ -223,6 +236,8 @@ score = (API dollars + minutes x value of a minute) / p  +  value of a follow-up
 `p` is the chance of finishing in one run, from the model's ability against the task's difficulty. Balanced, Best result, Lowest cost and Fastest change only what a minute and a follow-up prompt are worth, and Auto picks among those four from the request: words like "quickly" or "carefully", whether it touches payments or sign-in, and how big it is. Results on your repos (checked and tried out without anything broken, undo, thumbs, "it's still broken") update `p`. To choose for yourself, pick a model in the same menu and how hard it should think; each app remembers it. Auto never uses the highest thinking level unless you choose Best result, except when a model already failed at the task.
 
 **Going on from before.** A new request in the same chat carries on the last conversation while the provider still has it cached (under an hour on a Claude plan, 5 to 15 minutes elsewhere), so the model doesn't read the app again. Auto counts that as a saving, so it changes model only when that is worth starting over. A finished request shows how much of what it read came from the cache.
+
+**Small changes.** A change at one spot, such as a wording, a colour or moving a button, is recognised from its words without asking a model. Launchpad looks for those words in the repo itself and hands over the likeliest lines. The model gets about half the usual instructions, goes straight there and doesn't read the rest of the app, and after 15 steps it's told to wrap up. This holds for your apps and for Launchpad itself. Something broken, attached, planned or wider always gets the full treatment (`smallByWords` in `server/triage.ts`, `server/places.ts`).
 
 **Why a request can cost more than in an editor.** The instructions and tool descriptions sent with each step are not the cause: they're about 5,000 tokens. The extra goes to work an editor leaves to you. Launchpad sends failed checks back to the model, has a second model try the app and look at pictures of it, runs reviewers and automatic debugging, and may use a team. To spend less, choose **Lowest cost** beside the box, set the largest team and a limit per run in **Settings → Run setup**, and turn off reviewers or automatic debugging in **Automation**.
 

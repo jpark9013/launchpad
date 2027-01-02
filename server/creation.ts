@@ -1,8 +1,25 @@
-import type { Kind, Setup } from "./types.ts";
+import type { Form, Kind, Setup } from "./types.ts";
+
+/** What people can ask for, in the words the screens use. */
+export const KINDS: Record<Kind, string> = {
+  web: "Website or app", service: "Always-on program", extension: "Browser extension", script: "Script or automation", addon: "Extension for another app", engine: "Game in a game engine",
+};
+export const isForm = (kind?: string | null): kind is Form => kind === "extension" || kind === "script" || kind === "addon" || kind === "engine";
+
+const SITE = /\b(web ?(app|site|page)|site|dashboard|landing page)\b/i;
+/** By how the request opens, since a long one mentions everything. */
+function guessForm(start: string): Form | null {
+  if (SITE.test(start)) return null;
+  if (/\b(unreal|unity|godot|gamemaker|roblox|defold|bevy|cryengine)\b/i.test(start) && !/\b(script|tool|plug-?in|add-?on|extension) for\b/i.test(start)) return "engine";
+  if (/\b(browser|chrome|firefox|edge|safari|brave|opera|chromium) (extension|add-?on|plug-?in)\b|\b(extension|add-?on|plug-?in) for (my )?(the )?(browser|chrome|firefox|edge|safari|brave|opera)\b|\buser ?scripts?\b/i.test(start)) return "extension";
+  if (/\b(plug-?in|extension|add-?on|add-?in|mod)s? (for|to|in)\b|\b(vs ?code|visual studio|obsidian|figma|blender|photoshop|illustrator|premiere|after effects|lightroom|cider|spotify|slack|notion|raycast|alfred|excel|word|outlook|unity|unreal|godot|wordpress|minecraft|jetbrains|intellij|sketch|ableton|obs|zotero|jupyter) (plug-?in|extension|add-?on|add-?in|mod|theme)\b/i.test(start)) return "addon";
+  if (/\b(matlab|simulink|octave|power ?shell|bash|zsh|shell|batch|apple ?script|auto ?hot ?key|python|julia|ruby|r|vba|excel|lua|node) (scripts?|macros?|functions?|automation)\b|\b(matlab|simulink|apple ?script|auto ?hot ?key|power ?shell|vba)\b|\b(command[- ]line|cli|terminal) (tool|program|utility|app)\b|\bscripts? (that|to|which|for)\b/i.test(start)) return "script";
+  return null;
+}
 
 /** Without a model to ask: words for things that run by themselves, unless it's plainly a site. */
 export const guessKind = (prompt: string): Kind =>
-  /\b(bot|scrap(e|er|es|ing)|crawl(er|s|ing)?|worker|daemon|cron|background (job|service|program)|monitors?|watch(es|er) for|every (\d+ )?(minutes?|hours?|day|night|morning)|24\/7|always[- ]on|backend[- ]only)\b/i.test(prompt) && !/\b(web ?(app|site|page)|site|dashboard|landing page|chat ?bot (page|site))\b/i.test(prompt) ? "service" : "web";
+  guessForm(prompt.slice(0, 200)) ?? (/\b(bot|scrap(e|er|es|ing)|crawl(er|s|ing)?|worker|daemon|cron|background (job|service|program)|monitors?|watch(es|er) for|every (\d+ )?(minutes?|hours?|day|night|morning)|24\/7|always[- ]on|backend[- ]only)\b/i.test(prompt) && !/\b(web ?(app|site|page)|site|dashboard|landing page|chat ?bot (page|site))\b/i.test(prompt) ? "service" : "web");
 
 export const needsAccounts = (prompt: string) =>
   !/\b(no (accounts?|sign[- ]?in|log[- ]?in|backend)|without (an? )?(accounts?|sign[- ]?in|log[- ]?in)|memory only|on (this|my) device only)\b/i.test(prompt) &&
@@ -67,7 +84,7 @@ const EVERYDAY = /\b(track(er|ing)|planner|(shopping|grocery|packing|reading|wis
 /** Null where the kit would only be in the way: games, sites, things that keep nothing, and AI apps, which have a start of their own. */
 export function kitFor(prompt: string, setup: Setup): Kit | null {
   const known = KITS[setup.from ?? ""], start = prompt.slice(0, 200);
-  if (setup.kind === "service" || setup.session === "memory" || setup.visitorAi || gameRequest(start)) return null;
+  if ((setup.kind && setup.kind !== "web") || setup.session === "memory" || setup.visitorAi || gameRequest(start)) return null;
   if (!known && (setup.from || !EVERYDAY.test(start) || /\b(landing page|website|blog|portfolio|dashboard|api|extension)\b/i.test(start))) return null;
   const [theme, group = "list", groups = "lists"] = known ?? ["enamel"];
   return { theme: /\bIt looks bold\b/i.test(prompt) ? "enamel" : /\bIt looks warm\b/i.test(prompt) && theme !== "party" ? "pantry" : /\bIt's compact\b/i.test(prompt) ? "ledger" : theme, group, groups, solo: /\bjust for me\b/i.test(prompt) };

@@ -1,11 +1,12 @@
-import { appShape, needsPlaytest, setupBrief } from "../server/creation.ts";
+import { appShape, guessKind, needsPlaytest, setupBrief } from "../server/creation.ts";
 import { settings } from "../server/db.ts";
 import { AI_BUTTON, AI_FILES, aiParts } from "../server/guardrail.ts";
 import { restoreGate, writeTemplate } from "../server/scaffold.ts";
 import { forEveryApp, inWords } from "../server/instructions.ts";
 import { PRESETS } from "../server/presets.ts";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, utimesSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { analyze } from "../server/analyze.ts";
@@ -324,6 +325,31 @@ test("the debugging preset asks for the cause and checks security", () => {
   expect(debug.for).toBe("debug");
   expect(debug.text).toMatch(/cybersecurity|secret leaks/i);
   expect(debug.text).toMatch(/npm audit/);
+});
+
+test("requests for things that aren't hosted are told apart, and each starts from a guide and a check", () => {
+  const kinds: Record<string, string[]> = {
+    extension: ["A browser extension that hides comments", "make a chrome extension to save tabs"], script: ["a matlab script that plots my data", "Make a command-line tool that renames files"],
+    addon: ["I want to add an extension to Cider", "a VS Code extension for my notes", "a Blender add-on that aligns objects"], engine: ["a 3D game in Unreal Engine", "Make a platformer in Godot"],
+    web: ["a 3D racing game", "a website for my Chrome extension business", "a shared notebook"], service: ["a discord bot", "watch prices every hour"],
+  };
+  for (const [kind, list] of Object.entries(kinds)) for (const p of list) expect(guessKind(p), p).toBe(kind);
+  expect(appShape("x", { kind: "script" }, { kind: "web", backend: true })).toEqual({ kind: "script", backend: false });
+  for (const kind of ["extension", "script", "addon", "engine"] as const) {
+    const dir = path.join(tmp(), kind);
+    writeTemplate(dir, { kind, name: "Thing", description: "It helps.", slug: "thing", backend: false }, {});
+    expect(readFileSync(path.join(dir, "AGENTS.md"), "utf8")).toMatch(/^# Thing\n[\s\S]*\n## This (is|extends) /);
+    expect([existsSync(path.join(dir, "guides")), existsSync(path.join(dir, ".gitignore"))]).toEqual([false, true]);
+    const check = () => spawnSync(process.execPath, ["scripts/check.mjs"], { cwd: dir, encoding: "utf8" });
+    expect(check().stderr).toMatch(/placeholder[\s\S]*nothing here yet/);
+    writeFileSync(path.join(dir, "README.md"), "# Thing\n\n## Install\n\n1. Open it.\n\n## Use\n\nPress it.\n");
+    writeFileSync(path.join(dir, "main.js"), "const a = ;\n");
+    expect(check().stderr).toContain("main.js");
+    writeFileSync(path.join(dir, "main.js"), "export const a = 1;\n");
+    writeFileSync(path.join(dir, "scripts/check.mjs"), "process.exit(0)");
+    expect(restoreGate(dir, { form: kind, template: null, name: "Thing" }, [])).toBeUndefined();
+    expect(check().stdout).toContain("CHECK PASSED");
+  }
 });
 
 test("creation settings override a conflicting prediction and choose a working scaffold", () => {
