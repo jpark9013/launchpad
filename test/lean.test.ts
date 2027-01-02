@@ -369,6 +369,16 @@ test("everything on the Marketplace's shelf has an icon, a source that can't cha
   expect(addedPlugins()).toEqual([]);
 });
 
+test("a request that names an MCP isn't offered the plugin of the same name as well", async () => {
+  vi.stubGlobal("document", { documentElement: { dataset: {} } }); // read as web/api.ts loads
+  vi.stubGlobal("window", {}); // and by web/native.ts
+  onTestFinished(() => void vi.unstubAllGlobals());
+  const { suggestedTools } = await import("../web/Marketplace.tsx");
+  const offered = (prompt: string) => suggestedTools(shelf(), [], prompt, false, false).map((t) => t.name);
+  expect(offered("A bot using the Slack MCP")).toEqual(["Slack"]);
+  expect(offered("A bot that posts to Slack")).toEqual(["Slack", "Slack plugin"]);
+});
+
 test("a server from the public registry is offered only if it can be connected safely", () => {
   const entry = (server: object) => asPlugin({ name: "io.github.someone/thing", description: "Does a thing", ...server });
   expect(entry({ remotes: [{ type: "streamable-http", url: "https://thing.example/mcp" }] })).toMatchObject({ url: "https://thing.example/mcp" });

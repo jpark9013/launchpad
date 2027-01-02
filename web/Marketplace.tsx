@@ -199,7 +199,7 @@ function Front({ c }: { c: Connections }) {
 
 type Suggested = Pick<AppService, "name" | "about" | "href" | "ok" | "icon">;
 /** What on the shelf a request names, or plainly needs. Nothing is ever installed from a prompt. */
-function suggestedTools(shelf: Shelf, servers: Server[], prompt: string, web: boolean, backend: boolean): Suggested[] {
+export function suggestedTools(shelf: Shelf, servers: Server[], prompt: string, web: boolean, backend: boolean): Suggested[] {
   const named = new Set([...prompt.matchAll(/\b([\w-]+) MCP\b|\bMCP(?: server)? (?:for |named )([\w-]+)|\bMCP:\s*([\w-]+)/gi)].map((m) => (m[2] || m[3] || m[1]).toLowerCase()));
   const first = new Set([...shelf.first.mcps, ...shelf.first.plugins]);
   const says = (name: string) => new RegExp(`(^|[^\\w])${name.replace(/ (Editor|Studio|Live|files|Core|Skills|Engine Skills)$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^\\w]|$)`, "i").test(prompt);
@@ -209,7 +209,9 @@ function suggestedTools(shelf: Shelf, servers: Server[], prompt: string, web: bo
     ((first.has(p.id) || p.cat === "Desktop apps and engines") && says(p.name)) ||
     (p.id === "playwright" && (web || /scrap|browser/i.test(prompt))) || (p.id === "context7" && (backend || /api|library|framework|sdk|three\.js/i.test(prompt))))
     .map((p) => ({ name: p.name, about: p.about, icon: p.icon ?? undefined, href: `${HOME}/mcp/${p.id}`, ok: works(servers.find((s) => s.name === p.id)) }));
-  const plugins = shelf.plugins.filter((p) => first.has(p.id) && says(p.name)).map((p) => ({ name: `${p.name} plugin`, about: p.about, icon: p.icon ?? undefined, href: `${HOME}/plugin/${p.id}` }));
+  // Whoever asks for "the Slack MCP" has chosen it over the plugin of that name.
+  const chosen = (name: string) => named.has(name.toLowerCase()) && mcps.some((m) => m.name === name);
+  const plugins = shelf.plugins.filter((p) => first.has(p.id) && says(p.name) && !chosen(p.name)).map((p) => ({ name: `${p.name} plugin`, about: p.about, icon: p.icon ?? undefined, href: `${HOME}/plugin/${p.id}` }));
   const own = servers.filter((s) => named.has(s.name) && !shelf.mcps.some((p) => p.id === s.name)).map((s) => ({ name: s.title ?? s.name, about: s.tools.slice(0, 3).map((t) => t.name).join(", "), href: `${HOME}/mcp`, ok: works(s) }));
   return [...own, ...mcps, ...plugins].slice(0, 6);
 }
