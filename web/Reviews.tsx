@@ -40,13 +40,13 @@ export function Reviewer({ repo, again }: { repo: LiveRepo; again: () => Promise
         {now.every > 0 && <button className="btn" disabled={busy} onClick={() => save({ ...now, paused: !now.paused })}>{now.paused ? <><Play className="size-4" /> Resume</> : <><Pause className="size-4" /> Pause</>}</button>}
         {repo.review && <button className="btn-link" disabled={busy} onClick={() => save(null)}>Use the choice in Settings</button>}
       </ReviewChoice>
-      {now.every > 0 && <p>{prefs.reviewPaused ? <>All reviewers are paused under <a className="link" href="#/running">Running and limits</a>.</> : now.paused ? "Paused." : repo.reviewed ? `Last look ${ago(repo.reviewed.at)}.` : "The first look starts within a few minutes, once nothing else is running here."} {!now.paused && (now.does === "suggest" ? "Each look leaves a plan in the chat that you can carry out with one click." : repo.autoShip ? "Its changes go online once they pass the check. Undo works on them." : "Its changes wait in the folder for you to ship.")}</p>}
+      {now.every > 0 && <p>{prefs.reviewPaused ? <>All reviewers are paused under <a className="link" href="#/settings/automation">Automation in Settings</a>.</> : now.paused ? "Paused." : repo.reviewed ? `Last look ${ago(repo.reviewed.at)}.` : "The first look starts within a few minutes, once nothing else is running here."} {!now.paused && (now.does === "suggest" ? "Each look leaves a plan in the chat that you can carry out with one click." : repo.autoShip ? "Its changes go online once they pass the check. Undo works on them." : "Its changes wait in the folder for you to ship.")}</p>}
       <Err>{error}</Err>
     </div>
   );
 }
 
-/** Every reviewer at once, on the Running page. */
+/** Every reviewer at once, in Settings. */
 export function Reviewers({ repos }: { repos: LiveRepo[] }) {
   const { data: prefs, error: loadError, reload } = usePoll<Prefs>("/api/prefs", 10_000);
   const { busy, error, act } = useAction();
@@ -54,7 +54,7 @@ export function Reviewers({ repos }: { repos: LiveRepo[] }) {
   const on = repos.filter((r) => (r.review ?? prefs.review).every > 0);
   return (
     <>
-      {on.length === 0 ? <p className="text-soft">None are on. Turn one on under Reviewer on an app's page, or for every app in <a className="link" href="#/settings/automation">Settings</a>.</p> : (
+      {on.length === 0 ? <p className="text-soft">None are on. Turn one on under Reviewer on an app's page, or for every app here.</p> : (
         <>
           <button className="btn" disabled={busy} onClick={() => void act(async () => (await api("PUT", "/api/prefs", { reviewPaused: !prefs.reviewPaused }), await reload()))}>{prefs.reviewPaused ? <><Play className="size-4" /> Resume all</> : <><Pause className="size-4" /> Pause all</>}</button>
           <ul className="mt-4 divide-y divide-line rounded-lg border border-line bg-panel">

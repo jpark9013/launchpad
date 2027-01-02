@@ -86,6 +86,13 @@ export const runs = {
   get: (id: string) => parse<Run>(db.prepare("select data from runs where id = ?").get(id)),
   forRepo: (repoId: string, limit = 50) =>
     db.prepare("select data from runs where repo_id = ? order by started_at desc, rowid desc limit ?").all(repoId, limit).map((r) => parse<Run>(r)!),
+  /** Newest first, with only what it takes to tell whether each one was finished. Read one at a time, so stopping early costs nothing. */
+  history: (repoId: string) =>
+    db.prepare(`select id, coalesce(data ->> 'thread', '') as thread, data ->> 'mode' as mode, data ->> 'auto' as auto, data ->> 'state' as state, data ->> 'stage' as stage,
+      substr(data ->> 'prompt', 1, 500) as prompt, substr(data ->> 'error', 1, 500) as error, started_at as at,
+      (data ->> 'next' is not null or data ->> 'pull' is not null or coalesce(data ->> 'undone', 0) or coalesce(data ->> 'dropped', 0)) as settled,
+      (data ->> 'state' = 'succeeded' and (data ->> 'mode' = 'ship' or data ->> 'stage' = 'live')) as online
+      from runs where repo_id = ? order by started_at desc, rowid desc limit 300`).iterate(repoId) as Iterable<Pick<Run, "id" | "mode" | "auto" | "state" | "stage" | "prompt" | "error"> & { thread: string; at: number; settled: number; online: number }>,
   /** The newest one since then that brings this game up to date. */
   forGame: (repoId: string, since: number) =>
     parse<Run>(db.prepare("select data from runs where repo_id = ? and started_at >= ? and data -> 'asked' ->> 'games' is not null order by started_at desc, rowid desc limit 1").get(repoId, since)),

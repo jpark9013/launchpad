@@ -44,7 +44,7 @@ test("every screen opens at every width", { timeout: patient(120_000) }, async (
   if (!browser) return skip("There's no browser here.");
   await Promise.all([1280, 1024, 390].map(async (width) => {
     const page = await open(width);
-    for (const to of ["/", "/new", "/running", "/import", "/settings", "/settings/instructions", "/settings/library", "/marketplace", "/marketplace/mcp", "/marketplace/google", "/marketplace/discord", "/marketplace/mail", "/chats", `/repo/${id}`]) {
+    for (const to of ["/", "/new", "/running", "/import", "/settings", "/settings/instructions", "/settings/library", "/settings/limits", "/settings/automation", "/settings/marketplace", "/settings/marketplace/mcp", "/settings/marketplace/mcp/notion", "/settings/marketplace/mcp/airtable", "/marketplace/google", "/marketplace/discord", "/marketplace/mail", "/chats", `/repo/${id}`]) {
       await page.goto(`${app.base}/#${to}`);
       await settle(page);
       if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) wrong.push(`${to} is wider than ${width}`);

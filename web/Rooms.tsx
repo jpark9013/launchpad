@@ -25,7 +25,7 @@ export function RoomsPart({ c }: { c: Connections }) {
               <button className="btn-link" disabled={busy} onClick={() => confirm(`Delete the room server from your Fly.io? ${r.apps.length ? `People can't meet in ${and(r.apps)} until you set it up again and ship ${r.apps.length > 1 ? "them" : "it"}.` : "No app uses it."}`) && void call("DELETE")}>Turn off</button>
             </p>
           </div>
-        ) : !c.fly.ok ? <p>Connect <a href="#/marketplace/fly" className="link">Fly.io</a> first. The server runs there.</p> : (
+        ) : !c.fly.ok ? <p>Connect <a href="#/settings/marketplace/fly" className="link">Fly.io</a> first. The server runs there.</p> : (
           <div className="space-y-3">
             <p className="max-w-prose">It costs about $2.20 a month if someone is always in a room, and next to nothing while nobody is. Fly.io's free plan covers the first $5 once you add a card there.</p>
             <button className="btn" disabled={busy} onClick={() => void call("POST")}>{busy ? "Putting it online. This takes a few minutes…" : "Set it up"}</button>
@@ -50,7 +50,7 @@ export function BuiltInPart({ id, c }: { id: BuiltIn; c: Connections }) {
   const { name, needs, more } = BUILT_IN[id];
   return (
     <Section title={name}>
-      {needs && !c.vercel.ok ? <p className="mb-2">Connect <a href="#/marketplace/vercel" className="link">Vercel</a> first. After that there's nothing to set up.</p>
+      {needs && !c.vercel.ok ? <p className="mb-2">Connect <a href="#/settings/marketplace/vercel" className="link">Vercel</a> first. After that there's nothing to set up.</p>
         : <p className="mb-2 flex items-center gap-2.5"><Dot state="ok" /><span className="font-medium">Nothing to set up</span></p>}
       {more.map((s) => <p key={s} className="mb-2 max-w-prose">{s}</p>)}
     </Section>

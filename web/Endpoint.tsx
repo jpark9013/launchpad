@@ -100,7 +100,7 @@ export function EndpointPart({ c, part }: { c: Connections; part: Part }) {
   return (
     <Section title={told.name} note={told.note}>
       {e === undefined ? !error && <p className="text-soft">Loading…</p>
-        : !e || !now ? !c.vercel.ok ? <p>Connect <a href="#/marketplace/vercel" className="link">Vercel</a> first. The endpoint runs there.</p> : (
+        : !e || !now ? !c.vercel.ok ? <p>Connect <a href="#/settings/marketplace/vercel" className="link">Vercel</a> first. The endpoint runs there.</p> : (
           <form onSubmit={(x) => (x.preventDefault(), void call("POST", undefined, { name }))}>
             <label className="font-medium" htmlFor="endpoint">Name in the endpoint's address</label>
             <div className="mt-1 flex max-w-md gap-2"><input id="endpoint" className="field" maxLength={40} spellCheck={false} value={name} onChange={(x) => setTyped(x.target.value)} /><button className="btn" disabled={busy || !name.trim()}>{busy ? "Putting it online…" : "Set it up"}</button></div>

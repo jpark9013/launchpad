@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Candidate, Choice, Connections, FreeAi, HostedService, Preview, Priority, Provider, Repo, Route, Run, RunEvent } from "../server/types.ts";
 
-export type LiveRepo = Repo & { busy: boolean };
+export type LiveRepo = Repo & { busy: boolean; /** Requests that ended part-way. */ unfinished: number };
 export type ModelInfo = { id: string; provider: Provider; label: string; efforts: string[] };
 export type { Candidate, Choice, Connections, FreeAi, HostedService, Preview, Priority, Repo, Route, Run, RunEvent };
 

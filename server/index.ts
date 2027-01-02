@@ -28,7 +28,8 @@ import { addNewPresets, forEveryApp, MOST_BLOCKS, MOST_TEXT } from "./instructio
 import { isAiKey, ownerAi, WHY } from "./guardrail.ts";
 import { OFF, tend } from "./keeper.ts";
 import { actions, disableActions, stopWatch } from "./actions.ts";
-import { addMcp, mcpServers, pinAll, removeMcp, switchMcp } from "./mcp.ts";
+import { addMcp, connectPlugin, mcpServers, pinAll, removeMcp, setMcp } from "./mcp.ts";
+import { logins, stopLogin } from "./mcplogin.ts";
 import { LIBRARY, pieces } from "./library.ts";
 import { notices } from "./notices.ts";
 import { modelsFor } from "./models.ts";
@@ -40,12 +41,13 @@ import { gameUpdates, leaveGame, nextGames, updateGames } from "./refresh.ts";
 import { redact, scanFiles } from "./scan.ts";
 import { change as changeServices } from "./services.ts";
 import { shipAll } from "./shipall.ts";
-import { alsoOpen, change, combine, combining, leaveOut, release, releasing, source, readyToRelease, test, testing, unfinished } from "./source.ts";
+import { alsoOpen, change, combine, combining, release, releasing, source, readyToRelease, test, testing } from "./source.ts";
 import { preview, refresh, refreshAll, refreshNow, web } from "./tracker.ts";
 import { cancelSignIn, signIn, signInState } from "./signin.ts";
 import { sizeByRules, slugify } from "./triage.ts";
 import type { Choice, Repo, Review } from "./types.ts";
 import { installOnQuit, settled, update, updateProblem, updates } from "./update.ts";
+import { blocked, leaveOut, unfinished } from "./unfinished.ts";
 import { hostUsage } from "./usage.ts";
 import { vault } from "./vault.ts";
 
@@ -115,7 +117,7 @@ const STRANGERS = new Set(["/gate.js", "/gate.css", "/icon.svg"]);
 const AT_HOME = /^\w+ \/api\/(quit|update|update\/check|sandbox|pick-folder|scan|library\/open|repos\/[^/]+\/open)$|^POST \/api\/repos$/;
 const BEFORE_AI = /^\/api\/(connections|signin)\//;
 /** Can delete a project everywhere, or start a program outside the sandbox. */
-const PROVE = /^POST \/api\/(actions\/disable|mcp|repos\/[^/]+\/services)$|^PATCH \/api\/mcp\/|^DELETE \/api\/google$/;
+const PROVE = /^POST \/api\/(actions\/disable|mcp|plugins\/[^/]+|repos\/[^/]+\/services)$|^PATCH \/api\/mcp\/|^DELETE \/api\/google$/;
 
 const body = async <T>(c: { req: { json: () => Promise<unknown> } }, schema: z.ZodType<T>) => schema.parse(await c.req.json());
 const theRepo = (id: string) => {
@@ -135,7 +137,8 @@ if (WEB) app.route("/api/gate", gate);
 
 /* ---------- Overview ---------- */
 
-const live = (r: Repo | null) => r && { ...r, busy: busy(r.id), status: r.status && { ...r.status, waiting: readyToRelease(r) } };
+const seen = (r: Repo) => ({ ...r, busy: busy(r.id), unfinished: unfinished(r).length });
+const live = (r: Repo | null) => r && { ...seen(r), status: r.status && { ...r.status, waiting: readyToRelease(r) } };
 /** The window's timers stop while it's hidden. Keep notifications and the Dock count in the server. */
 if (DESKTOP) {
   let badge = 0;
@@ -144,7 +147,7 @@ if (DESKTOP) {
     const own = source();
     const all = repos.all().filter((r) => !r.self);
     if (own) all.push(own);
-    const projects = all.map((r) => ({ id: r.id, name: r.name, self: r.self, waiting: busy(r.id) || r.paused?.length ? 0 : r.self ? readyToRelease(r) : r.status?.waiting ?? 0 }));
+    const projects = all.map((r) => ({ id: r.id, name: r.name, self: r.self, waiting: busy(r.id) || blocked(r) ? 0 : r.self ? readyToRelease(r) : r.status?.waiting ?? 0 }));
     const n = projects.reduce((sum, p) => sum + p.waiting, 0);
     if (n !== badge) tell({ badge: (badge = n) });
     for (const notice of changes(projects, runs.overview())) tell({ notice });
@@ -153,7 +156,7 @@ if (DESKTOP) {
 app.get("/api/state", (c) => {
   const all = repos.all();
   void refreshAll(5 * 60_000, all);
-  return c.json({ parent: parentDir(all).replace(homedir(), "~"), repos: all.filter((r) => !r.self).map((r) => ({ ...r, busy: busy(r.id) })), runs: runs.overview(), own: live(source()), folders: folders(), folderIcons: folderIcons(), games: gameUpdates(all), fix: faults().find((f) => f.work?.state === "open")?.work!.url ?? null });
+  return c.json({ parent: parentDir(all).replace(homedir(), "~"), repos: all.filter((r) => !r.self).map(seen), runs: runs.overview(), own: live(source()), folders: folders(), folderIcons: folderIcons(), games: gameUpdates(all), fix: faults().find((f) => f.work?.state === "open")?.work!.url ?? null });
 });
 app.get("/api/connections", async (c) => c.json(await connections()));
 
@@ -307,15 +310,21 @@ app.post("/api/actions/disable", async (c) => {
 });
 
 /** Extra tools for the models. The page never gets the keys back, only their names. */
-const mcpList = () => mcpServers().map((s) => ({ ...s, plain: Object.keys(s.plain), tools: s.tools.map(({ name, reads }) => ({ name, reads })) }));
-app.get("/api/mcp", (c) => c.json({ servers: mcpList() }));
+const mcpList = () => ({ servers: mcpServers().map((s) => ({ ...s, plain: Object.keys(s.plain), tools: s.tools.map(({ name, reads }) => ({ name, reads })), login: s.login && (s.login.over ? "again" : "ok") })), logins: logins() });
+app.get("/api/mcp", (c) => c.json(mcpList()));
 app.post("/api/mcp", async (c) => {
   const { text, key } = await body(c, z.object({ text: z.string().trim().min(3).max(20_000), key: z.string().trim().max(5000).optional() }));
   await addMcp(text, key);
-  return c.json({ servers: mcpList() });
+  return c.json(mcpList());
 });
-app.patch("/api/mcp/:name", async (c) => (switchMcp(c.req.param("name"), (await body(c, z.object({ on: z.boolean() }))).on), c.json({ servers: mcpList() })));
-app.delete("/api/mcp/:name", (c) => (removeMcp(c.req.param("name")), c.json({ servers: mcpList() })));
+app.patch("/api/mcp/:name", async (c) => (setMcp(c.req.param("name"), await body(c, z.object({ on: z.boolean(), careful: z.boolean() }).partial().strict())), c.json(mcpList())));
+app.delete("/api/mcp/:name", (c) => (removeMcp(c.req.param("name")), c.json(mcpList())));
+/** One that was looked at, by name. Signing in goes on in the browser, and the list says when it's done. */
+app.post("/api/plugins/:id", async (c) => {
+  await connectPlugin(c.req.param("id"), (await body(c, z.object({ key: z.string().trim().max(5000).optional() }))).key);
+  return c.json(mcpList());
+});
+app.delete("/api/plugins/:id", (c) => (stopLogin(c.req.param("id")), c.json(mcpList())));
 
 const Manual = z.object({ model: z.string(), provider: z.enum(["claude", "openai", "gemini", "chatgpt", "claudeplan", "googleplan"]), effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional() });
 const Agents = z.int().min(1).max(6);
@@ -414,7 +423,7 @@ app.post("/api/clone", async (c) => {
 const Thread = z.string().regex(/^[a-f0-9-]{36}$/);
 app.get("/api/repos/:id", async (c) => {
   const repo = theRepo(c.req.param("id"));
-  return c.json({ repo: { ...repo, busy: busy(repo.id) }, runs: runs.forRepo(repo.id), chats: runs.chats(repo.id), secrets: vault.names(`repo:${repo.id}`) });
+  return c.json({ repo: seen(repo), left: unfinished(repo), runs: runs.forRepo(repo.id), chats: runs.chats(repo.id), secrets: vault.names(`repo:${repo.id}`) });
 });
 app.get("/api/repos/:id/chat", (c) => {
   const { thread, offset } = z.object({ thread: Thread.optional(), offset: z.coerce.number().int().nonnegative() }).parse(c.req.query());

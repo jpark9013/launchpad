@@ -17,13 +17,13 @@ export function Library() {
         <label className="flex min-h-(--tall) items-center gap-2"><input type="checkbox" className="size-4 accent-ink" checked={used} onChange={(e) => setUsed(e.target.checked)} />In use</label>
       </div>
       {found?.length ? (
-        <ul className="divide-y divide-line rounded-lg border border-line bg-panel">
+        <ul className="grid items-start gap-x-8 xl:grid-cols-2">
           {found.map((p) => (
-            <li key={p.name}>
+            <li key={p.name} className="min-w-0 border-t border-line">
               <details name="library">
-                <summary className="px-4 py-3 font-medium break-words"><span className="float-right text-sm font-normal text-soft">{p.usedBy.length} {p.usedBy.length === 1 ? "app" : "apps"}</span>{p.name}</summary>
-                <p className="max-w-prose px-4 break-words">{p.about}</p>
-                <p className="px-4 pt-1 pb-3 text-sm break-words text-soft">{p.usedBy.length ? `Used by ${p.usedBy.join(", ")}` : "No app uses it yet"}</p>
+                <summary className="py-3 font-medium break-words"><span className="float-right text-sm font-normal text-soft">{p.usedBy.length} {p.usedBy.length === 1 ? "app" : "apps"}</span>{p.name}</summary>
+                <p className="max-w-prose break-words">{p.about}</p>
+                <p className="pt-1 pb-3 text-sm break-words text-soft">{p.usedBy.length ? `Used by ${p.usedBy.join(", ")}` : "No app uses it yet"}</p>
               </details>
             </li>
           ))}

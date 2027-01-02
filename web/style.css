@@ -46,6 +46,8 @@
   /* How tall everything is that's pressed, typed in or picked from. It's set for a place and never for one button, so whatever stands side by side lines up. */
   :root { --tall: 2.5rem; }
   body { background: var(--bg); color: var(--ink); font-size: 0.9375rem; line-height: 1.5; -webkit-font-smoothing: antialiased; }
+  /* One page of Settings is longer than the window and the next isn't. The space for the scrollbar stays either way, so nothing moves sideways. */
+  html:has(.page) { scrollbar-gutter: stable; }
   button:not(:disabled), select, summary { cursor: pointer; }
   :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
   h1, h2, h3 { text-wrap: balance; }
@@ -98,6 +100,11 @@
   .go > span { @apply @max-2xl:sr-only; }
   /* Inside a sentence. */
   .link { @apply underline decoration-line decoration-2 underline-offset-4 hover:decoration-ink; }
+  /* Two sections beside each other where the window has room for both. */
+  .sides { @apply 2xl:grid 2xl:grid-cols-2 2xl:items-start 2xl:gap-x-12; }
+  .sides > section { @apply 2xl:border-0! 2xl:pt-0!; }
+  /* As many as fit side by side, each wide enough to read. */
+  .cards { @apply grid items-start gap-4; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); }
   .prose-run p, .prose-run ul, .prose-run ol, .prose-run pre { @apply my-2; }
   .prose-run ul { @apply list-disc pl-5; }
   .prose-run ol { @apply list-decimal pl-5; }

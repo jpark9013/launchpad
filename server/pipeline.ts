@@ -13,6 +13,7 @@ import { recordOutcome } from "./router.ts";
 import { redact } from "./scan.ts";
 import { change, releasing, stopTesting, testPushed } from "./source.ts";
 import type { Note, Run } from "./types.ts";
+import { blocked } from "./unfinished.ts";
 import { active, blank, bus, busy, CLOSING, estimateTokens, isWeb, LOOK, noteFaults, nudges, readParts, staff, subject, UNWATCHED, warmFor, wording } from "./run/common.ts";
 import { start } from "./run/job.ts";
 import { shotsDir } from "./run/trial.ts";
@@ -120,7 +121,7 @@ export async function undo(runId: string) {
   runs.update(runId, { undone: true });
   if (run.route) recordOutcome(run.route.chosen.model, run.route.chosen.effort, run.route.difficulty, false);
   // If the change was already shipped, ship its reversal too.
-  const shipped = repo.autoShip && !repo.paused?.length && run.state === "succeeded" && files.length > 0;
+  const shipped = repo.autoShip && !blocked(repo) && run.state === "succeeded" && files.length > 0;
   return { files, run: shipped ? start({ mode: "ship", repoId: repo.id, prompt: `Undo: ${subject(run.prompt)}` }) : null };
 }
 
@@ -130,7 +131,8 @@ export function resume(runId: string): Run {
   if (!was || was.auto || was.mode === "ship" || (was.state !== "cancelled" && was.state !== "failed")) throw new Error("There's nothing to continue there.");
   const repo = was.repoId ? repos.get(was.repoId) : undefined;
   if (was.repoId && !repo) throw new Error("That repo is no longer tracked.");
-  if (repo && runs.inChat(repo.id, was.thread, 1)[0]?.id !== was.id) throw new Error("Something else was asked after that. Send it as a new request instead.");
+  // A question or a review since then is no reason to start over.
+  if (repo && runs.inChat(repo.id, was.thread).find((r) => r.id === was.id || (r.mode !== "ask" && !r.auto))?.id !== was.id) throw new Error("Something else was asked after that. Send it as a new request instead.");
   const added = (was.notes ?? []).filter((n) => n.kind === "add");
   const said = events.after(was.id, 0).flatMap((e) => (e.type === "text" && !e.data.agent ? [e.data.text] : [])).join("").trim().slice(-6000);
   const about = [
@@ -161,7 +163,7 @@ export async function rollback(runId: string) {
   if (!changed.length) throw new Error("The folder is already as it was then.");
   const { now } = await changedSince(repo.path, before, `${run.id}-after`);
   runs.insert({ ...run, thread: to.thread, repoId: repo.id, prompt: `Go back to: ${subject(to.prompt) || "an earlier version"}`, state: "succeeded", finishedAt: Date.now(), snapshot: before, after: now, changed, summary: `${changed.length} ${changed.length === 1 ? "file is" : "files are"} back to how ${changed.length === 1 ? "it was" : "they were"} then. The database isn't changed by this.` });
-  return { run: repo.autoShip && !repo.paused?.length ? start({ mode: "ship", repoId: repo.id, prompt: `Go back to: ${subject(to.prompt)}` }) : null };
+  return { run: repo.autoShip && !blocked(repo) ? start({ mode: "ship", repoId: repo.id, prompt: `Go back to: ${subject(to.prompt)}` }) : null };
 }
 
 /** Puts a version that was online before back there: the one before this, or the one asked for. */

@@ -1,8 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { createServer } from "node:http";
-import { endpoints, HOST } from "./config.ts";
+import { type Callback, callback } from "./callback.ts";
+import { endpoints } from "./config.ts";
 import { openWith } from "./platform.ts";
-import { redact } from "./scan.ts";
 import type { FreeAi, Repo } from "./types.ts";
 import { vault } from "./vault.ts";
 
@@ -14,8 +13,7 @@ import { vault } from "./vault.ts";
 export const FREE_KEY = "AI_FREE_KEY";
 export const FREE_DAILY = "AI_FREE_DAILY";
 const scope = (r: Pick<Repo, "id">) => `repo:${r.id}` as const;
-const WAIT = 10 * 60_000;
-const asking = new Map<string, { error?: string; stop: () => void }>();
+const asking = new Map<string, Callback>();
 
 interface KeyInfo { limit: number | null; limit_remaining: number | null; limit_reset: string | null; is_management_key?: boolean }
 async function look(key: string): Promise<KeyInfo | null> {
@@ -47,31 +45,24 @@ export function stopFreeAi(repo: Repo) {
   vault.delete(scope(repo), FREE_DAILY);
 }
 
-/** Opens OpenRouter's page and waits for its answer on a port of its own, so nothing has to be copied. Returns the page's address. */
+/** Opens OpenRouter's page and waits for its answer. Returns the page's address. */
 export async function startFreeAi(repo: Repo, o: { daily: number; dollars: number }): Promise<string> {
   asking.get(repo.id)?.stop();
   const verifier = randomBytes(32).toString("base64url");
-  const state = randomBytes(32).toString("base64url");
-  const server = createServer((q, s) => {
-    const url = new URL(q.url ?? "/", "http://localhost");
-    const say = (status: number, text: string) => s.writeHead(status, { "content-type": "text/plain; charset=utf-8", connection: "close" }).end(text);
-    if (url.pathname !== "/callback" || url.searchParams.get("state") !== state) return void say(404, "Not found.");
-    entry.stop();
-    take(repo, o, url.searchParams.get("code") ?? "", verifier).then(
-      () => (asking.get(repo.id) === entry && asking.delete(repo.id), say(200, "Free uses are set up. You can close this tab and go back to Launchpad.")),
-      (e: Error) => ((entry.error = redact(e.message)), say(400, entry.error)),
-    );
+  const back = await callback({
+    from: "OpenRouter",
+    take: async (answer) => {
+      await take(repo, o, answer.get("code") ?? "", verifier);
+      if (asking.get(repo.id) === back) asking.delete(repo.id);
+    },
+    done: "Free uses are set up.",
   });
-  await new Promise<void>((ok, bad) => server.once("error", bad).listen(0, HOST, ok));
-  const timer = setTimeout(() => ((entry.error = "OpenRouter's page wasn't finished in time. Try again."), entry.stop()), WAIT);
-  timer.unref();
-  const entry: { error?: string; stop: () => void } = { stop: () => (clearTimeout(timer), void server.close()) };
-  asking.set(repo.id, entry);
+  asking.set(repo.id, back);
   const url = `${endpoints.openrouter}/auth?${new URLSearchParams({
-    callback_url: `http://localhost:${(server.address() as { port: number }).port}/callback`,
+    callback_url: back.url,
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     code_challenge_method: "S256",
-    state,
+    state: back.state,
     key_label: `${repo.name.slice(0, 40)} free uses`,
     limit: String(o.dollars),
     expiration: "1-year",

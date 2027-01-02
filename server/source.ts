@@ -4,14 +4,15 @@ import { appendFileSync, closeSync, existsSync, openSync, readFileSync, rmSync }
 import path from "node:path";
 import { push } from "./actions.ts";
 import { DATA_DIR, VERSION } from "./config.ts";
-import { repos, runs, settings } from "./db.ts";
+import { repos, settings } from "./db.ts";
 import { sleep } from "./deploy/http.ts";
 import { evidence } from "./evidence.ts";
 import { bringIn, freshCopy, gh, git, githubAccount, isRepo, joinIn, wholeHistory } from "./git.ts";
 import { newer, OS } from "./platform.ts";
 import { runSandboxed } from "./sandbox.ts";
 import { redact } from "./scan.ts";
-import type { Joined, OtherChange, OwnChange, Repo, Unfinished } from "./types.ts";
+import type { Joined, OtherChange, OwnChange, Repo } from "./types.ts";
+import { unfinished } from "./unfinished.ts";
 import { expectRelease, SOURCE } from "./update.ts";
 
 /**
@@ -201,27 +202,6 @@ export async function change(repo: Repo): Promise<OwnChange | null> {
   const tested = maybe && isTested(p.state, p.headRefOid, main, b, m, now);
   if (now.done && now.version && newer(now.version, VERSION)) expectRelease();
   return { state: p.state.toLowerCase() as OwnChange["state"], url: p.url, title: p.title, head: p.headRefOid, ...now, tested, version: now.version ?? (tested ? b!.version : null) };
-}
-
-/**
- * What was asked for and isn't done: the newest change asked for in each chat, if it was stopped or
- * failed. Releasing then would publish without it, or with half of it. Continuing it, asking for
- * something else in its chat, undoing it or leaving it out settles it. One that got as far as the
- * pull request is in it, and there the full tests decide.
- */
-export function unfinished(repo: Repo): Unfinished[] {
-  const chats = new Set<string>();
-  return runs.forRepo(repo.id, 300).flatMap((r) => {
-    if (r.mode !== "edit" || r.auto || chats.has(r.thread ?? "")) return [];
-    chats.add(r.thread ?? "");
-    return (r.state === "failed" || r.state === "cancelled") && !r.next && !r.undone && !r.dropped && !r.pull ? [{ id: r.id, prompt: r.prompt, state: r.state, error: r.error, at: r.startedAt }] : [];
-  });
-}
-/** Leaves a request at that. What it had changed so far stays in the folder, for the next request. */
-export function leaveOut(id: string) {
-  const r = runs.get(id);
-  if (!r || (r.state !== "failed" && r.state !== "cancelled")) throw new Error("There's nothing left to do there.");
-  return runs.update(id, { dropped: true });
 }
 
 let seen = { at: 0, ready: 0 };

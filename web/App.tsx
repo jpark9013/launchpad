@@ -1,7 +1,7 @@
 import { notices, type RunSummary } from "../server/notices.ts";
 import type { GameUpdate } from "../server/types.ts";
 import { notify } from "./native.ts";
-import { Activity, Blocks, Columns2, FolderInput, Plus, Settings2, Wrench } from "lucide-react";
+import { Activity, Columns2, FolderInput, Plus, Settings2, Wrench } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { usePoll, WEB, type Connections, type LiveRepo } from "./api.ts";
 import { AppList, Unsent, Waiting, waiting } from "./AppList.tsx";
@@ -13,7 +13,7 @@ import { RepoPage } from "./RepoPage.tsx";
 import { Running } from "./Running.tsx";
 import { RunView } from "./RunView.tsx";
 import { UpdateButton, useAbout, Version } from "./Update.tsx";
-import { hasModel, Marketplace } from "./Marketplace.tsx";
+import { hasModel } from "./Marketplace.tsx";
 import { SettingsPage } from "./Settings.tsx";
 import { ShipAll } from "./ShipAll.tsx";
 
@@ -48,7 +48,8 @@ export function App() {
     return () => clearTimeout(t);
   }, [links.data]);
   const { about, reload: lookAgain } = useAbout();
-  const [, page, id] = route.split("/");
+  // The Marketplace had an address of its own, which may still be in a note or a bookmark.
+  const [, page, id, ...rest] = (route.startsWith("/marketplace") ? `/settings${route}` : route).split("/");
 
   // A terminal server leaves this to the page. The Mac app watches even when its window is hidden.
   const changes = useRef(notices());
@@ -89,13 +90,8 @@ export function App() {
         </div>
         <ul className="tight min-h-0 flex-1 overflow-y-auto px-2 max-md:flex max-md:gap-1 max-md:pb-3">
           <li className="shrink-0">
-            <a href="#/marketplace" aria-current={page === "marketplace" ? "page" : undefined} className="item">
-              <Blocks className="size-4 shrink-0" /> Marketplace
-            </a>
-          </li>
-          <li className="shrink-0">
             <a href="#/running" aria-current={page === "running" ? "page" : undefined} className="item">
-              <Activity className="size-4 shrink-0" /> <span className="whitespace-nowrap">Running and limits</span>
+              <Activity className="size-4 shrink-0" /> Running
               {going > 0 && <span className="ml-auto rounded bg-go px-1.5 text-sm font-semibold text-go-ink" aria-label={`${going} running`}>{going}</span>}
             </a>
           </li>
@@ -129,15 +125,13 @@ export function App() {
         ) : at && !(WEB && !hasModel(c)) ? (
           <RepoPage key={at} id={at} runId={shown} connections={c} onChange={reload} />
         ) : page === "run" ? (
-          <div className="mx-auto max-w-4xl p-5 md:p-8"><RunView key={id} id={id} onChange={reload} /></div>
+          <div className="max-w-5xl p-5 md:p-8"><RunView key={id} id={id} onChange={reload} /></div>
         ) : page === "chats" ? (
           <Chats ids={(id ?? "").split(",")} repos={all} connections={c} onChange={reload} />
-        ) : page === "settings" || (WEB && page !== "marketplace" && !hasModel(c) && !run) ? (
-          <SettingsPage section={page === "settings" ? id : undefined} connections={c} reload={links.reload} />
-        ) : page === "marketplace" ? (
-          <Marketplace item={id} c={c} reload={links.reload} />
+        ) : page === "settings" || (WEB && !hasModel(c) && !run) ? (
+          <SettingsPage section={page === "settings" ? id : undefined} item={rest} repos={all} connections={c} reload={links.reload} />
         ) : page === "running" ? (
-          <Running repos={all} />
+          <Running />
         ) : page === "import" ? (
           <Import parent={s.parent} onDone={reload} />
         ) : (

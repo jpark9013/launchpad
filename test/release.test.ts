@@ -4,11 +4,12 @@ import path from "node:path";
 import { expect, test, vi } from "vitest";
 import { nextVersion, notes, wellFormed } from "../scripts/release.mjs";
 import { repos, runs } from "../server/db.ts";
-import { addNote, carriesOn, going, recoverInterrupted, start, stopAll } from "../server/pipeline.ts";
+import { addNote, carriesOn, going, recoverInterrupted, resume, start, stopAll } from "../server/pipeline.ts";
 import { active } from "../server/run/common.ts";
 import { Job } from "../server/run/job.ts";
 import { shipAll } from "../server/shipall.ts";
-import { ABOUT, combine, isTested, mendable, others, progressOf, releasing, stopTesting, testing, testPushed, unfinished } from "../server/source.ts";
+import { ABOUT, combine, isTested, mendable, others, progressOf, releasing, stopTesting, testing, testPushed } from "../server/source.ts";
+import { blocked, leaveOut, unfinished } from "../server/unfinished.ts";
 import { newer } from "../server/platform.ts";
 import type { Repo, Run, Stage } from "../server/types.ts";
 import { lineOf, outcomeOf, passedOf, servicesOf, stageName, stepsOf, triesToShip } from "../web/steps.ts";
@@ -356,6 +357,44 @@ test("everything ready is shipped side by side, and what can't go says why witho
   });
   door.open();
   await vi.waitFor(() => expect(going()).toBe(0));
+});
+
+test("nothing ships while an app is paused or a request in it waits to be continued", async () => {
+  door.shut = Promise.resolve();
+  const own = repos.insert(repo(gitRepo({ "a.txt": "1" }), { id: "half", name: "half" }));
+  const ship = () => start({ mode: "ship", repoId: own.id, prompt: "" });
+  const done = () => vi.waitFor(() => expect(going()).toBe(0));
+  let at = Date.now() - 10_000;
+  const add = (id: string, over: Partial<Run>) => runs.insert(made({ id, repoId: own.id, startedAt: at++, ...over })).id;
+  add("fine", { state: "succeeded", stage: "check" });
+  expect(blocked(own)).toBeNull();
+
+  // Stopped while building: pressing Ship, Ship all and a request in another chat all leave it here.
+  const half = add("half-done", { state: "cancelled", stage: "build", prompt: "A spiral map" });
+  add("question", { state: "succeeded", stage: "build", mode: "ask" });
+  add("looked-over", { state: "succeeded", stage: "check", auto: "review" });
+  expect(unfinished(own)).toMatchObject([{ id: half, prompt: "A spiral map", state: "cancelled" }]);
+  expect(ship).toThrow(/A request in half isn't finished/);
+  expect((await shipAll([own.id])).failed).toMatchObject([{ error: expect.stringMatching(/isn't finished/) }]);
+  // A question asked since then is no reason not to go on with it.
+  expect(resume(half)).toMatchObject({ mode: "edit", resumes: half });
+  await done();
+  const again = runs.forRepo(own.id, 1)[0];
+  expect(unfinished(own).map((r) => r.id)).toEqual([again.id]); // the newest in the chat counts, once
+
+  leaveOut(again.id);
+  expect(blocked(own)).toBeNull();
+  // With the work done and only the deploy failed, shipping again is what helps.
+  add("deploy-failed", { state: "failed", stage: "deploy", startedAt: Date.now() + 1000 });
+  expect(blocked(own)).toBeNull();
+  // A new app that broke off counts too, until something after it is online.
+  add("new-app", { mode: "create", state: "failed", stage: "build", thread: "b", startedAt: Date.now() + 2000 });
+  expect(blocked(own)).toMatch(/isn't finished/);
+  add("online", { mode: "ship", state: "succeeded", stage: "live", startedAt: Date.now() + 3000 });
+  expect(blocked(own)).toBeNull();
+  expect(blocked({ ...own, paused: ["vercel"] })).toMatch(/is paused/);
+  ship();
+  await done();
 });
 
 test("other pull requests are joined into one that has all their commits, and what clashes or isn't one's own stays out", { timeout: 60_000 }, async () => {

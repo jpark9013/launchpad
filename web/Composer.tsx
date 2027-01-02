@@ -180,7 +180,7 @@ export function Composer({ mode, repoId, thread, disabled, onRun, first = "chang
       )}
       <div className="mt-2 space-y-1">
         <Err>{error || draft.error}</Err>
-        {pick.problem && !disabled && <p className="max-w-prose">{pick.problem} <a href="#/running" className="link">See your limits</a></p>}
+        {pick.problem && !disabled && <p className="max-w-prose">{pick.problem} <a href="#/settings/limits" className="link">See your limits</a></p>}
         {disabled ? (
           <p className="text-soft">{disabled}</p>
         ) : best && (

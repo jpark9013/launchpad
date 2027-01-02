@@ -17,7 +17,7 @@ import type { Recipe } from "./recipe.ts";
  */
 export const flyToken = () => {
   const token = vault.get("provider", "Fly.io token");
-  if (!token) throw new Error("Connect Fly.io in the Marketplace to run always-on programs.");
+  if (!token) throw new Error("Connect Fly.io in Settings to run always-on programs.");
   return token;
 };
 /** Fly's newer tokens carry their own scheme as the first word. */
@@ -191,7 +191,7 @@ export async function deploy(app: string, dir: string, onLog: (s: string) => voi
 function plainly(e: Error) {
   if (/payment|credit card|billing|trial (has )?(ended|expired)|past due/i.test(e.message)) return new Error("Fly.io needs a payment card before it will run this. Add one at https://fly.io/dashboard/personal/billing, then press Ship. Its free plan covers the first $5 each month.");
   if (/machine(s)? limit|limited to \d+ machines/i.test(e.message)) return new Error("Your Fly.io plan is at its limit of machines. Stop or delete one at https://fly.io/dashboard, then press Ship.");
-  if (/\bunauthorized\b|token validation|must be authenticated/i.test(e.message)) return new Error("Fly.io didn't accept the saved sign-in. Connect it again in the Marketplace, then press Ship.");
+  if (/\bunauthorized\b|token validation|must be authenticated/i.test(e.message)) return new Error("Fly.io didn't accept the saved sign-in. Connect it again in Settings, then press Ship.");
   return e;
 }
 

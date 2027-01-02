@@ -27,21 +27,27 @@ export function Home({ fresh, state, connections: c, onChange, onConnect }: { fr
   return (
     <Page title="Create a new app" note="Describe it in a sentence or two. Launchpad makes the folder, writes and tests the code, keeps it in a private GitHub repo and puts it online.">
       <SandboxWarning c={c} reload={onConnect} />
-      <Composer mode="create" ideas={fresh ? undefined : IDEAS} templates={fresh && <>{notice}</>} autoFocus={fresh} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
-      {fresh ? <p className="mt-8 border-t border-line pt-5">Already have the code? <a href="#/import" className="link font-medium">Import a folder or GitHub repo</a> instead.</p> : (
-        <>
-          {notice}
-          <p className="mt-3"><a href="#/new" className="link font-medium">Browse templates</a> for games, tools, sites, bots and more.</p>
-          {hasModel(c) && <Games games={state.games} onChange={onChange} />}
-          <section className="mt-12">
+      <div className={fresh ? "" : "2xl:grid 2xl:grid-cols-2 2xl:items-start 2xl:gap-x-12"}>
+        <div className="min-w-0">
+          <Composer mode="create" ideas={fresh ? undefined : IDEAS} templates={fresh && <>{notice}</>} autoFocus={fresh} onRun={(r) => (onChange(), go(`/run/${r.id}`))} />
+          {fresh ? <p className="mt-8 border-t border-line pt-5">Already have the code? <a href="#/import" className="link font-medium">Import a folder or GitHub repo</a> instead.</p> : (
+            <>
+              {notice}
+              <p className="mt-3"><a href="#/new" className="link font-medium">Browse templates</a> for games, tools, sites, bots and more.</p>
+              {hasModel(c) && <Games games={state.games} onChange={onChange} />}
+            </>
+          )}
+        </div>
+        {!fresh && (
+          <section className="min-w-0 max-2xl:mt-12">
             <div className="mb-2 flex items-center justify-between gap-4">
               <h2 className="text-lg font-semibold">Your apps and repos</h2>
               <a href="#/import" className="btn-link shrink-0">Import a repo</a>
             </div>
             {state.repos.length ? <Apps state={state} /> : <p className="max-w-prose break-words text-soft">Nothing tracked yet. Describe an app above, or import a folder you already have. New apps are created in {state.parent}.</p>}
           </section>
-        </>
-      )}
+        )}
+      </div>
     </Page>
   );
 }

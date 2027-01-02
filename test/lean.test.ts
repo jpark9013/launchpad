@@ -2,17 +2,24 @@ import { existsSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { expect, onTestFinished, test, vi } from "vitest";
 import { repos, runs, settings } from "../server/db.ts";
+import { callTool, toolsFor } from "../server/agent/tools.ts";
 import { addNewPresets, forEveryApp, GAMES, isGame, MOST_BLOCKS, MOST_TEXT } from "../server/instructions.ts";
 import { speed } from "../server/look.ts";
+import { addMcp, callMcp, closeMcp, FIND, mcpServers, mcpTools, removeMcp, setMcp, USE } from "../server/mcp.ts";
+import { logins } from "../server/mcplogin.ts";
 import { going, recoverInterrupted, staff } from "../server/pipeline.ts";
+import { PLUGINS } from "../server/plugins.ts";
 import { PRESETS } from "../server/presets.ts";
 import { gamePrompt, nextPrompt, systemFor } from "../server/prompts.ts";
 import { gameUpdates, leaveGame, nextGames, updateGames } from "../server/refresh.ts";
 import { choose, difficultyOf, escalate, rank, type Task } from "../server/router.ts";
+import { redact } from "../server/scan.ts";
 import { lendStarter } from "../server/scaffold.ts";
 import { lend, skillList, skillsFor } from "../server/skills.ts";
 import { askedAccess } from "../server/triage.ts";
 import type { Provider, Repo } from "../server/types.ts";
+import { vault } from "../server/vault.ts";
+import { fakePlugin } from "./fake-plugin.ts";
 import { gitRepo, repo, sh } from "./helpers.ts";
 
 /** What keeps a request from costing more than it has to. */
@@ -223,4 +230,97 @@ test("a 3D game is shown the newest engine while it's brought up to date, and a 
   lendStarter(solid.path);
   for (const f of ["engine/strafe.ts", "components/game.tsx", "samples/surf/sim.ts"]) expect(existsSync(path.join(solid.path, ".launchpad-files/starter", f)), f).toBe(true);
   expect(sh(solid.path, "status", "--porcelain")).toBe("");
+});
+
+const signal = new AbortController().signal;
+const schema = { type: "object", properties: { what: { type: "string", description: "x".repeat(400) } } };
+const many = [...Array.from({ length: 30 }, (_, i) => ({ name: `list_part_${i}`, description: `Lists part ${i}`, inputSchema: schema, annotations: { readOnlyHint: true } })), { name: "refund_payment", description: "Gives money back", inputSchema: schema }];
+
+test("a plugin is signed in to in the browser, renews itself once for all who wait, and says when it has to be done again", { timeout: 30_000 }, async () => {
+  process.env.LAUNCHPAD_NO_BROWSER = "1";
+  const fake = await fakePlugin(many);
+  const plugin = () => mcpServers().find((s) => s.url === fake.url);
+  await addMcp(fake.url);
+  const [[name, { page }]] = Object.entries(logins());
+  expect(plugin()).toBeUndefined(); // not before the person has agreed
+  expect(new URL(page).searchParams.get("redirect_uri")).toMatch(/^http:\/\/localhost:\d+\/callback$/);
+  expect(fake.seen.registered).toMatchObject([{ client_name: "Launchpad" }]);
+  expect((await fake.agree(page, "code=yes", "a-guess")).status).toBe(404);
+  const no = await fake.agree(page, "error=access_denied");
+  expect([no.status, await no.text()]).toEqual([400, expect.stringMatching(/wasn't allowed/)]);
+  expect(logins()[name].error).toMatch(/wasn't allowed/);
+
+  await addMcp(fake.url);
+  expect((await fake.agree(logins()[name].page)).status).toBe(200);
+  expect(logins()).toEqual({});
+  expect(plugin()).toMatchObject({ on: true, tools: expect.arrayContaining([expect.objectContaining({ name: "refund_payment", reads: false })]) });
+  // Each token is a secret by itself, so it's blacked out wherever it shows up, and none is in the settings.
+  expect(redact("It's plugin-access-token-1.")).not.toContain("token-1");
+  expect(JSON.stringify(mcpServers())).not.toMatch(/plugin-(access|refresh)-token/);
+
+  const call = (tool: string) => callMcp(`${name}__${tool}`, {}, false, signal);
+  expect(await call("list_part_1")).toMatchObject({ ok: true, text: "Did list_part_1 with plugin-access-token-1" });
+  fake.expire();
+  expect((await Promise.all(["list_part_2", "list_part_3", "list_part_4"].map(call))).map((r) => r!.ok)).toEqual([true, true, true]);
+  expect(fake.seen.refreshed).toBe(1);
+
+  // A plugin that may only look doesn't offer the rest, whatever a model asks for.
+  setMcp(name, { careful: true });
+  expect(await call("refund_payment")).toBeNull();
+  setMcp(name, { careful: false });
+  expect(await call("refund_payment")).toMatchObject({ ok: true });
+
+  fake.expire(true);
+  await expect(call("list_part_1")).rejects.toThrow(/Sign in again in Settings/);
+  expect(plugin()!.login!.over).toBe(true);
+  removeMcp(name);
+  expect(vault.names("mcp").filter((n) => n.startsWith(name))).toEqual([]);
+  await closeMcp();
+  fake.close();
+});
+
+test("plugins with many tools cost a request two short descriptions, and every tool can still be found and used", async () => {
+  const tools = many.map((t) => ({ name: t.name, description: t.description, schema: t.inputSchema, reads: "annotations" in t }));
+  const add = (list: typeof tools) => settings.set("mcp", [{ name: "shop", on: true, url: "https://example.com/mcp", plain: {}, secrets: [], tools: list }]);
+  const ctx = { repo: repo(gitRepo({ "a.txt": "1" })), readOnly: true, signal, onTool() {} };
+  const names = () => toolsFor(ctx).map((t) => t.name).filter((n) => /shop|plugin/.test(n));
+  add(tools.slice(0, 3));
+  expect(names()).toEqual(["shop__list_part_0", "shop__list_part_1", "shop__list_part_2"]);
+  add(tools);
+  expect(names()).toEqual([FIND, USE]);
+  expect(JSON.stringify(mcpTools(true)).length).toBeLessThan(2000);
+  const found = async (words: string) => (await callTool(FIND, { words }, ctx)).text;
+  expect(await found("list_part_7")).toMatch(/^\{"name":"shop__list_part_7","description":"Lists part 7 \(from shop\)","parameters"/);
+  expect(await found("money")).toBe("No plugin has a tool like that."); // it changes something, and this is a question
+  expect((await callTool(USE, { name: "shop__refund_payment", input: {} }, ctx)).text).toBe("There is no tool called shop__refund_payment.");
+  settings.set("mcp", []);
+});
+
+test("a long file comes in whole lines with the place to go on from, and a search stays short", async () => {
+  const lines = Array.from({ length: 3000 }, (_, i) => `line ${i + 1} ${"x".repeat(40)}`);
+  const ctx = { repo: repo(gitRepo({ "long.txt": lines.join("\n"), "min.js": `needle${"y".repeat(50_000)}` })), readOnly: true, signal, onTool() {} };
+  const read = async (input: object) => (await callTool("read_file", { path: "long.txt", ...input }, ctx)).text;
+  const first = await read({});
+  expect(first).not.toContain("left out");
+  const next = Number(/Go on with start_line (\d+)/.exec(first)![1]);
+  expect(first).toContain(lines[next - 2]);
+  expect((await read({ start_line: next })).startsWith(lines[next - 1])).toBe(true);
+  expect(await read({ start_line: 2999 })).toBe(lines.slice(2998).join("\n"));
+  expect(await read({ start_line: 5, lines: 2 })).toBe(`${lines[4]}\n${lines[5]}\n[That was up to line 6 of 3000. Go on with start_line 7.]`);
+  expect((await callTool("read_file", { path: "min.js" }, ctx)).text).toMatch(/this line is 50006 characters long/);
+  const found = async (pattern: string) => (await callTool("search", { pattern }, ctx)).text;
+  expect((await found("line")).split("\n")).toHaveLength(151);
+  expect((await found("needle")).length).toBeLessThan(320);
+  expect(await found("line 3000 ")).toBe(`long.txt:3000:${lines[2999]}\n`); // a short answer stays as git gave it
+});
+
+test("every plugin on the list can be connected the way it says", () => {
+  expect(new Set(PLUGINS.map((p) => p.id)).size).toBe(PLUGINS.length);
+  for (const p of PLUGINS) {
+    expect(Boolean(p.url) !== Boolean(p.command), p.id).toBe(true);
+    if (p.url) expect(p.url, p.id).toMatch(/^https:\/\//);
+    if (p.command) expect(p.command, p.id).toMatch(/^npx -y (@[\w-]+\/)?[\w-]+@\d+\.\d+\.\d+/); // one exact version
+    expect(Boolean(p.key), p.id).toBe(p.how === "key");
+    if (p.how === "login") expect(p.url, p.id).toBeTruthy();
+  }
 });

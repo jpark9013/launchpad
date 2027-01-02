@@ -21,8 +21,10 @@ export function Unsent({ id }: { id: string }) {
   if (!unsent) return null;
   return <span role="img" title="Unsent message" aria-label="Unsent message" className="ml-auto shrink-0 text-soft"><Pencil className="size-3.5" /></span>;
 }
+/** Nothing goes online while an app is paused or a request in it waits to be continued. */
+export const stuck = (r: LiveRepo) => Boolean(r.paused?.length || r.unfinished);
 /** Nothing is offered while a run is still writing. */
-export const waiting = (r: LiveRepo) => (r.busy || r.paused?.length ? 0 : (r.status?.waiting ?? 0));
+export const waiting = (r: LiveRepo) => (r.busy || stuck(r) ? 0 : (r.status?.waiting ?? 0));
 
 export const inFolder = (repos: LiveRepo[], folders: string[], f: string | null) => repos.filter((r) => (f ? r.folder === f : !r.folder || !folders.includes(r.folder)));
 
