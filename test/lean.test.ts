@@ -311,6 +311,7 @@ test("a long file comes in whole lines with the place to go on from, and a searc
   const found = async (pattern: string) => (await callTool("search", { pattern }, ctx)).text;
   expect((await found("line")).split("\n")).toHaveLength(151);
   expect((await found("needle")).length).toBeLessThan(320);
+  expect(await found("line 3000 ")).toBe(`long.txt:3000:${lines[2999]}\n`); // a short answer stays as git gave it
 });
 
 test("every plugin on the list can be connected the way it says", () => {

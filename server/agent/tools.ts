@@ -104,7 +104,7 @@ export const TOOLS: Tool[] = [
         /fatal|error/.test(e.message) ? Promise.reject<string>(e) : "No matches.",
       );
       const lines = found.trimEnd().split("\n");
-      return lines.slice(0, 150).map((l) => (l.length > 300 ? `${l.slice(0, 300)}…` : l)).join("\n") + (lines.length > 150 ? `\n[${lines.length - 150} more; narrow it with glob or a longer pattern]` : "");
+      return lines.slice(0, 150).map((l) => (l.length > 300 ? `${l.slice(0, 300)}…` : l)).join("\n") + (lines.length > 150 ? `\n[${lines.length - 150} more; narrow it with glob or a longer pattern]` : found.endsWith("\n") ? "\n" : "");
     },
   }),
   tool({
